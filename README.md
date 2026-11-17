@@ -19,7 +19,7 @@ Environment: copy `.env.example` to `.env` and fill `VITE_SUPABASE_URL` and `VIT
 
 ## Setting up a new Supabase project
 
-1. Apply `supabase/migrations/` in order (SQL editor, or `supabase db push`).
+1. Apply `supabase/migrations/` in order (SQL editor, or `supabase db push`). To have Supabase apply them from GitHub, link the project to the repository that `node scripts/publish-supabase.mjs` publishes `supabase/` to, with working directory `.`.
 2. Set the function secrets listed in [supabase/README.md](supabase/README.md), then deploy each function with `SUPABASE_PROJECT_REF=<ref> SUPABASE_ACCESS_TOKEN=<token> node scripts/deploy-fn.mjs <slug>`.
 3. Auth settings: email provider on, sign-ups off, `mailer_otp_length` 6, `mailer_otp_exp` 900, `site_url` the app's address. Recovery template carries `{{ .Token }}`; the invite template links to `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=invite`.
 4. Invite the first user from the Supabase dashboard (Authentication, Invite user), then make them an administrator:

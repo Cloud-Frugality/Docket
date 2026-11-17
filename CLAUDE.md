@@ -95,7 +95,8 @@ Act as a senior engineer pairing on this codebase: cautious, precise, and willin
 - New features land with the tests that define their success criteria.
 
 **Database and Edge Functions**
-- Database changes ship as migrations in `supabase/migrations/`; anything applied live via MCP is mirrored there in the same change. [docs/reference-schema.sql](docs/reference-schema.sql) is the old project's schema, reference only.
+- Database changes ship as migrations in `supabase/migrations/`, named `<14-digit version>_<name>.sql` (`YYYYMMDD0000NN`, each version unique, which the Supabase GitHub link needs); anything applied live is mirrored there in the same change and recorded in `supabase_migrations.schema_migrations`, so the link does not run it twice.
+- Two repositories: this one (`Cloud-Frugality/Docket`) is the source of truth; `Cloud-Frugality/Docket-Supabase` is a copy of `supabase/` that the Supabase project is linked to. Publish it with `node scripts/publish-supabase.mjs` after committing; never edit it directly. A push there applies new migrations; functions are not declared in `config.toml`, so they deploy only through `deploy-fn.mjs`. [docs/reference-schema.sql](docs/reference-schema.sql) is the old project's schema, reference only.
 - Type-check functions with `npm run check:fn` before deploying (esbuild bundles dangling references without complaint).
 - Deploy with `SUPABASE_PROJECT_REF=<ref> node scripts/deploy-fn.mjs <slug>` (needs `SUPABASE_ACCESS_TOKEN`); it byte-verifies the live bundle, and a `DRIFT` result means stop and investigate. A type-only import between `_shared` modules is erased by the bundler and reads as DRIFT: put a type shared across functions in a file every function bundles (as `CallerTeams` in `permissions.ts`). Pin `supabase-js` imports at `@2.111.0`.
 - Server-side paging for anything list-shaped: filter, page and count at the query.

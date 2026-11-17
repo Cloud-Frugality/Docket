@@ -2,10 +2,6 @@
   "permissions": {
     "allow": [
       "Bash(taskkill //PID 37592 //F)",
-      "Bash(ls \"C:\\\\Users\\\\user\\\\.claude\\\\projects\\\\c--Code-Vantage-NTT-RM-WAPP\\\\memory\\\\\" 2>&1)",
-      "Read(//c/Users/user/.claude/projects/c--Code-Vantage-NTT-RM-WAPP/**)",
-      "Bash(ls \"C:/Users/user/.claude/projects/c--Code-Vantage-NTT-RM-WAPP/memory/\")",
-      "Read(//c/Users/user/.claude/projects/c--Code-Vantage-NTT-RM-WAPP/memory/**)",
       "Bash(git add *)",
       "Bash(node -e ' *)"
     ]
