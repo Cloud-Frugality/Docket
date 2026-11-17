@@ -23,6 +23,11 @@ const INVALIDATE: Record<string, string[]> = {
   document_categories: [QK.documentCategories, QK.documentTypes],
   document_category_engagement_types: [QK.documentCategories, QK.documentTypes],
   document_category_business_units: [QK.documentCategories, QK.documentTypes],
+  // Who a waiting file is with follows the groups, their members and the rules.
+  approver_groups: [QK.approverGroups, QK.approvalRules, QK.fileApproval, QK.documentDashboard],
+  approver_group_members: [QK.approverGroups, QK.fileApproval, QK.documentDashboard],
+  approval_rules: [QK.approvalRules, QK.approverGroups, QK.fileApproval, QK.documentDashboard],
+  document_approvals: [QK.fileApproval, QK.documentDashboard],
   // Role changes reach other sessions' can() gates without waiting out the
   // stale time.
   access_roles: [QK.myAccess, QK.accessRoles, QK.accessRoleUsers],

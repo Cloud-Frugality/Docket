@@ -67,6 +67,20 @@ export interface FileApproval {
   decidedForDisplayName: string | null
   decidedAtUtc: string | null
   decisionComment: string | null
+  /** One member approved for a group that needed everyone. */
+  decidedForGroup: boolean
+  /** The group a waiting file is with; null for the default approvers. */
+  approverGroupName: string | null
+  /** Every one of its approvers has to approve. */
+  requiresAll: boolean
+  /** Who can approve a waiting file, and who has where everyone must. */
+  approvers: { name: string; approved: boolean }[]
+  /** Who approved a settled file, where everyone was asked. */
+  approvedByNames: string[]
+  /** The caller has an approval to give now. */
+  canApprove: boolean
+  /** The caller can settle it without the rest of the group. */
+  canApproveForGroup: boolean
   canSubmit: boolean
   canDecide: boolean
   /** Why the caller can't decide a waiting file. */
@@ -148,7 +162,7 @@ export function submitFile(input: { record: RegisterRecord; documentId: string }
   return invokeMutation<{ message: string }>(FN, 'submit', input)
 }
 
-export function decideFile(input: { record: RegisterRecord; documentId: string; decision: 'approved' | 'sent_back'; comment: string }) {
+export function decideFile(input: { record: RegisterRecord; documentId: string; decision: 'approved' | 'sent_back'; comment: string; forGroup?: boolean }) {
   return invokeMutation<{ message: string }>(FN, 'decide', input)
 }
 

@@ -3,10 +3,17 @@ import {
   APPROVAL_STATES,
   approvalRight,
   approverPool,
+  groupPool,
+  MAX_GROUP_NAME,
+  nextApprovalFor,
+  outstandingApprovers,
+  parseGroupName,
   parseRetentionYears,
   retainUntil,
   retentionRefusal,
+  ruleFor,
   submitRefusal,
+  type ApprovalRule,
 } from '../../supabase/functions/_shared/file-approval.ts'
 import { APPROVAL_STATES as CLIENT_STATES } from '../../src/lib/document-types'
 
@@ -83,5 +90,61 @@ describe('retention', () => {
 describe('the client mirror', () => {
   it('has the same approval states', () => {
     expect([...CLIENT_STATES]).toEqual([...APPROVAL_STATES])
+  })
+})
+
+describe('ruleFor', () => {
+  const rule = (over: Partial<ApprovalRule>): ApprovalRule => ({ teamId: null, clientId: null, engagementId: null, categoryId: 'contract', groupId: 'g', ...over })
+  const rules = [
+    rule({ teamId: 'team', groupId: 'team-group' }),
+    rule({ clientId: 'client', groupId: 'client-group' }),
+    rule({ engagementId: 'eng', groupId: 'eng-group' }),
+    rule({ teamId: 'team', categoryId: 'design', groupId: 'architects' }),
+  ]
+  const file = { engagementId: 'eng', clientId: 'client', teamId: 'team', categoryId: 'contract' }
+  it('takes the most specific rule: engagement, then client, then team', () => {
+    expect(ruleFor(rules, file)).toBe('eng-group')
+    expect(ruleFor(rules, { ...file, engagementId: 'other' })).toBe('client-group')
+    expect(ruleFor(rules, { ...file, engagementId: 'other', clientId: 'other' })).toBe('team-group')
+  })
+  it('only matches the file\'s own category', () => {
+    expect(ruleFor(rules, { ...file, categoryId: 'design' })).toBe('architects')
+    expect(ruleFor(rules, { ...file, categoryId: 'invoice' })).toBeNull()
+    expect(ruleFor(rules, { ...file, categoryId: null })).toBeNull()
+  })
+  it('gives a client\'s own file only the client\'s rule', () => {
+    expect(ruleFor(rules, { engagementId: null, clientId: 'client', teamId: null, categoryId: 'contract' })).toBe('client-group')
+    expect(ruleFor(rules, { engagementId: null, clientId: 'other', teamId: null, categoryId: 'contract' })).toBeNull()
+  })
+})
+
+describe('groups where everyone must approve', () => {
+  it('leaves the uploader out of the group', () => {
+    expect(groupPool(['a', 'author', 'b'], 'author')).toEqual(['a', 'b'])
+    expect(groupPool(['a', 'author'], null)).toEqual(['a', 'author'])
+  })
+  it('knows who has still to approve', () => {
+    expect(outstandingApprovers(['a', 'b', 'c'], ['b'])).toEqual(['a', 'c'])
+    expect(outstandingApprovers(['a'], ['a', 'gone'])).toEqual([])
+  })
+  it('gives the caller\'s own approval first, then those they stand in for', () => {
+    const input = { callerId: 'me', pool: ['me', 'boss', 'other'], delegatorIds: ['boss'], approvedIds: [] as string[] }
+    expect(nextApprovalFor(input)).toBe('me')
+    expect(nextApprovalFor({ ...input, approvedIds: ['me'] })).toBe('boss')
+    expect(nextApprovalFor({ ...input, approvedIds: ['me', 'boss'] })).toBeNull()
+  })
+  it('gives nothing for someone outside the group', () => {
+    expect(nextApprovalFor({ callerId: 'me', pool: ['a'], delegatorIds: ['elsewhere'], approvedIds: [] })).toBeNull()
+  })
+})
+
+describe('parseGroupName', () => {
+  it('trims and squeezes spaces', () => {
+    expect(parseGroupName('  Legal   Team ')).toEqual({ ok: true, name: 'Legal Team' })
+  })
+  it('refuses a blank or overlong name', () => {
+    expect(parseGroupName('   ')).toMatchObject({ ok: false })
+    expect(parseGroupName(7)).toMatchObject({ ok: false })
+    expect(parseGroupName('x'.repeat(MAX_GROUP_NAME + 1))).toMatchObject({ ok: false })
   })
 })

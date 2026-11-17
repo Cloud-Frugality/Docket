@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
-import { Building, CalendarClock, NotebookText, Scale, ShieldCogCorner } from 'lucide-react'
+import { Building, CalendarClock, NotebookText, Scale, ShieldCogCorner, UserCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { SheetFooter } from '@/components/ui/sheet'
 import { AppSheet } from '@/components/shared/app-sheet'
@@ -7,13 +7,14 @@ import { SectionMenu } from '@/components/shared/section-menu'
 import { Spinner } from '@/components/ui/spinner'
 import { BUTTON_CANCEL, BUTTON_SAVE, useResetOnOpen } from '@/components/shared/dialog-form'
 import { AccessRolesPanel } from '@/components/settings/access-roles-panel'
+import { ApproverGroupsPanel } from '@/components/settings/approver-groups-panel'
 import { EntitiesPanel } from '@/components/settings/entities-panel'
 import { ListsPanel } from '@/components/settings/lists-panel'
 import { OrganisationPanel } from '@/components/settings/organisation-panel'
 import { RetentionPanel } from '@/components/settings/retention-panel'
 import type { PanelActions } from '@/components/settings/panel'
 
-type Section = 'organisation' | 'entities' | 'lists' | 'retention' | 'roles'
+type Section = 'organisation' | 'entities' | 'lists' | 'retention' | 'groups' | 'roles'
 
 /**
  * Settings: one drawer, its sections named down the left and the chosen one
@@ -40,6 +41,7 @@ export function SettingsDrawer({
           { key: 'entities', label: 'Legal Entities', icon: Scale },
           { key: 'lists', label: 'Lists', icon: NotebookText },
           { key: 'retention', label: 'Retention', icon: CalendarClock },
+          { key: 'groups', label: 'Approver Groups', icon: UserCheck },
         ] as const)
       : []),
     ...(canReadRoles ? ([{ key: 'roles', label: 'Access Roles', icon: ShieldCogCorner }] as const) : []),
@@ -62,7 +64,7 @@ export function SettingsDrawer({
   const entitiesActions = useRef<PanelActions | null>(null)
   // The footer works on the section on show.
   const shown = states[section]
-  const actions = { organisation: organisationActions, entities: entitiesActions, roles: rolesActions, retention: retentionActions, lists: null }[section]
+  const actions = { organisation: organisationActions, entities: entitiesActions, roles: rolesActions, retention: retentionActions, lists: null, groups: null }[section]
 
   return (
     <AppSheet
@@ -112,6 +114,9 @@ export function SettingsDrawer({
               </div>
               <div hidden={section !== 'retention'}>
                 <RetentionPanel open={open} onStateChange={markRetention} actionsRef={retentionActions} />
+              </div>
+              <div hidden={section !== 'groups'}>
+                <ApproverGroupsPanel open={open} />
               </div>
             </>
           )}

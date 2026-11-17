@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import type { PendingDocument } from '@/components/shared/documents-field'
 import { notifyError } from '@/lib/notify'
-import { Building2, CirclePlus, Paperclip, Scale } from 'lucide-react'
+import { Building2, CirclePlus, Paperclip, Scale, ShieldCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { AddCardSlot, ClientCardSkeleton } from '@/components/shared/card-skeletons'
@@ -30,6 +30,7 @@ import { EntityList } from '@/components/legal-entities/entity-list'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useOrgLocale } from '@/hooks/use-org-locale'
 import { ClientDocuments } from '@/components/clients/client-documents'
+import { ApprovalRulesEditor } from '@/components/approval/approval-rules-editor'
 import type { Client } from '@/types/entities'
 import { tr } from '@/lib/terms'
 
@@ -61,6 +62,7 @@ const SECTIONS = [
   { key: 'details', label: 'Client Details', icon: Building2, hint: 'Who the client is and who to talk to there.' },
   { key: 'entities', label: 'Legal Entities', icon: Scale, hint: 'The companies of its group that a contract can name.' },
   { key: 'attachments', label: 'Attachments', icon: Paperclip, hint: 'The files that belong to this client.' },
+  { key: 'approval', label: 'Approval Rules', icon: ShieldCheck, hint: 'Which approver group each document category goes to for this client.' },
 ] as const
 type SectionKey = (typeof SECTIONS)[number]['key']
 
@@ -299,6 +301,15 @@ export function ClientDialog({
             <p className="col-span-2 text-helper text-muted-foreground">
               {tr("Its default legal entity is created from the client name. Add the group's other companies once it is saved.")}
             </p>
+          ))}
+        {/* Saved on their own, a rule at a time. */}
+        {page === 'approval' &&
+          (client ? (
+            <div className="col-span-2">
+              <ApprovalRulesEditor scope="client" id={client.id} open={open} />
+            </div>
+          ) : (
+            <p className="col-span-2 text-helper text-muted-foreground">{tr('Approval rules can be set once the client is saved.')}</p>
           ))}
         {page === 'attachments' && (
           <ClientDocuments

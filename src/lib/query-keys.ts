@@ -16,6 +16,9 @@ export const QK = {
   // The categories a file's type is picked from, and the ones one record is offered.
   documentCategories: 'document-categories',
   documentTypes: 'document-types',
+  // Who approves which category: the groups, and one record's rules.
+  approverGroups: 'approver-groups',
+  approvalRules: 'approval-rules',
   engagements: 'engagements',
   engagementDocuments: 'engagement-documents',
   engagementTypes: 'engagement-types',

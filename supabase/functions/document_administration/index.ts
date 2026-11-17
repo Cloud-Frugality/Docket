@@ -14,12 +14,14 @@ import {
   APPROVAL_DECISIONS,
   APPROVAL_STATES,
   approvalRight,
-  approverPool,
   MAX_DECISION_COMMENT,
+  nextApprovalFor,
+  outstandingApprovers,
   retainUntil,
   submitRefusal,
   type ApprovalRight,
 } from "../_shared/file-approval.ts";
+import { loadRouting, type Routing } from "../_shared/approval-routing.ts";
 
 /**
  * The Documents page and everything that happens to a stored file after it is
@@ -171,45 +173,54 @@ function toDocument(row: Row, names: Map<string, string>) {
 
 // ---------------------------------------------------------------- approval rights
 
+/** Where one waiting file stands for the caller. */
+interface Standing {
+  right: ApprovalRight;
+  routing: Routing;
+  /** Whose approval the caller gives next where everyone must approve
+   *  (their own, or someone they stand in for); null when none is left. */
+  givesFor: string | null;
+}
+
+/** The file waits on something this caller can give now. */
+const waitsOn = (standing: Standing | null | undefined) =>
+  !!standing?.right.ok && (!standing.routing.requiresAll || standing.givesFor !== null);
+
 /**
- * The caller's right to decide each waiting file, by file id. An engagement's
- * file goes to its team's approvers; a client's file has no team, so it goes
- * to the global admins. Fails closed: a half-read pool approves nothing.
+ * Where each waiting file stands for the caller, by file id. A file goes to
+ * the group its category's rule names, else to its team's approvers; with
+ * nobody to ask it falls to the global admins. Fails closed: a half-read pool
+ * approves nothing.
  */
-async function approvalRights(
+async function standings(
   serviceClient: ServiceClient,
   callerId: string,
   caller: CallerTeams,
   rows: readonly Row[],
-): Promise<Map<string, ApprovalRight>> {
-  const out = new Map<string, ApprovalRight>();
+): Promise<Map<string, Standing>> {
+  const out = new Map<string, Standing>();
   if (rows.length === 0) return out;
-  const teamIds = [...new Set(rows.map((r) => r.team_id).filter((id): id is string => typeof id === "string"))];
-  const [approvers, admins, delegators, org] = await Promise.all([
-    serviceClient.from("team_approvers").select("team_id, profile_id, profiles(status)").in("team_id", teamIds),
-    serviceClient.from("team_members").select("team_id, user_id").eq("role", "team_admin").in("team_id", teamIds),
+  const [delegators, org] = await Promise.all([
     serviceClient.from("profiles").select("id").eq("delegate_id", callerId).eq("status", "active"),
     serviceClient.from("organisations").select("allow_self_approval").order("created_at").limit(1).maybeSingle(),
   ]);
-  const failed = approvers.error ?? admins.error ?? delegators.error ?? org.error;
-  if (failed) throw failed;
-  const ofTeam = (data: Row[] | null, key: string, teamId: unknown) =>
-    (data ?? []).filter((r) => r.team_id === teamId).map((r) => String(r[key]));
-  // A disabled default approver can't approve, so they don't hold the file.
-  const liveApprovers = ((approvers.data ?? []) as Row[])
-    .filter((r) => (r.profiles as { status?: unknown } | null)?.status === "active");
+  if (delegators.error ?? org.error) throw delegators.error ?? org.error;
   const delegatorIds = ((delegators.data ?? []) as Row[]).map((r) => String(r.id));
   // Where people may approve their own, nobody is treated as the uploader.
   const selfApproval = org.data?.allow_self_approval === true;
+  const routings = await loadRouting(serviceClient, rows, selfApproval);
   for (const row of rows) {
+    const routing = routings.get(String(row.id));
+    if (!routing) continue;
     const uploaderId = selfApproval || typeof row.uploaded_by !== "string" ? null : row.uploaded_by;
-    out.set(String(row.id), approvalRight({
-      callerId,
-      uploaderId,
-      callerIsGlobalAdmin: caller.globalAdmin,
-      pool: approverPool(ofTeam(liveApprovers, "profile_id", row.team_id), ofTeam(admins.data as Row[] | null, "user_id", row.team_id), uploaderId),
-      delegatorIds,
-    }));
+    const right = approvalRight({ callerId, uploaderId, callerIsGlobalAdmin: caller.globalAdmin, pool: routing.pool, delegatorIds });
+    out.set(String(row.id), {
+      right,
+      routing,
+      givesFor: right.ok && routing.requiresAll
+        ? nextApprovalFor({ callerId, pool: routing.pool, delegatorIds, approvedIds: routing.approvedIds })
+        : null,
+    });
   }
   return out;
 }
@@ -225,11 +236,11 @@ async function readRegisterRow(serviceClient: ServiceClient, record: string, doc
   return { row: (data as Row | null) ?? null, error };
 }
 
-/** The caller's right on one file: decided only when it's waiting. */
-async function rightOn(serviceClient: ServiceClient, callerId: string, row: Row): Promise<ApprovalRight | null> {
+/** Where one file stands for the caller: only a waiting file has a standing. */
+async function standingOn(serviceClient: ServiceClient, callerId: string, row: Row): Promise<Standing | null> {
   if (row.approval_state !== "pending") return null;
   const caller = await callerTeams(serviceClient, callerId);
-  return (await approvalRights(serviceClient, callerId, caller, [row])).get(String(row.id)) ?? null;
+  return (await standings(serviceClient, callerId, caller, [row])).get(String(row.id)) ?? null;
 }
 
 // ---------------------------------------------------------------- reads
@@ -313,9 +324,10 @@ async function handleDashboard(serviceClient: ServiceClient, request: Request, c
   const failed = waiting.error ?? recent.error ?? counts.find((c) => c.error)?.error;
   if (failed) return internalError(request, failed, "document dashboard");
 
-  const rights = await approvalRights(serviceClient, callerId, caller, waiting.data);
+  const standing = await standings(serviceClient, callerId, caller, waiting.data);
+  // Not the ones the caller has already approved and others still hold.
   const mine = waiting.data
-    .filter((row) => rights.get(String(row.id))?.ok)
+    .filter((row) => waitsOn(standing.get(String(row.id))))
     .sort((a, b) => String(a.submitted_at ?? "").localeCompare(String(b.submitted_at ?? "")));
   const recentRows = (recent.data ?? []) as Row[];
   const names = await namesFor(serviceClient, [...mine, ...recentRows]);
@@ -337,17 +349,32 @@ async function handleApproval(serviceClient: ServiceClient, request: Request, pa
   if (error) return internalError(request, error, "read document");
   if (!row) return jsonResponse({ error: "Document not found." }, request, 404);
 
-  const [right, writeLevel, deleteLevel, names, today] = await Promise.all([
-    rightOn(serviceClient, callerId, row),
+  const [standing, writeLevel, deleteLevel, today, flags, given] = await Promise.all([
+    standingOn(serviceClient, callerId, row),
     callerLevel(serviceClient, callerId, ENTITY, "write"),
     callerLevel(serviceClient, callerId, ENTITY, "delete"),
-    namesFor(serviceClient, [row]),
     orgToday(serviceClient),
+    serviceClient.from(REGISTER[record].table).select("decided_for_group").eq("id", documentId).maybeSingle(),
+    serviceClient.from("document_approvals").select("profile_id").eq("record", record).eq("document_id", documentId),
   ]);
+  if (flags.error ?? given.error) return internalError(request, flags.error ?? given.error, "read approvals");
+  const right = standing?.right ?? null;
+  const routing = standing?.routing ?? null;
   const mine = row.uploaded_by === callerId;
   if (readLevel < LEVEL_ALL && !mine && !right?.ok) return jsonResponse({ error: "Document not found." }, request, 404);
 
+  const approvedIds = ((given.data ?? []) as Row[]).map((a) => String(a.profile_id));
+  const names = await buildDisplayNameMap(serviceClient, new Set([
+    ...PEOPLE_COLUMNS.map((c) => row[c]).filter((id): id is string => typeof id === "string"),
+    ...(routing?.pool ?? []),
+    ...approvedIds,
+    ...(standing?.givesFor ? [standing.givesFor] : []),
+  ]));
   const nameOf = (id: unknown) => (typeof id === "string" ? (names.get(id) ?? "Unknown") : null);
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  // Whose approval the caller's Approve gives, when it isn't their own.
+  const actingFor = !right?.ok ? null : routing?.requiresAll ? (standing?.givesFor === callerId ? null : standing?.givesFor ?? null) : right.actingFor;
+  const outstanding = routing?.requiresAll ? outstandingApprovers(routing.pool, routing.approvedIds) : [];
   const refusal = submitRefusal({ approvalState: String(row.approval_state), archived: !!row.archived_at, isLatest: row.is_latest === true });
   const maySubmit = mine || writeLevel >= LEVEL_ALL;
   return jsonResponse({
@@ -359,11 +386,25 @@ async function handleApproval(serviceClient: ServiceClient, request: Request, pa
       decidedForDisplayName: nameOf(row.decided_for),
       decidedAtUtc: row.decided_at ?? null,
       decisionComment: row.decision_comment ?? null,
+      // One member approved for a group that needed everyone.
+      decidedForGroup: flags.data?.decided_for_group === true,
       canSubmit: maySubmit && refusal === null,
       canDecide: right?.ok === true,
       // Why the caller can't decide a waiting file, so the screen can say.
       decideReason: right && !right.ok ? right.reason : null,
-      actingForDisplayName: right?.ok ? nameOf(right.actingFor) : null,
+      actingForDisplayName: nameOf(actingFor),
+      // Who a waiting file is with: the group its rule names (null for the
+      // default approvers) and the people who can approve it.
+      approverGroupName: routing?.groupName ?? null,
+      requiresAll: routing?.requiresAll === true,
+      approvers: (routing?.pool ?? [])
+        .map((id) => ({ name: names.get(id) ?? "Unknown", approved: routing?.requiresAll === true && routing.approvedIds.includes(id) }))
+        .sort(byName),
+      // The approvals a settled file gathered, where everyone was asked.
+      approvedByNames: row.approval_state === "approved" ? approvedIds.map((id) => names.get(id) ?? "Unknown").sort() : [],
+      // Approve gives one approval; for the group settles it without the rest.
+      canApprove: waitsOn(standing),
+      canApproveForGroup: right?.ok === true && outstanding.some((id) => id !== standing?.givesFor),
       onHold: row.on_hold === true,
       canHold: deleteLevel >= LEVEL_ALL && !row.archived_at,
       retainUntil: row.retain_until ?? null,
@@ -381,7 +422,7 @@ async function handleUrl(serviceClient: ServiceClient, request: Request, params:
   if (error) return internalError(request, error, "read document");
   // At Own: your uploads, and a file waiting on your decision (you can't
   // approve what you can't read).
-  const visible = !!row && (readLevel >= LEVEL_ALL || row.uploaded_by === callerId || (await rightOn(serviceClient, callerId, row))?.ok === true);
+  const visible = !!row && (readLevel >= LEVEL_ALL || row.uploaded_by === callerId || (await standingOn(serviceClient, callerId, row))?.right.ok === true);
   if (!row || !visible) return jsonResponse({ error: "Document not found." }, request, 404);
 
   const { data: stored, error: storedError } = await serviceClient.from(cfg.table).select("storage_path").eq("id", documentId).maybeSingle();
@@ -441,11 +482,15 @@ async function handleSubmit(ctx: MutationContext): Promise<Response> {
   const refusal = submitRefusal({ approvalState: String(row.approval_state), archived: !!row.archived_at, isLatest: row.is_latest === true });
   if (refusal) return jsonResponse({ error: refusal }, request, 400);
 
+  // A new round starts with nobody's approval.
+  const cleared = await serviceClient.from("document_approvals").delete().eq("record", String(row.record)).eq("document_id", String(row.id));
+  if (cleared.error) return internalError(request, cleared.error, "clear approvals");
   // The state is checked again in the update, so two submits can't both land.
   const { data, error } = await serviceClient
     .from(table)
     .update({
       approval_state: "pending",
+      decided_for_group: false,
       submitted_by: callerId,
       submitted_at: new Date().toISOString(),
       decided_by: null,
@@ -461,11 +506,17 @@ async function handleSubmit(ctx: MutationContext): Promise<Response> {
   return jsonResponse({ message: "Sent for approval." }, request);
 }
 
-/** Approve a waiting file or send it back. Approving starts its retention. */
+/**
+ * Approve a waiting file or send it back. Where its group needs everyone, an
+ * approval is recorded and the file waits for the rest, unless the member
+ * approves for the group (forGroup, with a reason). Approving starts its
+ * retention.
+ */
 async function handleDecide(ctx: MutationContext): Promise<Response> {
   const { serviceClient, callerId, request, payload } = ctx;
   const decision = typeof payload.decision === "string" ? payload.decision : "";
   const comment = typeof payload.comment === "string" ? payload.comment.trim() : "";
+  const forGroup = payload.forGroup === true;
   if (!(APPROVAL_DECISIONS as readonly string[]).includes(decision)) return jsonResponse({ error: "Invalid decision." }, request, 400);
   if (comment.length > MAX_DECISION_COMMENT) {
     return jsonResponse({ error: `The comment must be ${MAX_DECISION_COMMENT} characters or fewer.` }, request, 400);
@@ -476,8 +527,33 @@ async function handleDecide(ctx: MutationContext): Promise<Response> {
   if (file instanceof Response) return file;
   const { row, table } = file;
   if (row.approval_state !== "pending") return jsonResponse({ error: "This file is not waiting for approval." }, request, 400);
-  const right = await rightOn(serviceClient, callerId, row);
-  if (!right?.ok) return jsonResponse({ error: right?.reason ?? "You can't decide this file." }, request, 403);
+  const standing = await standingOn(serviceClient, callerId, row);
+  if (!standing?.right.ok) {
+    return jsonResponse({ error: standing && !standing.right.ok ? standing.right.reason : "You can't decide this file." }, request, 403);
+  }
+  const { right, routing, givesFor } = standing;
+  const fileApprovals = { record: String(row.record), document_id: String(row.id) };
+
+  let actingFor = right.actingFor;
+  let settledForGroup = false;
+  if (decision === "approved" && routing.requiresAll) {
+    if (forGroup && !comment) return jsonResponse({ error: "Say why you are approving for the group." }, request, 400);
+    if (!forGroup && givesFor === null) return jsonResponse({ error: "You have already approved this file." }, request, 400);
+    if (givesFor !== null) {
+      const { error } = await serviceClient.from("document_approvals").upsert(
+        { ...fileApprovals, profile_id: givesFor, approved_by: callerId },
+        { onConflict: "record,document_id,profile_id", ignoreDuplicates: true },
+      );
+      if (error) return internalError(request, error, "record approval");
+    }
+    // Read back, so two members approving together can't both think they're not last.
+    const { data: given, error: givenError } = await serviceClient.from("document_approvals").select("profile_id").match(fileApprovals);
+    if (givenError) return internalError(request, givenError, "read approvals");
+    const waitingOn = outstandingApprovers(routing.pool, ((given ?? []) as Row[]).map((a) => String(a.profile_id)));
+    if (waitingOn.length > 0 && !forGroup) return jsonResponse({ message: "Approval recorded.", waitingOn: waitingOn.length }, request);
+    settledForGroup = waitingOn.length > 0;
+    actingFor = givesFor !== null && givesFor !== callerId ? givesFor : null;
+  }
 
   let keptUntil: string | null = null;
   if (decision === "approved") {
@@ -491,7 +567,8 @@ async function handleDecide(ctx: MutationContext): Promise<Response> {
     .update({
       approval_state: decision,
       decided_by: callerId,
-      decided_for: right.actingFor,
+      decided_for: actingFor,
+      decided_for_group: settledForGroup,
       decided_at: new Date().toISOString(),
       decision_comment: comment || null,
       retain_until: keptUntil,
@@ -501,6 +578,8 @@ async function handleDecide(ctx: MutationContext): Promise<Response> {
     .select("id");
   if (error) return internalError(request, error, "decide document");
   if (!data?.length) return jsonResponse({ error: "Someone else decided this file just now." }, request, 409);
+  // Sent back: the approvals given so far don't carry to the next round.
+  if (decision === "sent_back") await serviceClient.from("document_approvals").delete().match(fileApprovals);
   return jsonResponse({ message: decision === "approved" ? "Approved." : "Sent back." }, request);
 }
 

@@ -3,7 +3,7 @@ import type { CardFold } from '@/hooks/use-card-density'
 import type { PendingDocument } from '@/components/shared/documents-field'
 import { notifyError } from '@/lib/notify'
 import { DateRangeField } from '@/components/shared/date-fields'
-import { Briefcase, CalendarRange, CirclePlus, Paperclip } from 'lucide-react'
+import { Briefcase, CalendarRange, CirclePlus, Paperclip, ShieldCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { AddCardSlot, EngagementCardSkeleton } from '@/components/shared/card-skeletons'
@@ -27,6 +27,7 @@ import {
 import { CAL_END, CAL_START } from '@/components/shared/pricing-grid'
 import { FilterField } from '@/components/shared/filter-drawer'
 import { EngagementDocuments } from '@/components/engagements/engagement-documents'
+import { ApprovalRulesEditor } from '@/components/approval/approval-rules-editor'
 import { COUNTRIES, ENGAGEMENT_STATUSES, ENGAGEMENT_STATUS_LABELS, type EngagementStatus } from '@/lib/constants'
 import { PANEL_BUTTON_PRIMARY } from '@/lib/ui-classes'
 import { useCreateEngagement, useUpdateEngagement, useUploadEngagementDocument } from '@/hooks/use-engagements'
@@ -87,6 +88,7 @@ const SECTIONS = [
   { key: 'details', label: 'Engagement Details', icon: Briefcase, hint: 'What the work is and which team owns it.' },
   { key: 'terms', label: 'Entities and Dates', icon: CalendarRange, hint: 'Who the contract is between, and when it runs.' },
   { key: 'attachments', label: 'Attachments', icon: Paperclip, hint: 'The files that belong to this engagement.' },
+  { key: 'approval', label: 'Approval Rules', icon: ShieldCheck, hint: 'Which approver group each document category goes to for this engagement.' },
 ] as const
 type SectionKey = (typeof SECTIONS)[number]['key']
 
@@ -335,7 +337,7 @@ export function EngagementDialog({
         {/* Only the fields go read-only, so the files can still be downloaded. */}
         <div
           inert={readOnly || undefined}
-          className={cn('col-span-2 grid grid-cols-2 gap-4', readOnly && 'opacity-60', page === 'attachments' && 'hidden')}
+          className={cn('col-span-2 grid grid-cols-2 gap-4', readOnly && 'opacity-60', (page === 'attachments' || page === 'approval') && 'hidden')}
         >
         {page === 'details' && (
           <>
@@ -465,6 +467,15 @@ export function EngagementDialog({
 
         </div>
 
+        {/* Saved on their own, a rule at a time. */}
+        {page === 'approval' &&
+          (engagement ? (
+            <div className="col-span-2">
+              <ApprovalRulesEditor scope="engagement" id={engagement.id} open={open} />
+            </div>
+          ) : (
+            <p className="col-span-2 text-helper text-muted-foreground">{tr('Approval rules can be set once the engagement is saved.')}</p>
+          ))}
         {page === 'attachments' && (
           <EngagementDocuments
             engagementId={engagement?.id ?? null}

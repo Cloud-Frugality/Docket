@@ -327,3 +327,56 @@ export interface DocumentTypeOption {
 export function getDocumentTypes(record: 'engagement' | 'client', recordId: string | null) {
   return invokeQuery<{ types: DocumentTypeOption[] }>(FN, { resource: 'document_types', record, recordId: recordId ?? undefined }).then((r) => r.types)
 }
+
+// ── Approver groups and approval rules ──────────────────────────────────────
+export interface ApproverGroup {
+  id: string
+  /** Null for a group kept for the whole organisation. */
+  teamId: string | null
+  name: string
+  /** Every member approves, rather than any one. */
+  requiresAll: boolean
+  members: { personId: string; name: string }[]
+  /** The rules that send files to it. */
+  ruleCount: number
+}
+
+export interface ApproverGroups {
+  groups: ApproverGroup[]
+  canEditOrganisation: boolean
+  canEditTeam: boolean
+}
+
+/** The organisation's groups, and one team's when a team is named. */
+export function listApproverGroups(teamId: string | null) {
+  return invokeQuery<ApproverGroups>(FN, { resource: 'approver_groups', teamId: teamId ?? undefined })
+}
+
+export function saveApproverGroup(input: { groupId?: string; teamId: string | null; name: string; requiresAll: boolean; memberIds: string[] }) {
+  return invokeMutation<{ message: string; id?: string }>(FN, 'save_approver_group', input)
+}
+
+export function deleteApproverGroup(groupId: string) {
+  return invokeMutation<{ message: string }>(FN, 'delete_approver_group', { groupId })
+}
+
+export type RuleScope = 'team' | 'client' | 'engagement'
+
+export interface ApprovalRules {
+  rules: { categoryId: string; groupId: string }[]
+  /** What an engagement falls back to: its client's rules, then its team's. */
+  inherited: { categoryId: string; groupId: string; from: 'client' | 'team' }[]
+  /** The groups a rule here can name. */
+  groups: { id: string; teamId: string | null; name: string; requiresAll: boolean }[]
+  categories: { id: string; name: string; isActive: boolean }[]
+  canEdit: boolean
+}
+
+export function getApprovalRules(scope: RuleScope, id: string) {
+  return invokeQuery<ApprovalRules>(FN, { resource: 'approval_rules', scope, id })
+}
+
+/** Sets or changes one category's rule; no group removes it. */
+export function setApprovalRule(input: { scope: RuleScope; id: string; categoryId: string; groupId: string | null }) {
+  return invokeMutation<{ message: string }>(FN, 'set_approval_rule', input)
+}

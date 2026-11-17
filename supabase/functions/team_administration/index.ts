@@ -4,7 +4,7 @@ import { RATE_LIMIT_RESPONSE, takeRateLimitToken } from "../_shared/rate-limit.t
 import type { ServiceClient } from "../_shared/service-client.ts";
 import { buildDisplayNameMap } from "../_shared/display-names.ts";
 import { isCountryCode, isUniqueViolation, isUuid, MAX_NAME, overMaxLength } from "../_shared/validation.ts";
-import { LEVEL_ALL, callerLevel } from "../_shared/permissions.ts";
+import { LEVEL_ALL, callerLevel, callerTeams } from "../_shared/permissions.ts";
 import { selectAllRows, selectForIds } from "../_shared/paging.ts";
 import { CURRENCIES, DATE_FORMATS, TIME_ZONES } from "../_shared/vocabularies.ts";
 import { deleteEntity, isLiveEntityOf, listEntities, saveEntity } from "../_shared/legal-entities.ts";
@@ -12,7 +12,7 @@ import { effectiveCountry, effectiveCurrency, loadOrgLocale } from "../_shared/o
 import { TERM_KEYS, cleanTerm } from "../_shared/terms.ts";
 import { idList } from "../_shared/list-links.ts";
 import { allowedDocumentTypes } from "../_shared/document-categories.ts";
-import { parseRetentionYears } from "../_shared/file-approval.ts";
+import { parseGroupName, parseRetentionYears, RULE_SCOPES, type RuleScope } from "../_shared/file-approval.ts";
 import {
   canManageMembers,
   cleanTeamDetails,
@@ -56,6 +56,51 @@ async function theOrganisation(serviceClient: ServiceClient) {
 Deno.serve((request) =>
   withAuthorizedCaller(request, async ({ request, serviceClient, callerId }) => {
   const globalAdmin = await isGlobalAdmin(serviceClient, callerId);
+
+  // Whose approval rules these are: who may read and change them, and which
+  // team's approver groups they can name besides the organisation's.
+  type RuleTarget = { scope: RuleScope; id: string; teamId: string | null; clientId: string | null; canRead: boolean; canEdit: boolean };
+  const ruleTarget = async (scope: unknown, id: unknown): Promise<RuleTarget | Response> => {
+    if (!(RULE_SCOPES as readonly unknown[]).includes(scope) || !isUuid(id)) return jsonResponse({ error: "Invalid record." }, request, 400);
+    const missing = () => jsonResponse({ error: "Record not found." }, request, 404);
+    if (scope === "team") {
+      const [{ data }, role] = await Promise.all([
+        serviceClient.from("teams").select("id").eq("id", id).maybeSingle(),
+        roleInTeam(serviceClient, id, callerId),
+      ]);
+      if (!data) return missing();
+      return { scope, id, teamId: id, clientId: null, canRead: globalAdmin || !!role, canEdit: canManageMembers(globalAdmin, role) };
+    }
+    if (scope === "client") {
+      const [{ data }, read, write] = await Promise.all([
+        serviceClient.from("clients").select("id, created_by").eq("id", id).maybeSingle(),
+        callerLevel(serviceClient, callerId, "Clients", "read"),
+        callerLevel(serviceClient, callerId, "Clients", "write"),
+      ]);
+      if (!data) return missing();
+      // Own on Clients is the clients you created.
+      const own = data.created_by === callerId;
+      return { scope: "client", id, teamId: null, clientId: id, canRead: read >= LEVEL_ALL || (read > 0 && own), canEdit: write >= LEVEL_ALL || (write > 0 && own) };
+    }
+    const [{ data }, read, write, teams] = await Promise.all([
+      serviceClient.from("engagements").select("id, team_id, client_id").eq("id", id).maybeSingle(),
+      callerLevel(serviceClient, callerId, "Engagements", "read"),
+      callerLevel(serviceClient, callerId, "Engagements", "write"),
+      callerTeams(serviceClient, callerId),
+    ]);
+    if (!data) return missing();
+    // An engagement is changed by its owning team's members.
+    const inTeam = globalAdmin || teams.teamIds.includes(String(data.team_id));
+    return {
+      scope: "engagement",
+      id,
+      teamId: String(data.team_id),
+      clientId: String(data.client_id),
+      canRead: read >= LEVEL_ALL || (read > 0 && inTeam),
+      canEdit: write > 0 && inTeam,
+    };
+  };
+  const RULE_COLUMN: Record<RuleScope, string> = { team: "team_id", client: "client_id", engagement: "engagement_id" };
 
   // Reads
   if (request.method === "GET") {
@@ -230,6 +275,77 @@ Deno.serve((request) =>
       } catch (error) {
         return internalError(request, error, "document types");
       }
+    }
+
+    // Approver groups: the organisation's, and one team's when a team is
+    // named. Every signed-in user reads them, since the rules name them.
+    if (resource === "approver_groups") {
+      const teamId = url.searchParams.get("teamId") ?? "";
+      if (teamId && !isUuid(teamId)) return jsonResponse({ error: "A valid team id is required." }, request, 400);
+      const { data: groups, error } = await selectAllRows(() => {
+        const q = serviceClient.from("approver_groups").select("id, team_id, name, requires_all");
+        return (teamId ? q.or(`team_id.is.null,team_id.eq.${teamId}`) : q.is("team_id", null)).order("name").order("id");
+      });
+      if (error) return internalError(request, error, "approver groups");
+      const groupIds = groups.map((g) => String(g.id));
+      const [members, rules, role] = await Promise.all([
+        selectForIds(groupIds, (chunk) =>
+          serviceClient.from("approver_group_members").select("group_id, profile_id").in("group_id", chunk).order("group_id").order("profile_id")),
+        selectForIds(groupIds, (chunk) => serviceClient.from("approval_rules").select("id, group_id").in("group_id", chunk).order("id")),
+        teamId ? roleInTeam(serviceClient, teamId, callerId) : Promise.resolve(null),
+      ]);
+      if (members.error ?? rules.error) return internalError(request, members.error ?? rules.error, "approver group members");
+      const names = await buildDisplayNameMap(serviceClient, members.data.map((m) => String(m.profile_id)));
+      return jsonResponse({
+        groups: groups.map((g) => ({
+          id: g.id,
+          teamId: g.team_id ?? null,
+          name: g.name,
+          requiresAll: g.requires_all === true,
+          members: members.data
+            .filter((m) => m.group_id === g.id)
+            .map((m) => ({ personId: String(m.profile_id), name: names.get(String(m.profile_id)) ?? "Unknown" }))
+            .sort((a, b) => a.name.localeCompare(b.name)),
+          ruleCount: rules.data.filter((r) => r.group_id === g.id).length,
+        })),
+        canEditOrganisation: globalAdmin,
+        canEditTeam: !!teamId && canManageMembers(globalAdmin, role),
+      }, request);
+    }
+
+    // One team's, client's or engagement's approval rules, with the groups
+    // and categories a rule can name. An engagement also gets the rules it
+    // falls back to: its client's, then its team's.
+    if (resource === "approval_rules") {
+      const target = await ruleTarget(url.searchParams.get("scope"), url.searchParams.get("id"));
+      if (target instanceof Response) return target;
+      if (!target.canRead) return jsonResponse({ error: "You don't have permission to read these approval rules." }, request, 403);
+      const rulesOf = (scope: RuleScope, id: string) =>
+        selectAllRows(() => serviceClient.from("approval_rules").select("id, category_id, group_id").eq(RULE_COLUMN[scope], id).order("id"));
+      const none = Promise.resolve({ data: [] as Record<string, unknown>[], error: null });
+      const [own, fromClient, fromTeam, groups, categories] = await Promise.all([
+        rulesOf(target.scope, target.id),
+        target.scope === "engagement" && target.clientId ? rulesOf("client", target.clientId) : none,
+        target.scope === "engagement" && target.teamId ? rulesOf("team", target.teamId) : none,
+        selectAllRows(() => {
+          const q = serviceClient.from("approver_groups").select("id, team_id, name, requires_all");
+          return (target.teamId ? q.or(`team_id.is.null,team_id.eq.${target.teamId}`) : q.is("team_id", null)).order("name").order("id");
+        }),
+        selectAllRows(() => serviceClient.from("document_categories").select("id, name, is_active, sort_order").order("sort_order").order("id")),
+      ]);
+      const failed = own.error ?? fromClient.error ?? fromTeam.error ?? groups.error ?? categories.error;
+      if (failed) return internalError(request, failed, "approval rules");
+      const shape = (r: Record<string, unknown>) => ({ categoryId: String(r.category_id), groupId: String(r.group_id) });
+      return jsonResponse({
+        rules: own.data.map(shape),
+        inherited: [
+          ...fromClient.data.map((r) => ({ ...shape(r), from: "client" })),
+          ...fromTeam.data.map((r) => ({ ...shape(r), from: "team" })),
+        ],
+        groups: groups.data.map((g) => ({ id: g.id, teamId: g.team_id ?? null, name: g.name, requiresAll: g.requires_all === true })),
+        categories: categories.data.map((c) => ({ id: c.id, name: c.name, isActive: c.is_active !== false })),
+        canEdit: target.canEdit,
+      }, request);
     }
 
     // The global admins themselves, for the Organisation settings.
@@ -857,7 +973,97 @@ Deno.serve((request) =>
     return jsonResponse({ message: "Retention saved." }, request);
   };
 
+  // Approver groups: the organisation's are kept by global admins, a team's
+  // by its team admins.
+  const mayKeepGroups = async (teamId: string | null) =>
+    teamId === null ? globalAdmin : canManageMembers(globalAdmin, await roleInTeam(serviceClient, teamId, callerId));
+  const GROUPS_ONLY = (teamId: string | null) =>
+    teamId === null
+      ? "Only a global admin can change the organisation's approver groups."
+      : "Only a team admin or a global admin can change this team's approver groups.";
+
+  const saveApproverGroup = async (): Promise<Response> => {
+    const teamId = payload.teamId === undefined || payload.teamId === null || payload.teamId === "" ? null : payload.teamId;
+    if (teamId !== null && !isUuid(teamId)) return jsonResponse({ error: "A valid team id is required." }, request, 400);
+    if (!(await mayKeepGroups(teamId))) return jsonResponse({ error: GROUPS_ONLY(teamId) }, request, 403);
+    const groupId = payload.groupId === undefined || payload.groupId === null || payload.groupId === "" ? null : payload.groupId;
+    if (groupId !== null && !isUuid(groupId)) return jsonResponse({ error: "Invalid group id." }, request, 400);
+    const parsed = parseGroupName(payload.name);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, request, 400);
+    const memberIds = idList(payload.memberIds);
+    if (!memberIds) return jsonResponse({ error: "Members must be a list." }, request, 400);
+    const people = await selectForIds(memberIds, (chunk) =>
+      serviceClient.from("profiles").select("id").in("id", chunk).eq("status", "active").order("id")
+    );
+    if (people.error) return internalError(request, people.error, "group members lookup");
+    if (people.data.length !== memberIds.length) return jsonResponse({ error: "Every member must be an active person." }, request, 400);
+    const { data, error } = await serviceClient.rpc("save_approver_group", {
+      p_group_id: groupId,
+      p_team_id: teamId,
+      p_name: parsed.name,
+      p_requires_all: payload.requiresAll === true,
+      p_member_ids: memberIds,
+      p_actor: callerId,
+    });
+    if (error) {
+      if (isUniqueViolation(error)) return jsonResponse({ error: "A group with that name already exists." }, request, 409);
+      if (error.code === "23503") return jsonResponse({ error: "That team no longer exists." }, request, 400);
+      return internalError(request, error, "approver group save");
+    }
+    if (!data) return jsonResponse({ error: "Group not found." }, request, 404);
+    return jsonResponse({ message: "Group saved.", id: data }, request);
+  };
+
+  // Its rules go with it, and their categories fall back to the default approvers.
+  const deleteApproverGroup = async (): Promise<Response> => {
+    const groupId = payload.groupId;
+    if (!isUuid(groupId)) return jsonResponse({ error: "Invalid group id." }, request, 400);
+    const { data: group, error: readErr } = await serviceClient.from("approver_groups").select("id, team_id").eq("id", groupId).maybeSingle();
+    if (readErr) return internalError(request, readErr, "approver group read");
+    if (!group) return jsonResponse({ error: "Group not found." }, request, 404);
+    const teamId = typeof group.team_id === "string" ? group.team_id : null;
+    if (!(await mayKeepGroups(teamId))) return jsonResponse({ error: GROUPS_ONLY(teamId) }, request, 403);
+    const { error } = await serviceClient.from("approver_groups").delete().eq("id", groupId);
+    if (error) return internalError(request, error, "approver group delete");
+    return jsonResponse({ message: "Group deleted." }, request);
+  };
+
+  // One category's rule on a team, a client or an engagement: set, changed,
+  // or removed when no group is named.
+  const setApprovalRule = async (): Promise<Response> => {
+    const target = await ruleTarget(payload.scope, payload.id);
+    if (target instanceof Response) return target;
+    if (!target.canEdit) return jsonResponse({ error: "You don't have permission to change these approval rules." }, request, 403);
+    const categoryId = payload.categoryId;
+    if (!isUuid(categoryId)) return jsonResponse({ error: "Invalid category id." }, request, 400);
+    const groupId = payload.groupId === undefined || payload.groupId === null || payload.groupId === "" ? null : payload.groupId;
+    if (groupId !== null) {
+      if (!isUuid(groupId)) return jsonResponse({ error: "Invalid group id." }, request, 400);
+      const { data: group, error } = await serviceClient.from("approver_groups").select("id, team_id").eq("id", groupId).maybeSingle();
+      if (error) return internalError(request, error, "approver group read");
+      // The organisation's groups, or the groups of the team the record belongs to.
+      if (!group || (group.team_id !== null && group.team_id !== target.teamId)) {
+        return jsonResponse({ error: "That approver group can't be used here." }, request, 400);
+      }
+    }
+    const { error } = await serviceClient.rpc("set_approval_rule", {
+      p_scope: target.scope,
+      p_id: target.id,
+      p_category_id: categoryId,
+      p_group_id: groupId,
+      p_actor: callerId,
+    });
+    if (error) {
+      if (error.code === "23503") return jsonResponse({ error: "That category or group no longer exists." }, request, 400);
+      return internalError(request, error, "approval rule");
+    }
+    return jsonResponse({ message: groupId ? "Rule saved." : "Rule removed." }, request);
+  };
+
   const MUTATIONS: Record<string, () => Promise<Response>> = {
+    save_approver_group: saveApproverGroup,
+    delete_approver_group: deleteApproverGroup,
+    set_approval_rule: setApprovalRule,
     create_team: createTeam,
     update_team: updateTeam,
     delete_team: deleteTeam,

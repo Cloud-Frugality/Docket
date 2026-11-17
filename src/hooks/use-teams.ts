@@ -1,5 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  deleteApproverGroup,
+  getApprovalRules,
+  listApproverGroups,
+  saveApproverGroup,
+  setApprovalRule,
+  type RuleScope,
   deleteDocumentCategory,
   getDocumentTypes,
   listDocumentCategories,
@@ -238,4 +244,32 @@ export function useSaveCategoryRetention() {
 /** The types a file on one client or engagement may be. */
 export function useDocumentTypes(record: 'engagement' | 'client', recordId: string | null, enabled: boolean) {
   return useQuery({ queryKey: [QK.documentTypes, record, recordId], queryFn: () => getDocumentTypes(record, recordId), enabled })
+}
+
+// ── Approver groups and approval rules ──────────────────────────────────────
+// A group or rule change moves who a waiting file is with.
+const APPROVAL_KEYS = [[QK.approverGroups], [QK.approvalRules], [QK.fileApproval], [QK.documentDashboard]] as const
+
+export function useApproverGroups(teamId: string | null, enabled = true) {
+  return useQuery({ queryKey: [QK.approverGroups, teamId], queryFn: () => listApproverGroups(teamId), enabled })
+}
+
+export function useSaveApproverGroup() {
+  return useInvalidatingMutation(APPROVAL_KEYS, saveApproverGroup, 'Unable to save the approver group.')
+}
+
+export function useDeleteApproverGroup() {
+  return useInvalidatingMutation(APPROVAL_KEYS, deleteApproverGroup, 'Unable to delete the approver group.')
+}
+
+export function useApprovalRules(scope: RuleScope, id: string | null, enabled = true) {
+  return useQuery({
+    queryKey: [QK.approvalRules, scope, id],
+    queryFn: () => getApprovalRules(scope, id as string),
+    enabled: enabled && !!id,
+  })
+}
+
+export function useSetApprovalRule() {
+  return useInvalidatingMutation(APPROVAL_KEYS, setApprovalRule, 'Unable to save the approval rule.')
 }

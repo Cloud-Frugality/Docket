@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { notifyError } from '@/lib/notify'
-import { Trash2, UserCheck, UsersRound, X } from 'lucide-react'
+import { ShieldCheck, Trash2, UserCheck, UsersRound, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -22,6 +22,8 @@ import { EmptyState } from '@/components/shared/empty-state'
 import { FilterField } from '@/components/shared/filter-drawer'
 import { SectionMenu } from '@/components/shared/section-menu'
 import { PanelHeading } from '@/components/settings/panel-heading'
+import { ApproverGroupsEditor } from '@/components/approval/approver-groups-editor'
+import { ApprovalRulesEditor } from '@/components/approval/approval-rules-editor'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useOrgLocale } from '@/hooks/use-org-locale'
 import { usePeople } from '@/hooks/use-people'
@@ -69,6 +71,7 @@ const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.l
 const PAGES = [
   { key: 'details', label: 'Team Details', icon: UsersRound, hint: 'What the team is called and where it sits.' },
   { key: 'settings', label: 'Approvers and Members', icon: UserCheck, hint: 'Who is in the team and who approves its documents.' },
+  { key: 'approval', label: 'Approval Rules', icon: ShieldCheck, hint: 'Which approver group each document category goes to for this team.' },
 ] as const
 type Page = (typeof PAGES)[number]['key']
 const membersOf = (rows: readonly DraftMember[] | undefined) =>
@@ -229,7 +232,6 @@ export function TeamDrawer({
 
   const nameInvalid = attempted && !name.trim()
   const countryInvalid = attempted && !countryCode
-    .replaceAll('{seq}', '0042')
   const emailInvalid = attempted && !!email.trim() && !EMAIL_RE.test(email.trim())
 
   // Approvers are anyone active; the saved ones stay named even when the
@@ -409,6 +411,18 @@ export function TeamDrawer({
               <SelectField label="Region" value={region} disabled={!canEditDetails} options={REGION_OPTIONS} onChange={setRegion} />
               <SelectField label="Default Currency" value={currency} disabled={!canEditDetails || locale.lockCurrency} options={currencyOptions} onChange={setCurrency} />
             </>
+          ) : page === 'approval' ? (
+            // Saved on their own, a group or a rule at a time.
+            <>
+              <FormSection label="This Team's Approver Groups" />
+              <div className="col-span-2">
+                <ApproverGroupsEditor teamId={selected.id} open={open} />
+              </div>
+              <FormSection label="Rules by Document Category" />
+              <div className="col-span-2">
+                <ApprovalRulesEditor scope="team" id={selected.id} open={open} />
+              </div>
+            </>
           ) : (
             <>
 
@@ -447,6 +461,9 @@ export function TeamDrawer({
                   keepPlaceholder
                 />
               </div>
+              <p className="col-span-2 -mt-2 text-helper text-muted-foreground">
+                They approve any document category that has no approval rule. With none set, the team admins do.
+              </p>
               {approverIds.length > 0 && (
                 <div className="col-span-2 flex min-h-6 flex-wrap items-center gap-3">
                   {canEditMembers ? (
