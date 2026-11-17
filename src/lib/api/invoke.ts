@@ -16,22 +16,12 @@ export type FunctionName =
   | 'bug_administration'
   // Feature requests and their one-vote-per-user board.
   | 'feature_request_administration'
-  // Cost and sell rates, versioned by effective date.
-  | 'rate_card_administration'
   // Access roles, their permissions and who holds them.
   | 'access_role_administration'
-  // Text assistance. The API key lives in this function and nowhere else.
-  | 'ai_administration'
-  // The Documents page, paged through the document_register view.
+  // The Documents page, and a stored file's approval, hold and retention.
   | 'document_administration'
   // The organisation, its teams and who is in each.
   | 'team_administration'
-  // Templates, their versions and the document categories.
-  | 'template_administration'
-  // Documents made from templates.
-  | 'generated_document_administration'
-  // Reviewing a draft: AI instructions, proposed changes, unlocks, submitting.
-  | 'document_review_administration'
 
 // supabase-js reports any non-2xx as "Edge Function returned a non-2xx status
 // code" and leaves the function's real reason in the body, so pull it out.

@@ -151,7 +151,7 @@ Deno.serve((request) =>
     }
 
     // Engagement types: every signed-in user reads them (the engagement and
-    // rate card forms offer them), with how many engagements use each.
+    // forms offer them), with how many engagements use each.
     if (resource === "engagement_types") {
       const { data: types, error: typeErr } = await selectAllRows(() =>
         serviceClient.from("engagement_types").select("id, name, sort_order, is_active").order("sort_order").order("id")

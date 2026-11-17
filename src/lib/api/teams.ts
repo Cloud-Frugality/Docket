@@ -46,9 +46,6 @@ export interface OrganisationInput {
 export interface ModuleDrift {
   clients: number
   engagements: number
-  /** Published templates that need a client, so could no longer be used. */
-  clientTemplates: number
-  engagementTemplates: number
 }
 
 /** How many records turning a lock on would move onto the default. */

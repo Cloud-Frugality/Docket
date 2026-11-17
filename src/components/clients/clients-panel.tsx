@@ -8,7 +8,6 @@ import { ClientCardSkeleton, GHOST_CARD } from '@/components/shared/card-skeleto
 import { HideInactiveButton } from '@/components/shared/hide-inactive-button'
 import { ClientCard } from '@/components/clients/client-card'
 import { ClientDialog, CreateClientDialog } from '@/components/clients/create-client-dialog'
-import { NewDocumentDrawer } from '@/components/documents/new-document-drawer'
 import { useClients, useDeleteClient, useSetClientArchived } from '@/hooks/use-clients'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useCurrentTeam } from '@/context/team-context'
@@ -48,7 +47,6 @@ export function ClientsPanel({
       { countries: [], industries: [] },
     )
   const [editingClient, setEditingClient] = useState<Client | null>(null)
-  const [documentFor, setDocumentFor] = useState<Client | null>(null)
   const setArchived = useSetClientArchived()
   // Deleting outright is a global admin's alone. Everyone else archives.
   const { can } = usePermissions()
@@ -198,7 +196,6 @@ export function ClientsPanel({
                     : undefined
                 }
                 onEdit={() => setEditingClient(client)}
-                onNewDocument={can('Documents', 'write') && !client.isArchived ? () => setDocumentFor(client) : undefined}
                 onToggleArchived={
                   can('Clients', 'write')
                     ? (archived) => setArchived.mutate({ id: client.id, archived })
@@ -219,11 +216,6 @@ export function ClientsPanel({
       {/* Scrolling this marker into view loads the next batch. */}
       {infinite.hasMore && <div ref={infinite.sentinelRef} aria-hidden className="h-px shrink-0" />}
 
-      <NewDocumentDrawer
-        open={!!documentFor}
-        onOpenChange={(next) => !next && setDocumentFor(null)}
-        client={documentFor ? { id: documentFor.id, name: documentFor.clientName } : undefined}
-      />
       <ClientDialog
         open={!!editingClient}
         onOpenChange={(next) => !next && setEditingClient(null)}

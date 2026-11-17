@@ -8,7 +8,6 @@ import { FilterMultiSelect } from '@/components/reports/chart-scaffolding'
 import { EngagementCardSkeleton } from '@/components/shared/card-skeletons'
 import { EngagementCard } from '@/components/engagements/engagement-card'
 import { EngagementDialog, CreateEngagementDialog } from '@/components/engagements/create-engagement-dialog'
-import { NewDocumentDrawer } from '@/components/documents/new-document-drawer'
 import { useClients } from '@/hooks/use-clients'
 import { useAllEngagements, useDeleteEngagement, useEngagements } from '@/hooks/use-engagements'
 import { usePermissions } from '@/hooks/use-permissions'
@@ -86,7 +85,6 @@ export function EngagementsPanel({
       { statuses: [], locations: [], clientIds: [], teamIds: [] },
     )
   const [editingEngagement, setEditingEngagement] = useState<Engagement | null>(null)
-  const [documentFor, setDocumentFor] = useState<Engagement | null>(null)
   const deleteEngagement = useDeleteEngagement()
   const { removingIds, removeWithAnimation } = useCardRemoval()
 
@@ -254,7 +252,6 @@ export function EngagementsPanel({
                 onClick={() => setEditingEngagement(engagement)}
                 removing={removingIds.has(engagement.id)}
                 onEdit={() => setEditingEngagement(engagement)}
-                onNewDocument={can('Documents', 'write') && isEngagementLive(engagement) ? () => setDocumentFor(engagement) : undefined}
                 // A rejected delete is what skips the exit animation.
                 onDelete={
                   canDelete(engagement)
@@ -270,7 +267,6 @@ export function EngagementsPanel({
       {/* Scrolling this marker into view loads the next batch. */}
       {infinite.hasMore && <div ref={infinite.sentinelRef} aria-hidden className="h-px shrink-0" />}
 
-      <NewDocumentDrawer open={!!documentFor} onOpenChange={(next) => !next && setDocumentFor(null)} engagement={documentFor ?? undefined} />
 
       {(clientId || allClients) && (
         <EngagementDialog

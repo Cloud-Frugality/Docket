@@ -20,29 +20,6 @@ export const INDUSTRIES = [
 // Clients archive rather than carry a status, and engagement types are rows
 // in engagement_types, so neither has a vocabulary here.
 
-// The grades and roles a rate card prices.
-export const LEVELS = [
-  "Graduate",
-  "Junior",
-  "Intermediate",
-  "Senior",
-  "Principal",
-  "Architect",
-  "Oversight",
-] as const;
-
-export const RESOURCE_ROLES = [
-  "Developer",
-  "Support Engineer",
-  "Service Delivery Manager",
-  "Product Owner",
-  "Operations Manager",
-  "Practice Head",
-  "Architect",
-  "Project Manager",
-  "Business Analyst",
-] as const;
-
 // Bug logging (keep in step with src/lib/constants.ts)
 export const BUG_LOCATIONS = [
   "Sign In",
@@ -51,7 +28,8 @@ export const BUG_LOCATIONS = [
   "Engagement Management",
   "Documents",
   "Users",
-  "Rate Cards",
+  "Teams",
+  "Settings",
   "Other",
 ] as const;
 
@@ -93,7 +71,6 @@ export const ACCESS_ENTITIES = [
   "Clients",
   "Engagements",
   "Users",
-  "Rate Cards",
   "Bug Reports",
   "Feature Requests",
   "Users & Access Roles",
@@ -101,22 +78,13 @@ export const ACCESS_ENTITIES = [
   // uploaded); Write changes a file's details from it; Delete removes other
   // people's files and restores or erases removed ones.
   "Documents",
-  // Templates: read the ones you can see; write and delete as a team admin
-  // (your team's) or global admin (any), with the team rules on top.
-  "Templates",
 ] as const;
 
 export const ACCESS_READONLY_ENTITIES = [] as const;
 
 // Entities with no meaningful "my own": a submitted Own is promoted to All
 // rather than stored as a scope that would do nothing.
-export const ACCESS_NO_OWN_ENTITIES = [
-  "Rate Cards",
-  "Bug Reports",
-  "Users & Access Roles",
-  // Teams already decide template visibility, so there's no "my own" template.
-  "Templates",
-] as const;
+export const ACCESS_NO_OWN_ENTITIES = ["Bug Reports", "Users & Access Roles"] as const;
 
 // A person's role within one team. Not an access role: access roles say what
 // you may do, this says whether you run the team. Keep in step with TEAM_ROLES
@@ -156,7 +124,6 @@ export const LANDING_ENTITY: Record<string, string> = {
   "/clients": "Clients",
   "/engagements": "Engagements",
   "/documents": "Documents",
-  "/templates": "Templates",
   "/users": "Users",
 };
 

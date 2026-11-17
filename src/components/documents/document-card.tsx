@@ -5,7 +5,7 @@ import { MetricsBand, MetricsBandCell } from '@/components/shared/metrics-band'
 import { DocumentStatusChip } from '@/components/shared/document-status-chip'
 import { cn } from '@/lib/utils'
 import { engagementTypeShort, formatDate, formatInstantDate } from '@/lib/format'
-import { DOCUMENT_RECORD_LABEL, isBindingType } from '@/lib/document-types'
+import { APPROVAL_STATE_LABELS, DOCUMENT_RECORD_LABEL, isBindingType } from '@/lib/document-types'
 import type { RegisterDocument } from '@/lib/api/documents'
 import { tr } from '@/lib/terms'
 
@@ -90,6 +90,15 @@ export function DocumentCard({
           valueClassName="bg-card pl-4"
         >
           <span className="block truncate">{doc.record === 'client' ? tr('The client') : doc.recordName}</span>
+        </FieldRow>
+        <FieldRow label="Approval" cols="grid-cols-[1fr_2fr]" align="left" dense valueClassName="bg-card pl-4">
+          <span className="block truncate">
+            {APPROVAL_STATE_LABELS[doc.approvalState]}
+            {doc.onHold ? ', On Hold' : ''}
+          </span>
+        </FieldRow>
+        <FieldRow label="Kept Until" cols="grid-cols-[1fr_2fr]" align="left" dense valueClassName="bg-card pl-4">
+          <span className="block truncate">{doc.onHold ? 'Hold Lifted' : doc.retainUntil ? formatDate(doc.retainUntil) : '-'}</span>
         </FieldRow>
         <FieldRow label="Reference" cols="grid-cols-[1fr_2fr]" align="left" dense valueClassName="bg-card pl-4">
           <span className="block truncate">{doc.reference ?? '-'}</span>

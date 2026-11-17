@@ -1,6 +1,13 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import {
+  decideFile,
+  getDocumentDashboard,
   getDocumentFacets,
+  getFileApproval,
+  getRetention,
+  saveRetention,
+  setFileHold,
+  submitFile,
   getDocumentVersions,
   listDocumentRegister,
   purgeRecordDocument,
@@ -68,4 +75,30 @@ export function useUpdateRegisterDocument() {
     updateRegisterDocument,
     'Unable to save the document details.',
   )
+}
+
+export function useFileApproval(record: RegisterRecord, documentId: string) {
+  return useQuery({ queryKey: [QK.fileApproval, record, documentId], queryFn: () => getFileApproval(record, documentId) })
+}
+
+/** Sending a file for approval, deciding it, and putting it on hold. */
+export function useFileApprovalActions() {
+  // A decision changes the file's lists, Home, and whether it can be removed.
+  const keys = [...REGISTER_KEYS, [QK.fileApproval], [QK.documentDashboard], [QK.engagementDocuments], [QK.clientDocuments]]
+  const submit = useInvalidatingMutation(keys, submitFile, 'Unable to send the file for approval.')
+  const decide = useInvalidatingMutation(keys, decideFile, 'Unable to record the decision.')
+  const hold = useInvalidatingMutation(keys, setFileHold, 'Unable to change the hold.')
+  return { submit, decide, hold }
+}
+
+export function useDocumentDashboard() {
+  return useQuery({ queryKey: [QK.documentDashboard], queryFn: getDocumentDashboard })
+}
+
+export function useRetention(enabled: boolean) {
+  return useQuery({ queryKey: [QK.documentRetention], queryFn: getRetention, enabled })
+}
+
+export function useSaveRetention() {
+  return useInvalidatingMutation([[QK.documentRetention]], saveRetention, 'Unable to save the retention periods.')
 }

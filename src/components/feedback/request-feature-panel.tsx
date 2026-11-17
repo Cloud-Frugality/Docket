@@ -9,16 +9,13 @@ import {
   SelectField,
   useResetOnOpen,
 } from '@/components/shared/dialog-form'
-import { AiPolishButton } from '@/components/shared/ai-polish'
 import { FilterField } from '@/components/shared/filter-drawer'
 import { PanelHeading } from '@/components/settings/panel-heading'
 import { BUG_LOCATIONS, FEATURE_IMPACTS, FEATURE_TYPES } from '@/lib/constants'
 import { useCreateFeatureRequest, useUploadFeatureRequestDocument } from '@/hooks/use-feature-requests'
 import { FeatureRequestDocuments } from '@/components/features/feature-request-documents'
 
-// Anyone can log a request, and the server records who. On submit the server
-// rewrites the description with AI, so the requester can write freely. Their
-// own words are kept alongside it.
+// Anyone can log a request, and the server records who.
 export function RequestFeaturePanel({
   open,
   formId,
@@ -77,11 +74,6 @@ export function RequestFeaturePanel({
       // A failed upload doesn't undo the request. It is logged either way.
       const id = result.id
       if (id) await Promise.allSettled(pendingDocuments.map(({ file, metadata }) => uploadDocument.mutateAsync({ featureRequestId: id, file, metadata })))
-      // The request is still logged with the raw text, but the reason a
-      // rewrite was skipped is worth seeing.
-      if (result.rewordError) {
-        notifyError(`Logged as ${result.reference}, but AI rewrite was skipped: ${result.rewordError}`)
-      }
       onDone()
     } catch (error) {
       notifyError(error instanceof Error ? error.message : 'Unable to log the feature request.')
@@ -112,18 +104,15 @@ export function RequestFeaturePanel({
           <SelectField label="Impact" placeholder="Select Impact" value={impact} options={FEATURE_IMPACTS} onChange={setImpact} />
 
           <FilterField label="Description" required className="col-span-2">
-            {/* Submitting rewrites this into a title and description. The
-                tidy-up button only fixes spelling and keeps the words yours. */}
             <div className="relative">
               <Textarea
                 value={description}
                 placeholder="What would you like, and what problem does it solve?"
                 maxLength={1000}
                 aria-invalid={descriptionInvalid || undefined}
-                className={cn(FIELD_INPUT, 'min-h-[120px] pr-10', descriptionInvalid && FIELD_INVALID_INPUT)}
+                className={cn(FIELD_INPUT, 'min-h-[120px]', descriptionInvalid && FIELD_INVALID_INPUT)}
                 onChange={(e) => setDescription(e.target.value)}
               />
-              <AiPolishButton value={description} onAccept={setDescription} className="absolute top-2 right-2" />
             </div>
           </FilterField>
 

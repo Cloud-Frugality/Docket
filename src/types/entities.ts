@@ -120,37 +120,6 @@ export interface Person {
   delegateName: string
 }
 
-// One grade's rates within a rate card. A grade is role plus level, and the
-// rates are in the card's currency.
-export interface RateCardEntry {
-  id: string
-  resourceRole: string
-  resourceLevel: string
-  costRate: number
-  sellRate: number
-}
-
-export type RateCardStatus = 'Draft' | 'Active' | 'Inactive'
-
-// A dated set of grade rates. Within a scope the card in force is the latest
-// effectiveFrom on or before today; earlier cards are history.
-export interface RateCard {
-  id: string
-  /** yyyy-MM-dd. */
-  effectiveFrom: string
-  /** Null for open-ended (in force until a later card supersedes it). */
-  effectiveTo: string | null
-  /** Null for the standard card, which covers everyone else. */
-  clientId: string | null
-  /** The engagement type this card prices, or null for any type. The other
-   *  half of the scope, because a client negotiates rates per kind of work. */
-  engagementTypeId: string | null
-  /** The organisation's currency to start with. */
-  currency: string
-  status: RateCardStatus
-  entries: RateCardEntry[]
-}
-
 /** A file attached to an engagement, client or feature request. The bytes
  *  stay in a private bucket and are fetched over a short-lived signed URL.
  *
@@ -177,4 +146,8 @@ export interface StoredDocument {
   removeRefusal: string | null
   /** A removed file this caller may restore or delete for good. */
   canManageRemoved: boolean
+  /** Client and engagement files only: where the approval stands, and what keeps the file. */
+  approvalState?: 'none' | 'pending' | 'approved' | 'sent_back'
+  onHold?: boolean
+  retainUntil?: string | null
 }

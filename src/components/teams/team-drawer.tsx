@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { notifyError } from '@/lib/notify'
-import { Hash, Trash2, UserCheck, UsersRound, X } from 'lucide-react'
+import { Trash2, UserCheck, UsersRound, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -69,7 +69,6 @@ const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.l
 const PAGES = [
   { key: 'details', label: 'Team Details', icon: UsersRound, hint: 'What the team is called and where it sits.' },
   { key: 'settings', label: 'Approvers and Members', icon: UserCheck, hint: 'Who is in the team and who approves its documents.' },
-  { key: 'references', label: 'References', icon: Hash, hint: 'How its document reference numbers are built.' },
 ] as const
 type Page = (typeof PAGES)[number]['key']
 const membersOf = (rows: readonly DraftMember[] | undefined) =>
@@ -136,8 +135,6 @@ export function TeamDrawer({
   // team admins).
   const [businessUnit, setBusinessUnit] = useState(NOT_SET)
   const [region, setRegion] = useState(NOT_SET)
-  const [prefix, setPrefix] = useState('')
-  const [pattern, setPattern] = useState('')
   const [currency, setCurrency] = useState(NOT_SET)
   const [email, setEmail] = useState('')
   const [approverIds, setApproverIds] = useState<string[]>([])
@@ -157,8 +154,6 @@ export function TeamDrawer({
     setEntityId(selected?.defaultEntityId ?? ORG_DEFAULT)
     setBusinessUnit(selected?.businessUnitId ?? NOT_SET)
     setRegion(selected?.region || NOT_SET)
-    setPrefix(selected?.referencePrefix ?? '')
-    setPattern(selected?.referencePattern ?? '')
     setCurrency(ownCurrency(selected?.defaultCurrency ?? '') || NOT_SET)
     setEmail(selected?.email ?? '')
     setApproverIds((selected?.approvers ?? []).map((a) => a.personId))
@@ -183,8 +178,6 @@ export function TeamDrawer({
     !!selected &&
     (fromSelect(businessUnit) !== (selected.businessUnitId ?? '') ||
       fromSelect(region) !== selected.region ||
-      prefix !== (selected.referencePrefix ?? '') ||
-      pattern !== selected.referencePattern ||
       fromSelect(currency) !== ownCurrency(selected.defaultCurrency))
   const settingsDirty =
     !!selected &&
@@ -236,14 +229,6 @@ export function TeamDrawer({
 
   const nameInvalid = attempted && !name.trim()
   const countryInvalid = attempted && !countryCode
-  const prefixInvalid = attempted && !!prefix.trim() && !/^[A-Z0-9]{2,6}$/.test(prefix.trim())
-  // The server checks the tokens; here only that the running number is there.
-  const patternInvalid = attempted && !pattern.includes('{seq}')
-  const exampleReference = pattern
-    .replaceAll('{prefix}', prefix.trim() || 'CXD')
-    .replaceAll('{client}', 'MERIDIAN')
-    .replaceAll('{category}', 'SOW')
-    .replaceAll('{year}', '2026')
     .replaceAll('{seq}', '0042')
   const emailInvalid = attempted && !!email.trim() && !EMAIL_RE.test(email.trim())
 
@@ -262,7 +247,6 @@ export function TeamDrawer({
     // A blocked save opens the page with the field to fix.
     if (canEditDetails && (!name.trim() || !countryCode)) return setPage('details')
     if (canEditMembers && !!email.trim() && !EMAIL_RE.test(email.trim())) return setPage('settings')
-    if (canEditDetails && ((!!prefix.trim() && !/^[A-Z0-9]{2,6}$/.test(prefix.trim())) || !pattern.includes('{seq}'))) return setPage('references')
     try {
       if (canEditDetails && (detailsDirty || profileDirty)) {
         await updateTeam.mutateAsync({
@@ -273,8 +257,6 @@ export function TeamDrawer({
             isActive: status === ACTIVE,
             businessUnitId: fromSelect(businessUnit),
             region: fromSelect(region),
-            referencePrefix: prefix.trim(),
-            referencePattern: pattern.trim(),
             defaultCurrency: fromSelect(currency),
           },
         })
@@ -418,7 +400,7 @@ export function TeamDrawer({
               </FilterField>
               {status === INACTIVE && (
                 <p className="col-span-2 text-helper text-muted-foreground">
-                  {tr('Inactive: out of the team switcher, and not offered for new engagements or templates. What it already owns stays.')}
+                  {tr('Inactive: out of the team switcher, and not offered for new engagements. What it already owns stays.')}
                 </p>
               )}
 
@@ -426,40 +408,6 @@ export function TeamDrawer({
               <SelectField label="Business Unit" value={businessUnit} disabled={!canEditDetails} options={unitOptions} onChange={setBusinessUnit} />
               <SelectField label="Region" value={region} disabled={!canEditDetails} options={REGION_OPTIONS} onChange={setRegion} />
               <SelectField label="Default Currency" value={currency} disabled={!canEditDetails || locale.lockCurrency} options={currencyOptions} onChange={setCurrency} />
-            </>
-          ) : page === 'references' ? (
-            <>
-              <FormSection label="Reference Prefix and Pattern" />
-              <FilterField label="Reference Prefix">
-                <Input
-                  value={prefix}
-                  disabled={!canEditDetails}
-                  placeholder="Example: CXD"
-                  autoComplete={NO_AUTOFILL}
-                  spellCheck={false}
-                  maxLength={6}
-                  aria-invalid={prefixInvalid || undefined}
-                  className={cn(FIELD_INPUT, prefixInvalid && FIELD_INVALID_INPUT)}
-                  onChange={(e) => setPrefix(e.target.value.toUpperCase())}
-                />
-              </FilterField>
-              <FilterField label="Reference Pattern" required className="col-span-2">
-                <Input
-                  value={pattern}
-                  disabled={!canEditDetails}
-                  autoComplete={NO_AUTOFILL}
-                  spellCheck={false}
-                  maxLength={100}
-                  aria-invalid={patternInvalid || undefined}
-                  className={cn(FIELD_INPUT, patternInvalid && FIELD_INVALID_INPUT)}
-                  onChange={(e) => setPattern(e.target.value)}
-                />
-              </FilterField>
-              {canEditDetails && (
-                <p className="col-span-2 text-helper text-muted-foreground">
-                  {`Documents are numbered like ${exampleReference}. Use {prefix}, {client}, {category}, {year} and {seq}; the number restarts for each year and category the pattern shows. The prefix is 2 to 6 capital letters or digits.`}
-                </p>
-              )}
             </>
           ) : (
             <>

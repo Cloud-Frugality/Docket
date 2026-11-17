@@ -4,6 +4,7 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { DocumentsField, type PendingDocument } from '@/components/shared/documents-field'
 import { DocumentDetailsDrawer } from '@/components/shared/document-details-drawer'
+import { FileApprovalPanel } from '@/components/documents/file-approval-panel'
 import { FormSection } from '@/components/shared/dialog-form'
 import type { DocumentUploadExtra } from '@/lib/api/invoke'
 import type { DocumentMetadata, DocumentRecord } from '@/lib/document-types'
@@ -171,6 +172,8 @@ export function RecordDocuments({
         document={drawer.document ?? null}
         // Changing details needs the update action and a writable record.
         readOnly={!!drawer.document && (readOnly || !actions)}
+        // A feature request's attachments are not approved or retained.
+        approval={drawer.document && record !== 'feature_request' ? <FileApprovalPanel record={record} documentId={drawer.document.id} /> : undefined}
         versions={versions}
         onDownloadVersion={download}
         saving={saving}

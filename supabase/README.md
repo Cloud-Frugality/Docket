@@ -13,10 +13,8 @@ Each function is one domain. `GET` routes on a `?action=` query param (none = th
 | `client_administration` | Clients and their files |
 | `engagement_administration` | Engagements, their administrators and their files |
 | `document_administration` | The Documents page: every engagement and client file |
-| `rate_card_administration` | Rate cards (role and level rates, scoped to a client and engagement type) |
 | `bug_administration`, `feature_request_administration` | In-app defect log and feature board |
 | `preference_administration` | View preferences that follow the user |
-| `ai_administration` | Text assistance (tidying free text through Claude) |
 
 ## Function secrets
 
@@ -24,7 +22,6 @@ Set in the Supabase dashboard (not the frontend `.env`):
 
 - `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`), `SUPABASE_PUBLISHABLE_KEY` (or `SUPABASE_ANON_KEY`)
 - `ALLOWED_ORIGINS`: comma-separated browser origins
-- `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_WORKSPACE_ID`) for text assistance
 
 ## Migrations
 

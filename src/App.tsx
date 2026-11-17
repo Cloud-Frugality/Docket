@@ -71,12 +71,8 @@ const AppShell = lazyRoute(() => import('@/components/layout/app-shell').then((m
 const ClientsRoute = lazyRoute(() => import('@/routes/clients'))
 const EngagementsRoute = lazyRoute(() => import('@/routes/engagements'))
 const DocumentsRoute = lazyRoute(() => import('@/routes/documents'))
-const GeneratedDocumentRoute = lazyRoute(() => import('@/routes/generated-document'))
-const TemplatesRoute = lazyRoute(() => import('@/routes/templates'))
-const TemplateEditorRoute = lazyRoute(() => import('@/routes/template-editor'))
 const PeopleRoute = lazyRoute(() => import('@/routes/people'))
 const TeamsRoute = lazyRoute(() => import('@/routes/teams'))
-const RateCardsRoute = lazyRoute(() => import('@/routes/rate-cards'))
 const HomeRoute = lazyRoute(() => import('@/routes/home'))
 // Dev builds only: the constant folds away and the chunk never ships.
 const DevShowcaseRoute = import.meta.env.DEV ? lazyRoute(() => import('@/routes/dev-showcase')) : null
@@ -113,22 +109,14 @@ export default function App() {
             <Route element={<RequirePermission entity="Engagements" />}>
               <Route path="/engagements" element={<EngagementsRoute />} />
             </Route>
-            <Route element={<RequirePermission entity="Templates" />}>
-              <Route path="/templates" element={<TemplatesRoute />} />
-              <Route path="/templates/:templateId" element={<TemplateEditorRoute />} />
-            </Route>
             <Route element={<RequirePermission entity="Documents" />}>
               <Route path="/documents" element={<DocumentsRoute />} />
-              <Route path="/documents/:documentId" element={<GeneratedDocumentRoute />} />
             </Route>
             <Route element={<RequirePermission entity="Users" />}>
               <Route path="/users" element={<PeopleRoute />} />
             </Route>
             {/* Everyone reads the teams they are in. */}
             <Route path="/teams" element={<TeamsRoute />} />
-            <Route element={<RequirePermission entity="Rate Cards" />}>
-              <Route path="/rate-cards" element={<RateCardsRoute />} />
-            </Route>
             {/* Old links, and any role that still lands here, go to the landing
                 redirect rather than a dead end. */}
             <Route path="/access-roles" element={<Navigate to="/" replace />} />

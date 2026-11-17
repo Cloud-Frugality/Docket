@@ -34,8 +34,6 @@ export const PREFERENCE_PREFIXES = [
   'stencil-engagements-',
   // The Documents page's search and filters. This machine only, not synced.
   'stencil-documents-',
-  // The Templates page's search and filters. This machine only.
-  'stencil-templates-',
   // The team switcher's choice. This machine only, not synced.
   'stencil-current-team',
   // Which account the synced preferences on this machine belong to.

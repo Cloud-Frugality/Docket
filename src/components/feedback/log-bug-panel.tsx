@@ -14,7 +14,6 @@ import {
   SelectField,
   useResetOnOpen,
 } from '@/components/shared/dialog-form'
-import { AiPolishButton } from '@/components/shared/ai-polish'
 import { FilterField } from '@/components/shared/filter-drawer'
 import { PanelHeading } from '@/components/settings/panel-heading'
 import { DropZone, readAsBase64 } from '@/components/shared/documents-field'
@@ -216,17 +215,8 @@ export function LogBugPanel({
                   placeholder="What happened, and what did you expect instead?"
                   maxLength={1000}
                   aria-invalid={!!errors.description}
-                  className={cn(FIELD_INPUT, 'min-h-[150px] pr-10', errors.description && FIELD_INVALID_INPUT)}
+                  className={cn(FIELD_INPUT, 'min-h-[150px]', errors.description && FIELD_INVALID_INPUT)}
                   {...form.register('description')}
-                />
-                {/* react-hook-form owns this field, so it has to be told the
-                    text is dirty and needs validating. */}
-                <AiPolishButton
-                  value={form.watch('description') ?? ''}
-                  onAccept={(next) =>
-                    form.setValue('description', next, { shouldDirty: true, shouldValidate: true })
-                  }
-                  className="absolute top-2 right-2"
                 />
               </div>
             </FilterField>

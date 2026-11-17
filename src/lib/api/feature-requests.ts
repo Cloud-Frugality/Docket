@@ -25,8 +25,7 @@ export interface CreateFeatureRequestInput {
   area: string
   featureType: string
   impact?: string
-  /** The requester's raw words. The server stores a polished version and keeps
-   *  this as the original. */
+  /** The requester's own words. */
   description: string
 }
 

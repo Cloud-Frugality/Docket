@@ -15,6 +15,8 @@ import {
 import { selectAllRows, selectForIds } from "../_shared/paging.ts";
 import { listEntities, saveEntity } from "../_shared/legal-entities.ts";
 import { effectiveCountry, loadOrgLocale } from "../_shared/organisation-locale.ts";
+import { appToday } from "../_shared/app-date.ts";
+import { retentionRefusal } from "../_shared/file-approval.ts";
 import {
   type DocumentEntityConfig,
   handleDeleteDocument,
@@ -297,13 +299,24 @@ async function handleDeleteClient(
   // The rows cascade with the client but the storage objects don't.
   const { data: documents } = await ctx.serviceClient
     .from("client_documents")
-    .select("storage_path")
+    .select("storage_path, on_hold, retain_until")
     .eq("client_id", clientId);
   const { data: engagementRows } = await ctx.serviceClient.from("engagements").select("id").eq("client_id", clientId);
   const engagementIds = (engagementRows ?? []).map((e) => String(e.id));
   const { data: engagementDocuments } = engagementIds.length
-    ? await ctx.serviceClient.from("engagement_documents").select("storage_path").in("engagement_id", engagementIds)
-    : { data: [] as Array<{ storage_path: string }> };
+    ? await ctx.serviceClient.from("engagement_documents").select("storage_path, on_hold, retain_until").in("engagement_id", engagementIds)
+    : { data: [] as Array<{ storage_path: string; on_hold: boolean; retain_until: string | null }> };
+
+  // A held or retained file keeps its client: the database would refuse the
+  // delete anyway, so say why first.
+  const today = appToday(new Date(), (await loadOrgLocale(ctx.serviceClient)).timeZone);
+  const kept = [...(documents ?? []), ...(engagementDocuments ?? [])]
+    .filter((d) => retentionRefusal({ onHold: d.on_hold === true, retainUntil: d.retain_until ?? null }, today)).length;
+  if (kept > 0) {
+    return jsonResponse({
+      error: `${kept} of this client's ${kept === 1 ? "files is" : "files are"} on hold or still retained, so it can't be deleted. Archive it instead.`,
+    }, request, 400);
+  }
 
   const { error } = await ctx.serviceClient.from("clients").delete().eq("id", clientId);
   if (error) {

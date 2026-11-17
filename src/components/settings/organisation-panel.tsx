@@ -137,10 +137,8 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
         const counted = {
           clients: clientsGoOff ? found.clients : 0,
           engagements: engagementsGoOff ? found.engagements : 0,
-          clientTemplates: clientsGoOff ? found.clientTemplates : 0,
-          engagementTemplates: engagementsGoOff ? found.engagementTemplates : 0,
         }
-        if (counted.clients + counted.engagements + counted.clientTemplates + counted.engagementTemplates > 0) {
+        if (counted.clients + counted.engagements > 0) {
           setHides(counted)
           return
         }
@@ -219,7 +217,7 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
           className="col-span-2"
           leadingIcon={Coins}
           label="Lock Currency"
-          description="Rate cards and teams use the default currency alone."
+          description="Teams use the default currency alone."
           checked={lockCurrency}
           onCheckedChange={setLockCurrency}
         />
@@ -305,7 +303,7 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
                 drift.country > 0 &&
                   `${drift.country} ${drift.country === 1 ? 'record has' : 'records have'} a country other than ${countryName(country)} and will be changed to it.`,
                 drift.currency > 0 &&
-                  `${drift.currency} ${drift.currency === 1 ? 'team or rate card uses' : 'teams and rate cards use'} a currency other than ${currency} and will be changed to it.`,
+                  `${drift.currency} ${drift.currency === 1 ? 'team uses' : 'teams use'} a currency other than ${currency} and will be changed to it.`,
                 'This cannot be undone.',
               ]
                 .filter(Boolean)
@@ -328,10 +326,6 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
             ? [
                 hides.clients > 0 && `${plural(hides.clients, 'client', 'clients')} will be hidden.`,
                 hides.engagements > 0 && `${plural(hides.engagements, 'engagement', 'engagements')} will be hidden.`,
-                hides.clientTemplates > 0 &&
-                  `${plural(hides.clientTemplates, 'published template needs', 'published templates need')} a client and cannot be used until that is changed.`,
-                hides.engagementTemplates > 0 &&
-                  `${plural(hides.engagementTemplates, 'published template needs', 'published templates need')} an engagement and cannot be used until that is changed.`,
                 'Nothing is deleted. Switching back on brings it all back.',
               ]
                 .filter(Boolean)

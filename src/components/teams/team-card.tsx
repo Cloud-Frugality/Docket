@@ -77,7 +77,7 @@ export function TeamCard({
         title={shown === 'disable' ? 'Make Team Inactive' : 'Delete Team'}
         message={
           shown === 'disable'
-            ? `Make ${team.name} inactive? ${tr('It leaves the team switcher and is not offered for new engagements or templates. What it owns stays, and you can make it active again.')}`
+            ? `Make ${team.name} inactive? ${tr('It leaves the team switcher and is not offered for new engagements. What it owns stays, and you can make it active again.')}`
             : `Delete ${team.name}? Its ${team.memberCount === 1 ? 'member loses' : 'members lose'} the membership. ${tr('A team that owns engagements cannot be deleted.')} This cannot be undone.`
         }
         confirmLabel={shown === 'disable' ? 'Make Inactive' : 'Delete'}

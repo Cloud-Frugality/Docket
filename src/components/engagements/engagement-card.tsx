@@ -1,4 +1,4 @@
-import { ChevronDown, FilePlus2, PanelRightOpen, Trash2 } from 'lucide-react'
+import { ChevronDown, PanelRightOpen, Trash2 } from 'lucide-react'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { CardHeaderButton, EntityCard, useCardConfirm } from '@/components/shared/entity-card'
 import { FieldRow } from '@/components/shared/field-row'
@@ -19,7 +19,6 @@ export function EngagementCard({
   onSelectedChange,
   onClick,
   onEdit,
-  onNewDocument,
   onDelete,
   removing,
   clientName,
@@ -38,7 +37,6 @@ export function EngagementCard({
   onSelectedChange: (selected: boolean) => void
   onClick?: () => void
   onEdit?: () => void
-  onNewDocument?: () => void
   onDelete?: () => void
   removing?: boolean
 }) {
@@ -62,9 +60,6 @@ export function EngagementCard({
           onClick={() => setConfirm('delete')}
           danger
         />
-      )}
-      {onNewDocument && (
-        <CardHeaderButton icon={FilePlus2} label={`New document for ${engagement.engagementName}`} onClick={onNewDocument} />
       )}
       {onEdit && (
         <CardHeaderButton

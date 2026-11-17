@@ -1,22 +1,24 @@
-import { useMemo } from 'react'
-import { useNavigate } from 'react-router'
-import { format, parseISO } from 'date-fns'
+import { useState } from 'react'
+import { Download } from 'lucide-react'
+import { notifyError } from '@/lib/notify'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useCurrentTeam } from '@/context/team-context'
-import { useDocumentDashboard } from '@/hooks/use-generated-documents'
-import { APPROVAL_STEP_LABELS, GENERATED_DOCUMENT_STATUS_LABELS, GENERATED_DOCUMENT_STATUSES, LANDING_PAGES } from '@/lib/constants'
-import { seriesColor } from '@/lib/chart-palette'
+import { useDocumentDashboard } from '@/hooks/use-documents'
+import { LANDING_PAGES } from '@/lib/constants'
+import { APPROVAL_STATES, APPROVAL_STATE_LABELS } from '@/lib/document-types'
 import { formatInstantDate } from '@/lib/format'
-import { PANEL_PADDING } from '@/lib/ui-classes'
+import { PANEL_BUTTON, PANEL_PADDING } from '@/lib/ui-classes'
+import { tr } from '@/lib/terms'
 import { EmptyState } from '@/components/shared/empty-state'
 import { PanelBreadcrumb } from '@/components/shared/panel-breadcrumb'
-import { StatusDot } from '@/components/shared/status-dot'
+import { DocumentDetailsDrawer } from '@/components/shared/document-details-drawer'
+import { FormSection, ReadOnlyValue } from '@/components/shared/dialog-form'
+import { FilterField } from '@/components/shared/filter-drawer'
 import { ChartCard } from '@/components/reports/chart-scaffolding'
 import { DonutChartTemplate } from '@/components/charts/templates/donut-chart'
-import { StackedBarChartTemplate } from '@/components/charts/templates/stacked-bar-chart'
-import { GENERATED_STATUS_TONE } from '@/components/documents/generated-document-card'
-import type { GeneratedDocument } from '@/lib/api/generated-documents'
+import { FileApprovalPanel } from '@/components/documents/file-approval-panel'
+import { getRegisterDocumentUrl, type RegisterDocument } from '@/lib/api/documents'
 
 const CHART_GRID = 'grid grid-cols-1 gap-4 lg:grid-cols-2'
 
@@ -37,27 +39,27 @@ export default function HomeRoute() {
   )
 }
 
+async function download(doc: RegisterDocument) {
+  try {
+    // A signed URL, good for a minute: the buckets are private.
+    const { url } = await getRegisterDocumentUrl(doc.record, doc.id)
+    window.open(url, '_blank', 'noopener,noreferrer')
+  } catch (error) {
+    notifyError(error instanceof Error ? error.message : 'Unable to open that document.')
+  }
+}
+
 function Dashboard() {
-  const navigate = useNavigate()
-  const { currentTeamId, currentTeam } = useCurrentTeam()
-  const query = useDocumentDashboard(currentTeamId)
+  const query = useDocumentDashboard()
   const data = query.data
   const loading = query.isLoading
+  const [open, setOpen] = useState<RegisterDocument | null>(null)
+  // Held through the drawer's close, so it doesn't blank as it slides away.
+  const [lastOpen, setLastOpen] = useState<RegisterDocument | null>(null)
+  if (open && open !== lastOpen) setLastOpen(open)
+  const shown = open ?? lastOpen
 
-  const statusData = GENERATED_DOCUMENT_STATUSES.map((s) => ({ label: GENERATED_DOCUMENT_STATUS_LABELS[s], value: data?.byStatus[s] ?? 0 })).filter(
-    (d) => d.value > 0,
-  )
-  // Categories in order of how many documents they hold, so colours stay put.
-  const { months, series } = useMemo(() => {
-    const totals = new Map<string, number>()
-    for (const row of data?.perMonth ?? []) for (const [c, n] of Object.entries(row.counts)) totals.set(c, (totals.get(c) ?? 0) + n)
-    const categories = [...totals].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([c]) => c)
-    return {
-      series: categories.map((c, i) => ({ key: c, label: c, color: seriesColor(i) })),
-      months: (data?.perMonth ?? []).map((row) => ({ label: format(parseISO(`${row.month}-01`), 'MMM'), ...row.counts })),
-    }
-  }, [data?.perMonth])
-  const anyStarted = series.length > 0
+  const stateData = APPROVAL_STATES.map((s) => ({ label: APPROVAL_STATE_LABELS[s], value: data?.byState[s] ?? 0 })).filter((d) => d.value > 0)
 
   return (
     <div className="-m-6 h-svh">
@@ -70,73 +72,84 @@ function Dashboard() {
             <div className="h-80">
               <DocumentList
                 title="Awaiting My Approval"
-                subtitle="Documents waiting on a decision from you."
+                subtitle="Files waiting on a decision from you, oldest first."
                 loading={loading}
                 documents={data?.awaitingMe ?? []}
                 emptyMessage="Nothing is waiting on you."
-                detail={(d) => APPROVAL_STEP_LABELS[(d as GeneratedDocument & { step: 'content' | 'value' }).step]}
-                onOpen={(id) => navigate(`/documents/${id}`)}
+                detail={(d) => `Uploaded by ${d.uploadedByDisplayName}`}
+                onOpen={setOpen}
               />
             </div>
             <div className="h-80">
               <DocumentList
-                title={currentTeam ? `Recent in ${currentTeam.name}` : 'Recent Documents'}
-                subtitle="The team's latest documents, last changed first."
+                title="Recently Added"
+                subtitle="The latest files you can see."
                 loading={loading}
                 documents={data?.recent ?? []}
-                emptyMessage={currentTeam ? 'This team has no documents yet.' : 'Pick a team to see its documents.'}
-                detail={(d) => formatInstantDate(d.updatedAtUtc)}
-                onOpen={(id) => navigate(`/documents/${id}`)}
+                emptyMessage="No files have been added yet."
+                detail={(d) => formatInstantDate(d.createdAtUtc)}
+                onOpen={setOpen}
               />
             </div>
-            <div className="h-80">
+            <div className="h-80 lg:col-span-2">
               <DonutChartTemplate
-                title="Documents by Status"
-                subtitle="Every document you can see, by where it stands."
+                title="Documents by Approval"
+                subtitle={`Every file you can see, by where its approval stands. On hold: ${data?.onHold ?? 0}.`}
                 loading={loading}
-                data={statusData}
+                data={stateData}
                 valueLabel="Documents"
                 centerLabel="Documents"
-              />
-            </div>
-            <div className="h-80">
-              <ChartCard
-                title="Days to Approval"
-                subtitle="From starting a document to its value sign-off, on average."
-                filter={null}
-                shape="rows"
-                entrance="none"
-                loading={loading}
-                empty={!data?.approvedCount}
-                emptyMessage="No document has been approved yet."
-              >
-                <div className="flex h-full flex-col items-center justify-center gap-1">
-                  <span className="text-page-heading text-foreground tabular-nums">{data?.averageDaysToApproval ?? '-'}</span>
-                  <span className="text-helper text-muted-foreground">
-                    {`Days, across ${data?.approvedCount ?? 0} approved ${data?.approvedCount === 1 ? 'document' : 'documents'}`}
-                  </span>
-                </div>
-              </ChartCard>
-            </div>
-            <div className="h-96 lg:col-span-2">
-              <StackedBarChartTemplate
-                title="Documents Started per Month"
-                subtitle="The last twelve months, split by category."
-                loading={loading}
-                data={anyStarted ? months : []}
-                xKey="label"
-                series={series}
-                emptyMessage="No documents started in the last twelve months."
               />
             </div>
           </div>
         )}
       </div>
+
+      <DocumentDetailsDrawer
+        open={!!open}
+        onOpenChange={(next) => !next && setOpen(null)}
+        record={shown?.record ?? 'engagement'}
+        document={shown}
+        // Home only reads and decides; details change on the Documents page.
+        readOnly
+        context={
+          shown && (
+            <>
+              <FormSection label={tr('Client and Record')} />
+              <FilterField label={tr('Client')}>
+                <ReadOnlyValue>
+                  <span className="truncate">{shown.clientName}</span>
+                </ReadOnlyValue>
+              </FilterField>
+              <FilterField label="Filed On">
+                <ReadOnlyValue>
+                  <span className="truncate">{shown.record === 'client' ? tr('The client') : shown.recordName}</span>
+                </ReadOnlyValue>
+              </FilterField>
+            </>
+          )
+        }
+        approval={
+          shown && (
+            <>
+              <div className="flex justify-end">
+                <Button type="button" variant="ghost" size="sm" className={PANEL_BUTTON} onClick={() => void download(shown)}>
+                  <Download size={14} />
+                  Download
+                </Button>
+              </div>
+              <FileApprovalPanel record={shown.record} documentId={shown.id} />
+            </>
+          )
+        }
+        saving={false}
+        onSubmit={async () => {}}
+      />
     </div>
   )
 }
 
-// A short list in a chart card's frame: each row opens its document.
+// A short list in a chart card's frame: each row opens its file.
 function DocumentList({
   title,
   subtitle,
@@ -149,26 +162,28 @@ function DocumentList({
   title: string
   subtitle: string
   loading: boolean
-  documents: readonly GeneratedDocument[]
+  documents: readonly RegisterDocument[]
   emptyMessage: string
-  detail: (doc: GeneratedDocument) => string
-  onOpen: (id: string) => void
+  detail: (doc: RegisterDocument) => string
+  onOpen: (doc: RegisterDocument) => void
 }) {
   return (
     <ChartCard title={title} subtitle={subtitle} filter={null} shape="rows" entrance="none" loading={loading} empty={documents.length === 0} emptyMessage={emptyMessage}>
       <div className="scrollbar-slim flex h-full flex-col divide-y divide-border overflow-y-auto">
         {documents.map((d) => (
           <button
-            key={d.id}
+            key={`${d.record}-${d.id}`}
             type="button"
-            onClick={() => onOpen(d.id)}
+            onClick={() => onOpen(d)}
             className="flex cursor-pointer items-center gap-3 py-2 text-left transition-colors hover:bg-surface-raised"
           >
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-label text-foreground">{d.title}</span>
-              <span className="truncate text-helper text-muted-foreground">{[d.referenceNumber, d.clientName, detail(d)].filter(Boolean).join(', ')}</span>
+              <span className="truncate text-label text-foreground">{d.fileName}</span>
+              <span className="truncate text-helper text-muted-foreground">
+                {[d.documentType, d.record === 'client' ? d.clientName : d.recordName, detail(d)].filter(Boolean).join(', ')}
+              </span>
             </span>
-            <StatusDot tone={GENERATED_STATUS_TONE[d.status]} label={GENERATED_DOCUMENT_STATUS_LABELS[d.status]} />
+            <span className="shrink-0 text-helper text-muted-foreground">{APPROVAL_STATE_LABELS[d.approvalState]}</span>
           </button>
         ))}
       </div>

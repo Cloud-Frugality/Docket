@@ -1,5 +1,5 @@
 import { invokeMutation, invokeQuery, type FunctionName } from '@/lib/api/invoke'
-import type { DocumentMetadata } from '@/lib/document-types'
+import type { ApprovalState, DocumentMetadata } from '@/lib/document-types'
 
 // Two halves: the file actions every document-carrying function shares (they
 // take the function, since all share the handlers), and the Documents page's
@@ -51,6 +51,46 @@ export interface RegisterDocument {
   archivedAtUtc: string | null
   updatedAtUtc: string | null
   updatedByDisplayName: string | null
+  approvalState: ApprovalState
+  onHold: boolean
+  /** The first day it may be deleted; null when its type has no retention. */
+  retainUntil: string | null
+}
+
+/** One file's approval, hold and retention, and what the caller may do about them. */
+export interface FileApproval {
+  state: ApprovalState
+  submittedByDisplayName: string | null
+  submittedAtUtc: string | null
+  decidedByDisplayName: string | null
+  /** Whose delegate decided, when someone stood in. */
+  decidedForDisplayName: string | null
+  decidedAtUtc: string | null
+  decisionComment: string | null
+  canSubmit: boolean
+  canDecide: boolean
+  /** Why the caller can't decide a waiting file. */
+  decideReason: string | null
+  actingForDisplayName: string | null
+  onHold: boolean
+  canHold: boolean
+  retainUntil: string | null
+  /** Still inside its retention period today. */
+  retained: boolean
+}
+
+export interface DocumentDashboard {
+  awaitingMe: RegisterDocument[]
+  awaitingMeCount: number
+  recent: RegisterDocument[]
+  byState: Record<ApprovalState, number>
+  onHold: number
+}
+
+/** How many years an approved file of one type is kept; null for no retention. */
+export interface RetentionEntry {
+  documentType: string
+  years: number | null
 }
 
 export type EffectiveFilter = '' | 'in_force' | 'expiring' | 'expired'
@@ -63,6 +103,9 @@ export interface RegisterFilters {
   clientIds: string[]
   workTypes: string[]
   effective: EffectiveFilter
+  approvalStates: string[]
+  /** On hold, or still inside its retention period. */
+  kept: boolean
 }
 
 export function listDocumentRegister(filters: RegisterFilters, offset: number, limit: number) {
@@ -75,6 +118,8 @@ export function listDocumentRegister(filters: RegisterFilters, offset: number, l
     clientIds: filters.clientIds.join(',') || undefined,
     workTypes: filters.workTypes.join(',') || undefined,
     effective: filters.effective || undefined,
+    approvalStates: filters.approvalStates.join(',') || undefined,
+    kept: filters.kept ? 'true' : undefined,
     offset: String(offset),
     limit: String(limit),
   })
@@ -98,4 +143,32 @@ export function getRegisterDocumentUrl(record: RegisterRecord, documentId: strin
 
 export function updateRegisterDocument(input: { record: RegisterRecord; documentId: string; metadata: DocumentMetadata }) {
   return invokeMutation<{ message: string }>(FN, 'update', input)
+}
+
+export function getFileApproval(record: RegisterRecord, documentId: string) {
+  return invokeQuery<{ approval: FileApproval }>(FN, { action: 'approval', record, documentId }).then((r) => r.approval)
+}
+
+export function submitFile(input: { record: RegisterRecord; documentId: string }) {
+  return invokeMutation<{ message: string }>(FN, 'submit', input)
+}
+
+export function decideFile(input: { record: RegisterRecord; documentId: string; decision: 'approved' | 'sent_back'; comment: string }) {
+  return invokeMutation<{ message: string }>(FN, 'decide', input)
+}
+
+export function setFileHold(input: { record: RegisterRecord; documentId: string; onHold: boolean }) {
+  return invokeMutation<{ message: string }>(FN, 'set_hold', input)
+}
+
+export function getDocumentDashboard() {
+  return invokeQuery<DocumentDashboard>(FN, { action: 'dashboard' })
+}
+
+export function getRetention() {
+  return invokeQuery<{ retention: RetentionEntry[] }>(FN, { action: 'retention' }).then((r) => r.retention)
+}
+
+export function saveRetention(retention: RetentionEntry[]) {
+  return invokeMutation<{ message: string }>(FN, 'save_retention', { retention })
 }

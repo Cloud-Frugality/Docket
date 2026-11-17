@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { notifyError } from '@/lib/notify'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -10,16 +10,15 @@ import { FilterMultiSelect } from '@/components/reports/chart-scaffolding'
 import { FormSection, ReadOnlyValue } from '@/components/shared/dialog-form'
 import { DocumentDetailsDrawer } from '@/components/shared/document-details-drawer'
 import { DocumentCard } from '@/components/documents/document-card'
-import { DocumentsViewToggle, GeneratedDocumentsView } from '@/components/documents/generated-documents-view'
+import { FileApprovalPanel } from '@/components/documents/file-approval-panel'
 import { CLIENT_GRID, HEADER_ROW, toOptions } from '@/components/clients/panel-shared'
 import { useDocumentFacets, useDocumentRegister, useDocumentVersions, useUpdateRegisterDocument } from '@/hooks/use-documents'
 import { useDraftFilters } from '@/hooks/use-draft-filters'
 import { useGridCapacity } from '@/hooks/use-grid-capacity'
-import { useOrgModules } from '@/hooks/use-org-locale'
 import { usePermissions } from '@/hooks/use-permissions'
 import { usePreferenceState } from '@/hooks/use-preference-state'
 import { getRegisterDocumentUrl, type EffectiveFilter, type RegisterDocument } from '@/lib/api/documents'
-import { DOCUMENT_RECORD_LABEL, DOCUMENT_STATUSES } from '@/lib/document-types'
+import { APPROVAL_STATES, APPROVAL_STATE_LABELS, DOCUMENT_RECORD_LABEL, DOCUMENT_STATUSES } from '@/lib/document-types'
 import { localIsoDate } from '@/lib/format'
 import { PANEL_DIVIDER, PANEL_PADDING } from '@/lib/ui-classes'
 import { tr } from '@/lib/terms'
@@ -35,6 +34,8 @@ const RECORD_OPTIONS = (['engagement', 'client'] as const).map((r) => ({
   value: r,
   label: DOCUMENT_RECORD_LABEL[r],
 }))
+const APPROVAL_OPTIONS = APPROVAL_STATES.map((s) => ({ value: s, label: APPROVAL_STATE_LABELS[s] }))
+const KEPT_OPTIONS = [{ value: 'true', label: 'On Hold or Retained' }]
 const EFFECTIVE_OPTIONS = [
   { value: 'in_force', label: 'In Force Today' },
   { value: 'expiring', label: 'Expiring in 60 Days' },
@@ -48,24 +49,17 @@ type Filters = {
   clientIds: string[]
   workTypes: string[]
   effective: EffectiveFilter
+  approvalStates: string[]
+  kept: boolean
 }
-const NO_FILTERS: Filters = { records: [], types: [], statuses: [], clientIds: [], workTypes: [], effective: '' }
-
-/** Documents made from templates, or files uploaded to records: one page, two halves. */
-export default function DocumentsRoute() {
-  const [view, setView] = usePreferenceState<'generated' | 'uploaded'>('stencil-documents-view', 'generated')
-  // The uploaded half is client and engagement files, so it goes with clients.
-  const modules = useOrgModules()
-  const toggle = modules.clients ? <DocumentsViewToggle value={view} onChange={setView} /> : null
-  return view === 'generated' || !modules.clients ? <GeneratedDocumentsView toggle={toggle} /> : <UploadedDocuments toggle={toggle} />
-}
+const NO_FILTERS: Filters = { records: [], types: [], statuses: [], clientIds: [], workTypes: [], effective: '', approvalStates: [], kept: false }
 
 /**
  * Every engagement and client file in one place, so a contract can be found
- * without knowing which record holds it. People's files are personal data and
- * never appear here. Uploads, versions and removal stay on the owning record.
+ * without knowing which record holds it, with where its approval stands.
+ * Uploads, versions and removal stay on the owning record.
  */
-function UploadedDocuments({ toggle }: { toggle: ReactNode }) {
+export default function DocumentsRoute() {
   const { can } = usePermissions()
   const mayEdit = can('Documents', 'write')
   const facets = useDocumentFacets()
@@ -78,7 +72,8 @@ function UploadedDocuments({ toggle }: { toggle: ReactNode }) {
   // The server sends a batch at a time and the next is asked for as the scroll
   // nears the end. A fixed batch rather than the measured capacity, so settling
   // the measurement never refetches the list.
-  const query = useDocumentRegister({ search, ...filters }, BATCH)
+  // Filters saved before approval existed lack the new keys.
+  const query = useDocumentRegister({ search, ...NO_FILTERS, ...filters }, BATCH)
   const pages = query.data?.pages ?? []
   const documents = pages.flatMap((p) => p.documents)
   const sentinelRef = useRef<HTMLDivElement | null>(null)
@@ -136,7 +131,6 @@ function UploadedDocuments({ toggle }: { toggle: ReactNode }) {
           <div className={HEADER_ROW}>
             <PanelBreadcrumb crumbs={[{ label: 'All Documents' }]} />
             <span aria-hidden className={PANEL_DIVIDER} />
-            {toggle}
             <CardFilterDrawer
               search={search}
               onSearchChange={setSearch}
@@ -176,6 +170,20 @@ function UploadedDocuments({ toggle }: { toggle: ReactNode }) {
                 onChange={(v) => setDraft((d) => ({ ...d, statuses: v }))}
                 options={toOptions(DOCUMENT_STATUSES)}
                 allLabel="All Statuses"
+              />
+              <FilterMultiSelect
+                label="Approval"
+                values={draft.approvalStates ?? []}
+                onChange={(v) => setDraft((d) => ({ ...d, approvalStates: v }))}
+                options={APPROVAL_OPTIONS}
+                allLabel="Any Approval"
+              />
+              <FilterSelect
+                label="Hold and Retention"
+                value={draft.kept ? 'true' : ''}
+                onValueChange={(v) => setDraft((d) => ({ ...d, kept: v === 'true' }))}
+                options={KEPT_OPTIONS}
+                allLabel="Any"
               />
               <FilterMultiSelect
                 label="Work Type"
@@ -272,6 +280,7 @@ function UploadedDocuments({ toggle }: { toggle: ReactNode }) {
             </>
           )
         }
+        approval={shown && <FileApprovalPanel record={shown.record} documentId={shown.id} />}
         versions={(versions.data ?? []).map((v) => ({
           id: v.id,
           version: v.version,

@@ -85,6 +85,7 @@ export function DocumentDetailsDrawer({
   document,
   readOnly = false,
   context,
+  approval,
   versions,
   onDownloadVersion,
   saving,
@@ -99,6 +100,8 @@ export function DocumentDetailsDrawer({
   readOnly?: boolean
   /** Whose file this is, shown above the details. */
   context?: ReactNode
+  /** A stored file's approval, hold and retention, shown under its details. */
+  approval?: ReactNode
   /** Every version, newest first. Shown when there's more than one. */
   versions?: DocumentVersionRow[]
   onDownloadVersion?: (id: string) => Promise<void>
@@ -308,6 +311,8 @@ export function DocumentDetailsDrawer({
         )}
 
       </form>
+
+        {!adding && approval}
 
         {/* Shown on read-only views too, since viewing history isn't an edit. */}
         {!adding && versions && versions.length > 1 && (

@@ -128,7 +128,7 @@ describe('the entities Own cannot scope', () => {
   // without the other fails rather than silently granting a scope no code
   // honours.
   it('is the list both sides agree on', () => {
-    expect([...NO_OWN]).toEqual(['Rate Cards', 'Bug Reports', 'Users & Access Roles', 'Templates'])
+    expect([...NO_OWN]).toEqual(['Bug Reports', 'Users & Access Roles'])
   })
 
   it('covers only entities with nothing to resolve ownership through', () => {

@@ -2,7 +2,7 @@
 
 A reusable app shell (React 19 + Vite + TypeScript + Tailwind v4 + shadcn/ui) backed by Supabase, cut down from the Vantage resource management app. It is the base for the document generation app described in [document-app-spec.md](document-app-spec.md).
 
-What it keeps: invite-only sign-in with mandatory MFA and a 6-digit reset code, people and access roles (Workforce), clients, engagements, rate cards, documents, bug reports and feature requests, text assistance, and the design system (see the dev-only `/dev/showcase` page).
+What it keeps: invite-only sign-in with mandatory MFA and a 6-digit reset code, people and access roles (Workforce), clients, engagements, documents, bug reports and feature requests, text assistance, and the design system (see the dev-only `/dev/showcase` page).
 
 ## Develop
 

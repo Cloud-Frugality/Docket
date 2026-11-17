@@ -5,13 +5,17 @@
 // URL after the checks, the browser uploads straight to storage, then register
 // writes the row. The buckets enforce size and type limits themselves; the
 // checks here are for friendly messages. Remove archives; rules live in
-// document-rules.ts.
+// document-rules.ts. A held or retained file is neither removed nor erased
+// (file-approval.ts), and the database refuses the delete as well.
 import { internalError, jsonResponse } from "./http.ts";
 import { isUuid } from "./validation.ts";
 import { documentStoragePath, validateDocument } from "./documents.ts";
 import { buildDisplayNameMap } from "./display-names.ts";
 import { callerLevel, LEVEL_ALL, LEVEL_OWN } from "./permissions.ts";
 import { legacyMetadata, parseDocumentMetadata, removalRefusal, type DocumentRecord } from "./document-rules.ts";
+import { retentionRefusal } from "./file-approval.ts";
+import { appToday } from "./app-date.ts";
+import { loadOrgLocale } from "./organisation-locale.ts";
 import type { ServiceClient } from "./service-client.ts";
 
 export interface DocumentAccessDenial {
@@ -46,6 +50,19 @@ export interface DocumentHandlerContext {
 
 const DOCUMENT_COLUMNS =
   "id, file_name, content_type, size_bytes, storage_path, uploaded_by, created_at, document_type, status, reference, effective_from, effective_to, note, family_id, version, archived_at";
+// Client and engagement files are approved, held and retained; a feature
+// request's attachments are not.
+const APPROVAL_COLUMNS = ", approval_state, on_hold, retain_until";
+const columnsFor = (cfg: Pick<DocumentEntityConfig, "record">) =>
+  cfg.record === "feature_request" ? DOCUMENT_COLUMNS : DOCUMENT_COLUMNS + APPROVAL_COLUMNS;
+
+/** Today in the organisation's zone, which is what a retention date is read against. */
+async function orgToday(serviceClient: ServiceClient): Promise<string> {
+  return appToday(new Date(), (await loadOrgLocale(serviceClient)).timeZone);
+}
+
+const heldOrRetained = (row: Record<string, unknown>, today: string) =>
+  retentionRefusal({ onHold: row.on_hold === true, retainUntil: typeof row.retain_until === "string" ? row.retain_until : null }, today);
 
 type DocumentRow = Record<string, unknown> & {
   id: string;
@@ -76,7 +93,7 @@ async function readDocument(
 ): Promise<{ doc: DocumentRow | null; error: unknown }> {
   const { data, error } = await ctx.serviceClient
     .from(cfg.table)
-    .select(`${DOCUMENT_COLUMNS}, ${cfg.idColumn}`)
+    .select(`${columnsFor(cfg)}, ${cfg.idColumn}`)
     .eq("id", documentId)
     .maybeSingle();
   return { doc: (data as DocumentRow | null) ?? null, error };
@@ -103,28 +120,30 @@ export async function handleListDocuments(
 
   const { data, error } = await ctx.serviceClient
     .from(cfg.table)
-    .select(DOCUMENT_COLUMNS)
+    .select(columnsFor(cfg))
     .eq(cfg.idColumn, entityId)
     .order("created_at", { ascending: false });
 
   if (error) return internalError(request, error, `list ${cfg.entityLabel} documents`);
 
-  const rows = (data ?? []) as DocumentRow[];
+  const rows = (data ?? []) as unknown as DocumentRow[];
   const uploaderIds = new Set(
     rows.map((r) => r.uploaded_by).filter((id): id is string => typeof id === "string" && !!id),
   );
-  const [displayNameById, deleteLevel] = await Promise.all([
+  const [displayNameById, deleteLevel, today] = await Promise.all([
     buildDisplayNameMap(ctx.serviceClient, uploaderIds),
     documentsDeleteLevel(ctx),
+    orgToday(ctx.serviceClient),
   ]);
   const now = new Date();
 
   return jsonResponse(
     {
       documents: rows.map((row) => {
+        // A hold or a retention period comes first: nobody removes those.
         const refusal = row.archived_at
           ? null
-          : removalRefusal({
+          : heldOrRetained(row, today) ?? removalRefusal({
             status: row.status,
             uploadedBy: row.uploaded_by,
             callerId: ctx.callerId,
@@ -151,6 +170,9 @@ export async function handleListDocuments(
           familyId: row.family_id,
           version: Number(row.version ?? 1),
           archivedAtUtc: row.archived_at,
+          approvalState: row.approval_state ?? "none",
+          onHold: row.on_hold === true,
+          retainUntil: row.retain_until ?? null,
           canRemove: !row.archived_at && refusal === null,
           removeRefusal: refusal,
           canManageRemoved: !!row.archived_at && mayManageRemoved(deleteLevel, row.uploaded_by, ctx.callerId),
@@ -389,6 +411,13 @@ export async function updateDocumentMetadata(
   );
   if (!parsed.ok) return jsonResponse({ error: parsed.error }, request, 400);
   if (doc.archived_at) return jsonResponse({ error: "Restore this document before changing it." }, request, 400);
+  if (doc.approval_state === "pending") {
+    return jsonResponse({ error: "This document is waiting for approval and can't change until it's decided." }, request, 400);
+  }
+  // Its type sets how long it's kept, so that is fixed once approved.
+  if (doc.approval_state === "approved" && parsed.value.documentType !== doc.document_type) {
+    return jsonResponse({ error: "An approved document's type can't change. Upload a new version instead." }, request, 400);
+  }
 
   const refusal = await documentEditRefusal(ctx, doc, parsed.value.status, recordWriteAllowed);
   if (refusal) return jsonResponse({ error: refusal }, request, 403);
@@ -464,7 +493,7 @@ export async function handleDeleteDocument(
   const denied = await cfg.checkAccess(String(doc[cfg.idColumn]), deleteLevel > 0 ? "read" : "write");
   if (denied) return jsonResponse({ error: denied.error }, request, denied.status);
 
-  const refusal = removalRefusal({
+  const refusal = heldOrRetained(doc, await orgToday(serviceClient)) ?? removalRefusal({
     status: doc.status,
     uploadedBy: doc.uploaded_by,
     callerId,
@@ -541,6 +570,10 @@ export async function handlePurgeDocument(
   if (!mayManageRemoved(await documentsDeleteLevel(ctx), doc.uploaded_by, ctx.callerId)) {
     return jsonResponse({ error: "Only someone who can manage documents can delete a file for good." }, request, 403);
   }
+
+  // A file removed before its hold or approval can still be held or retained.
+  const held = heldOrRetained(doc, await orgToday(ctx.serviceClient));
+  if (held) return jsonResponse({ error: held }, request, 403);
 
   const { error: deleteError } = await ctx.serviceClient.from(cfg.table).delete().eq("id", documentId);
   if (deleteError) return internalError(request, deleteError, `delete ${cfg.entityLabel} document`);

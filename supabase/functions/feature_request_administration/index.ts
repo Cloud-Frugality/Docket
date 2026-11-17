@@ -1,5 +1,3 @@
-import { buildRewordPrompt, parseRewordReply } from "../_shared/ai-prompts.ts";
-import { callAi, readOrgContext } from "../_shared/ai-client.ts";
 import type { ServiceClient } from "../_shared/service-client.ts";
 import { internalError, jsonResponse } from "../_shared/http.ts";
 import { withAuthorizedCaller } from "../_shared/serve.ts";
@@ -30,29 +28,11 @@ import {
 // src/lib/constants.ts. The area list is shared with bugs so both boards read
 // the same.
 
-// The board needs a short heading; take the reworded description's first
+// The board needs a short heading; take the description's first
 // line, capped well under the name limit.
 function titleFromDescription(description: string): string {
   const firstLine = description.trim().split("\n")[0].trim() || description.trim();
   return firstLine.length > 120 ? `${firstLine.slice(0, 119)}…` : firstLine;
-}
-
-// One raw request in, a title and description out, through the shared AI
-// client. Never a hard blocker: on any failure the caller keeps the
-// requester's own words and derives a title, because losing a request to a
-// busy upstream would be worse.
-async function rewordRequest(
-  serviceClient: ServiceClient,
-  raw: string,
-  ctx: { area: string; featureType: string },
-): Promise<{ title: string; description: string } | { error: string; status: number }> {
-  const orgContext = await readOrgContext(serviceClient);
-  const reply = await callAi({ ...buildRewordPrompt(orgContext, raw, ctx), maxTokens: 512 });
-  if ("error" in reply) return reply;
-
-  const parsed = parseRewordReply(reply.text);
-  if (!parsed) return { error: "The text assistant returned an unreadable response.", status: 502 };
-  return parsed;
 }
 
 // A request's attachments, through the shared handlers. Reading follows the
@@ -273,23 +253,8 @@ Deno.serve((request) =>
       return jsonResponse({ error: "impact must be a valid value." }, request, 400);
     }
 
-    // Run the raw text through the shared AI client for a title and polished
-    // description, keeping the requester's words as description_original. On any
-    // failure, fall back to the raw text and a derived title (and log why) so a
-    // submission never fails on the AI step.
-    let title = titleFromDescription(raw).slice(0, MAX_NAME);
-    let description = raw;
-    let descriptionOriginal: string | null = null;
-    let rewordError: string | undefined;
-    const reworded = await rewordRequest(serviceClient, raw, { area, featureType });
-    if ("description" in reworded) {
-      title = reworded.title.slice(0, MAX_NAME);
-      description = reworded.description.slice(0, MAX_TEXT);
-      descriptionOriginal = raw;
-    } else {
-      console.error("feature request reword skipped:", reworded.error);
-      rewordError = reworded.error;
-    }
+    const title = titleFromDescription(raw).slice(0, MAX_NAME);
+    const description = raw;
 
     const { data: created, error } = await serviceClient
       .from("feature_requests")
@@ -299,7 +264,6 @@ Deno.serve((request) =>
         feature_type: featureType,
         impact,
         description,
-        description_original: descriptionOriginal,
         status: "Open",
         requested_by: callerId,
       })
@@ -313,7 +277,6 @@ Deno.serve((request) =>
       // The new request's id, so files picked before submitting can follow it.
       id: typeof created?.id === "string" ? created.id : null,
       reference: typeof created?.reference === "string" ? created.reference : "",
-      rewordError,
     }, request);
   }
 

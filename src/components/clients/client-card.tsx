@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, FilePlus2, PanelRightOpen, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, PanelRightOpen, Trash2 } from 'lucide-react'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { CardHeaderButton, EntityCard, useCardConfirm } from '@/components/shared/entity-card'
 import { MetricsBand, MetricsBandCell } from '@/components/shared/metrics-band'
@@ -14,7 +14,6 @@ export function ClientCard({
   onSelectedChange,
   onClick,
   onEdit,
-  onNewDocument,
   engagements,
   onToggleArchived,
   onDelete,
@@ -28,7 +27,6 @@ export function ClientCard({
   onSelectedChange: (selected: boolean) => void
   onClick?: () => void
   onEdit?: () => void
-  onNewDocument?: () => void
   /** Archive (true) or restore (false). */
   onToggleArchived?: (archived: boolean) => void
   onDelete?: () => void
@@ -72,9 +70,6 @@ export function ClientCard({
                   onClick={() => setConfirm('delete')}
                   danger
                 />
-              )}
-              {onNewDocument && (
-                <CardHeaderButton icon={FilePlus2} label={`New document for ${client.clientName}`} onClick={onNewDocument} />
               )}
               {onEdit && <CardHeaderButton icon={PanelRightOpen} label={tr('Edit client')} onClick={onEdit} />}
             </span>

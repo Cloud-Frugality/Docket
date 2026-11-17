@@ -15,22 +15,12 @@ const INVALIDATE: Record<string, string[]> = {
   clients: [QK.clients],
   engagement_types: [QK.engagementTypes, QK.engagements],
   business_units: [QK.businessUnits],
-  templates: [QK.templates, QK.templateDetail, QK.templatePublishPreview, QK.generationTemplates],
-  template_fields: [QK.templateDetail, QK.templatePublishPreview],
-  template_versions: [QK.templates, QK.templateVersions, QK.generationForm],
-  document_categories: [QK.documentCategories, QK.templates],
-  documents: [QK.generatedDocuments, QK.generatedDocument, QK.documentReview],
-  document_sections: [QK.generatedDocument, QK.documentReview],
-  revision_requests: [QK.documentReview],
-  revisions: [QK.documentReview],
-  section_unlock_requests: [QK.documentReview],
-  approvals: [QK.documentReview, QK.generatedDocument, QK.generatedDocuments],
   legal_entities: [QK.ourEntities, QK.clientEntities, QK.teams, QK.engagements],
   profiles: [QK.people],
-  rate_cards: [QK.rateCards],
   // The two record tables the Documents page lists.
-  engagement_documents: [QK.engagementDocuments, QK.documents, QK.documentFacets, QK.documentVersions],
-  client_documents: [QK.clientDocuments, QK.documents, QK.documentFacets, QK.documentVersions],
+  engagement_documents: [QK.engagementDocuments, QK.documents, QK.documentFacets, QK.documentVersions, QK.fileApproval, QK.documentDashboard],
+  client_documents: [QK.clientDocuments, QK.documents, QK.documentFacets, QK.documentVersions, QK.fileApproval, QK.documentDashboard],
+  document_retention: [QK.documentRetention],
   // Role changes reach other sessions' can() gates without waiting out the
   // stale time.
   access_roles: [QK.myAccess, QK.accessRoles, QK.accessRoleUsers],
@@ -44,8 +34,6 @@ const INVALIDATE: Record<string, string[]> = {
   // A team's approvers and categories ride the teams overview.
   team_approvers: [QK.teams],
   engagement_type_business_units: [QK.engagementTypes],
-  document_category_engagement_types: [QK.documentCategories],
-  document_category_business_units: [QK.documentCategories],
 }
 
 // One mutation can write several tables in quick succession, so a burst of

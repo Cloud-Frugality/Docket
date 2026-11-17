@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Check, Lock, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { Check, Lock, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { SheetFooter } from '@/components/ui/sheet'
 import { AppSheet } from '@/components/shared/app-sheet'
 import { BUTTON_CANCEL, BUTTON_SAVE, FormSection } from '@/components/shared/dialog-form'
 import { getConsent, setConsent } from '@/lib/storage-consent'
-import { useAiSettings } from '@/hooks/use-ai'
 
 /**
  * What the app keeps in this browser. Essential storage has no switch, since
@@ -26,9 +25,6 @@ export function PrivacyDrawer({
 }) {
   const stored = getConsent()
   const [preferences, setPreferences] = useState(stored?.preferences ?? true)
-  // When the text assistant is configured, typed text leaves the app, so the panel has to say so.
-  const ai = useAiSettings(open)
-  const aiOn = ai.data?.configured === true
 
   // Re-seed on open so a drawer reopened after a decline shows the decline.
   useEffect(() => {
@@ -70,25 +66,9 @@ export function PrivacyDrawer({
             <p className="text-helper text-muted-foreground pb-2">
               It loads no third-party scripts and carries no analytics, advertising or tracking.
               Nothing about how you use it is recorded or shared with anyone.
-              {aiOn ? ' The one thing that leaves the app is text you ask the assistant to tidy, described below.' : ''}
             </p>
           </div>
         </div>
-        {aiOn && (
-          <div className="flex items-start gap-2.5 rounded-card border border-border bg-card px-4 py-3">
-            <Sparkles size={14} strokeWidth={1.5} className="mt-0.5 shrink-0 text-muted-foreground" />
-            <div className="min-w-0">
-              <p className="text-label text-foreground pb-2">Text assistance sends text to Anthropic</p>
-              <p className="text-helper text-muted-foreground pb-2">
-                When you press a tidy-up button, the text in that field, and every feature request
-                you submit, is sent to Anthropic (the company that runs the model) to be reworded,
-                along with the short description of this organisation an administrator has written.
-                Nothing else is sent, and nothing is sent until you use it. An administrator can
-                switch the assistant off under Settings.
-              </p>
-            </div>
-          </div>
-        )}
 
         <FormSection label="Essential" />
         <div className="flex items-start gap-2.5 rounded-card border border-border bg-card px-4 py-3">

@@ -54,6 +54,19 @@ export const BINDING_DOCUMENT_TYPES: readonly string[] = [
 export const DOCUMENT_STATUSES = ['Draft', 'Final', 'Signed'] as const
 export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number]
 
+// Where a file stands with its approvers. Mirrored in _shared/file-approval.ts
+// and drift-tested.
+export const APPROVAL_STATES = ['none', 'pending', 'approved', 'sent_back'] as const
+export type ApprovalState = (typeof APPROVAL_STATES)[number]
+export const APPROVAL_STATE_LABELS: Record<ApprovalState, string> = {
+  none: 'Not Submitted',
+  pending: 'Awaiting Approval',
+  approved: 'Approved',
+  sent_back: 'Sent Back',
+}
+export const MAX_DECISION_COMMENT = 2000
+export const MAX_RETENTION_YEARS = 100
+
 export const MAX_DOCUMENT_REFERENCE = 100
 export const MAX_DOCUMENT_NOTE = 500
 

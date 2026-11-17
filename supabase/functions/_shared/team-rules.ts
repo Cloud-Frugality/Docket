@@ -7,7 +7,6 @@
 
 import { CURRENCIES, REGIONS, TEAM_ROLES } from "./vocabularies.ts";
 import { isEmail, isUuid } from "./validation.ts";
-import { referencePatternError } from "./document-generation.ts";
 
 export type TeamRole = (typeof TEAM_ROLES)[number];
 
@@ -158,11 +157,6 @@ export function normalizeTeamProfile(payload: Record<string, unknown>): { value:
     const prefix = text("referencePrefix").toUpperCase();
     if (prefix && !PREFIX_RE.test(prefix)) return { error: "A reference prefix is 2 to 6 capital letters or digits." };
     value.reference_prefix = prefix || null;
-  }
-  if ("referencePattern" in payload) {
-    const patternError = referencePatternError(text("referencePattern"));
-    if (patternError) return { error: patternError };
-    value.reference_pattern = text("referencePattern");
   }
   if ("defaultCurrency" in payload) {
     const currency = text("defaultCurrency").toUpperCase();

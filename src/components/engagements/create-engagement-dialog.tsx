@@ -26,7 +26,6 @@ import {
 } from '@/components/shared/dialog-form'
 import { CAL_END, CAL_START } from '@/components/shared/pricing-grid'
 import { FilterField } from '@/components/shared/filter-drawer'
-import { AiPolishButton } from '@/components/shared/ai-polish'
 import { EngagementDocuments } from '@/components/engagements/engagement-documents'
 import { COUNTRIES, ENGAGEMENT_STATUSES, ENGAGEMENT_STATUS_LABELS, type EngagementStatus } from '@/lib/constants'
 import { PANEL_BUTTON_PRIMARY } from '@/lib/ui-classes'
@@ -389,14 +388,6 @@ export function EngagementDialog({
               className={cn(FIELD_INPUT, 'pr-9', nameInvalid && FIELD_INVALID_INPUT)}
               onChange={(e) => patch({ name: e.target.value })}
             />
-            {!readOnly && (
-              <AiPolishButton
-                value={form.name}
-                kind="name"
-                onAccept={(next) => patch({ name: next })}
-                className="absolute top-1/2 right-2 -translate-y-1/2"
-              />
-            )}
           </div>
         </FilterField>
         <FilterField label="Reference">

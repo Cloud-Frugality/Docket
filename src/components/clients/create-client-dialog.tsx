@@ -22,7 +22,6 @@ import {
   useResetOnOpen,
 } from '@/components/shared/dialog-form'
 import { FilterField } from '@/components/shared/filter-drawer'
-import { AiPolishButton } from '@/components/shared/ai-polish'
 import { COUNTRIES, INDUSTRIES } from '@/lib/constants'
 import { EMAIL_RE } from '@/lib/email'
 import { PANEL_BUTTON_PRIMARY } from '@/lib/ui-classes'
@@ -246,14 +245,6 @@ export function ClientDialog({
               aria-invalid={nameInvalid || undefined}
               className={cn(FIELD_INPUT, 'pr-9', nameInvalid && FIELD_INVALID_INPUT)}
               onChange={(e) => patch({ clientName: e.target.value })}
-            />
-            {/* kind="name": the casing and spelling of the company may change,
-                which company it is may not. */}
-            <AiPolishButton
-              value={form.clientName}
-              kind="name"
-              onAccept={(next) => patch({ clientName: next })}
-              className="absolute top-1/2 right-2 -translate-y-1/2"
             />
           </div>
         </FilterField>

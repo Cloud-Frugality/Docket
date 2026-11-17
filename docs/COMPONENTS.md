@@ -7,11 +7,9 @@ What the cleaned shell keeps, and where it lives, so later steps reuse rather th
 |---|---|
 | Left rail, settings and notifications doors, page frame, error boundary mount | [src/components/layout/app-shell.tsx](../src/components/layout/app-shell.tsx) |
 | Settings index (one row per admin surface) | [src/components/layout/settings-drawer.tsx](../src/components/layout/settings-drawer.tsx) |
-| Notifications index | [src/components/layout/notifications-drawer.tsx](../src/components/layout/notifications-drawer.tsx) |
 | Team switcher (top of the rail) and the current-team context | [team-switcher.tsx](../src/components/layout/team-switcher.tsx), [src/context/team-context.tsx](../src/context/team-context.tsx) |
 | Teams, New Team, Organisation, Our Legal Entities, Engagement Types and Document Categories settings | [src/components/teams/](../src/components/teams/) |
 | Legal entity list and drawer (ours and a client's) | [src/components/legal-entities/](../src/components/legal-entities/) |
-| Template list, card, editor pieces (sections, fields, table columns, preview, publish, versions) | [src/components/templates/](../src/components/templates/), [src/routes/template-editor.tsx](../src/routes/template-editor.tsx) |
 | Right-hand drawer anatomy (every create/edit surface) | [src/components/shared/app-sheet.tsx](../src/components/shared/app-sheet.tsx) |
 | Drill-down trail | [src/components/shared/panel-breadcrumb.tsx](../src/components/shared/panel-breadcrumb.tsx) |
 | Page/screen loading, error boundary | [page-loading.tsx](../src/components/shared/page-loading.tsx), [error-boundary.tsx](../src/components/shared/error-boundary.tsx) |
@@ -39,7 +37,6 @@ What the cleaned shell keeps, and where it lives, so later steps reuse rather th
 | Toggle row, tick select, required mark | [toggle-row.tsx](../src/components/shared/toggle-row.tsx), [tick-select.tsx](../src/components/shared/tick-select.tsx), [required-mark.tsx](../src/components/shared/required-mark.tsx) |
 | Seamless grid inputs (editable table cells) | [src/components/shared/pricing-grid.tsx](../src/components/shared/pricing-grid.tsx) |
 | File drop, attachments list, document details, status chip | [documents-field.tsx](../src/components/shared/documents-field.tsx), [record-documents.tsx](../src/components/shared/record-documents.tsx), [document-details-drawer.tsx](../src/components/shared/document-details-drawer.tsx), [document-status-chip.tsx](../src/components/shared/document-status-chip.tsx) |
-| AI text polish button | [ai-polish.tsx](../src/components/shared/ai-polish.tsx) |
 | Validation | `react-hook-form` + `zod` (sign-in, bug and feature forms); inline invalid states via `FIELD_INVALID_*` |
 
 ## Cards and lists

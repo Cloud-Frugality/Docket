@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useRef, useState, type ComponentType, type MouseEvent, type ReactNode } from 'react'
 import { notifyError } from '@/lib/notify'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
-import { Bell, MessageSquareText, Settings, Building2, ChartCandlestick, ChevronDown, ChevronRight, House, LockKeyhole, PanelRightClose, PanelRightOpen, Moon, Route, ShieldCheck, ShieldUser, Sun, BriefcaseBusiness, FolderOpen, LayoutTemplate, UsersRound } from 'lucide-react'
+import { NavLink, Outlet, useLocation } from 'react-router'
+import { MessageSquareText, Settings, Building2, ChevronDown, ChevronRight, House, LockKeyhole, PanelRightClose, PanelRightOpen, Moon, Route, ShieldCheck, ShieldUser, Sun, BriefcaseBusiness, FolderOpen, UsersRound } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/context/auth-context'
 import { startPreferenceSync, stopPreferenceSync } from '@/lib/preference-sync'
@@ -9,7 +9,6 @@ import { useTheme } from '@/context/theme-context'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { FeedbackDrawer } from '@/components/feedback/feedback-drawer'
 import { RoadmapDrawer } from '@/components/features/roadmap-drawer'
-import { NotificationsDrawer } from '@/components/layout/notifications-drawer'
 import { TeamSwitcher } from '@/components/layout/team-switcher'
 import { TeamProvider } from '@/context/team-context'
 import { SettingsDrawer } from '@/components/layout/settings-drawer'
@@ -20,10 +19,7 @@ import { CrashProbe, ErrorBoundary } from '@/components/shared/error-boundary'
 import { PageLoading } from '@/components/shared/page-loading'
 import { useFeatureRequests } from '@/hooks/use-feature-requests'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useRateCardSummaries } from '@/hooks/use-rate-cards'
 import { useTeamsOverview } from '@/hooks/use-teams'
-import { expiringRateCards } from '@/lib/rate-cards'
-import { localIsoDate } from '@/lib/format'
 import { useRealtimeInvalidation } from '@/hooks/use-realtime-invalidation'
 import { noteRender } from '@/lib/diagnostics'
 import { SLIDE_MS } from '@/lib/constants'
@@ -40,9 +36,7 @@ const NAV_SECTIONS = [
       { to: '/home', label: 'Home', icon: House },
       { to: '/clients', label: 'Client Management', icon: Building2, entity: 'Clients' },
       { to: '/engagements', label: 'Engagement Management', icon: BriefcaseBusiness, entity: 'Engagements' },
-      { to: '/templates', label: 'Templates', icon: LayoutTemplate, entity: 'Templates' },
       { to: '/documents', label: 'Documents', icon: FolderOpen, entity: 'Documents' },
-      { to: '/rate-cards', label: 'Rate Cards', icon: ChartCandlestick, entity: 'Rate Cards' },
       { to: '/users', label: 'Users', icon: ShieldUser, entity: 'Users' },
       // Readable by everyone: each person sees the teams they are in.
       { to: '/teams', label: 'Teams', icon: UsersRound },
@@ -108,14 +102,11 @@ export function AppShell() {
   const [confirmSignOut, setConfirmSignOut] = useState(false)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [roadmapOpen, setRoadmapOpen] = useState(false)
-  // The Access group starts open so administration is one click away.
-  const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [privacyOpen, setPrivacyOpen] = useState(false)
   // The opening ask, once per browser. Read at mount rather than watched: a
   // choice made in another tab should not yank a panel away mid-sentence here.
   const [askConsent, setAskConsent] = useState(() => !consentDecided())
-  const navigate = useNavigate()
   const { signOut, session } = useAuth()
   // The account's view preferences are fetched into the local copy. The page
   // renders at once on what this machine holds, and a layout arranged on
@@ -134,15 +125,6 @@ export function AppShell() {
   // read while the button can exist, so a switched-off board costs nothing.
   const featureRequests = useFeatureRequests(undefined, ROADMAP_ON_RAIL && can('Feature Requests', 'read'))
   const hasFeatureRequests = (featureRequests.data?.length ?? 0) > 0
-  // Rate cards about to lapse with no successor. The count reuses
-  // the same helper the Users page banner does, so the two never disagree.
-  const rateCardsGrant = can('Rate Cards', 'read')
-  // Not before the grant is known: can() says yes while my-access is in
-  // flight, and these reads would collect a 403 for most people.
-  const rateCards = useRateCardSummaries(permissionsResolved && rateCardsGrant)
-  const expiringCards = rateCardsGrant
-    ? expiringRateCards(rateCards.data ?? [], localIsoDate()).length
-    : 0
 
   // The same read the team switcher makes, so it costs nothing extra.
   const teamsOverview = useTeamsOverview(permissionsResolved).data
@@ -277,19 +259,6 @@ export function AppShell() {
           {/* Utility actions sit below their own divider, clear of Sign Out. */}
           <div className="mx-2 my-3 border-t border-border" />
           <ul className="flex flex-col gap-2 px-2">
-            {/* The notification centre: everything waiting on you, one row per
-                source. */}
-            {rateCardsGrant && (
-              <li>
-                <RailButton
-                  icon={Bell}
-                  label="Notifications"
-                  expanded={expanded}
-                  badge={expiringCards}
-                  onClick={() => setNotificationsOpen(true)}
-                />
-              </li>
-            )}
             {/* One Settings door: a new setting is a row in its drawer, not
                 another rail button. */}
             {/* Absent for someone with no section to open. */}
@@ -390,25 +359,6 @@ export function AppShell() {
           no Cancel, where the Settings row is an ordinary revisit. */}
       <PrivacyDrawer open={privacyOpen} onOpenChange={setPrivacyOpen} />
       <PrivacyDrawer open={askConsent} onOpenChange={() => setAskConsent(false)} firstRun />
-      <NotificationsDrawer
-        open={notificationsOpen}
-        onOpenChange={setNotificationsOpen}
-        rows={[
-          ...(rateCardsGrant
-            ? [{
-              key: 'rate-cards',
-              icon: ChartCandlestick,
-              label: 'Expiring Rate Cards',
-              hint: 'Active cards lapsing soon with no successor.',
-              count: expiringCards,
-              onOpen: () => {
-                setNotificationsOpen(false)
-                navigate('/rate-cards')
-              },
-            }]
-            : []),
-        ]}
-      />
 
       <ConfirmDialog
         open={confirmSignOut}
