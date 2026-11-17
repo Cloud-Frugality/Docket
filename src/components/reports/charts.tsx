@@ -1,0 +1,15 @@
+// The Reports charts in one barrel. Anything on the eager path (AppShell and
+// its drawers) must import from '@/components/reports/chart-scaffolding'
+// instead, because this barrel pulls in Recharts.
+export * from './chart-scaffolding'
+export { ClientsByIndustryChart } from './charts/clients-by-industry-chart'
+export { LineChartTemplate } from '@/components/charts/templates/line-chart'
+export { LineReferenceChartTemplate, type ChartReference } from '@/components/charts/templates/line-reference-chart'
+export { StackedAreaChartTemplate, type AreaBand } from '@/components/charts/templates/stacked-area-chart'
+export { AreaChartTemplate } from '@/components/charts/templates/area-chart'
+export { HorizontalBarChartTemplate } from '@/components/charts/templates/horizontal-bar-chart'
+export { StackedBarChartTemplate } from '@/components/charts/templates/stacked-bar-chart'
+export { FunnelChartTemplate, type FunnelStage } from '@/components/charts/templates/funnel-chart'
+export { DonutChartTemplate } from '@/components/charts/templates/donut-chart'
+export { TimelineChartTemplate, type TimelineColumn, type TimelineNode } from '@/components/charts/templates/timeline-chart'
+export { type ChartFrameProps, type ChartSeries } from '@/components/charts/templates/frame'

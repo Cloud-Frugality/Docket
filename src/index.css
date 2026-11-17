@@ -1,0 +1,893 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+/* Imported here (not in reports.tsx) so the dashboard overrides further down
+   this file come later in the cascade and win specificity ties. */
+@import "react-grid-layout/css/styles.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+  Design tokens. The standard shadcn slots (background, foreground, primary
+  and so on) sit alongside the app's own (status colours, stat-bar track,
+  input hover states).
+*/
+@theme inline {
+  /* Segoe UI Variable has optical cuts drawn for small, text and display
+     sizes, and this scale spans all three. The variable family comes first so
+     the browser interpolates optical size from the exact font-size; where it
+     doesn't resolve, the named cut behind it does. Machines without it fall
+     back to Segoe UI or system-ui. No @font-face and no download. */
+  --font-small: "Segoe UI Variable", "Segoe UI Variable Small", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-sans: "Segoe UI Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-display: "Segoe UI Variable", "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+
+  /* 350, not 400, because light text on a dark ground looks bolder and reads
+     thick at 11 and 12px. Static Segoe UI just rounds to 400. Set as the token
+     so font-normal, used everywhere to undo the primitives' font-medium, moves
+     with it. */
+  --font-weight-normal: 350;
+  /* Dialog, sheet and alert titles (font-heading in the vendored primitives)
+     sit at text-base, which is Display's band. */
+  --font-heading: var(--font-display);
+
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  /* Hovered border color for inputs and secondary/outline buttons. */
+  --color-input-hover: var(--input-hover);
+  /* Text and border for a read-only field: greyed like a disabled control
+     without dimming its fill. */
+  --color-input-locked-text: var(--input-locked-text);
+  --color-input-locked-border: var(--input-locked-border);
+  /* Input fill. --input is the border colour, by shadcn convention. */
+  --color-input-bg: var(--input-bg);
+  /* The bars an empty chart draws instead of data. Not --muted: they sit below
+     the card rather than on it, so a placeholder never reads as data. */
+  --color-chart-ghost: var(--chart-ghost);
+  --color-chart-ghost-edge: var(--chart-ghost-edge);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-pressed: var(--primary-pressed);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  /* A strip inside a card, like the sign-in card's action footer. */
+  --color-footer: var(--footer);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+
+  /* Status colours. --destructive is the danger button colour, not a status. */
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-warning-surface: var(--warning-surface);
+  --color-warning-accent: var(--warning-accent);
+  --color-warning-title: var(--warning-title);
+  --color-warning-body: var(--warning-body);
+  --color-error: var(--error);
+
+  /* Tag hues. A tag is a user-chosen label, so unlike the chart ramp these
+     carry no ordering or colour-blind guarantee; they only have to be told
+     apart and read on both themes. */
+  --color-tag-red: var(--tag-red);
+  --color-tag-orange: var(--tag-orange);
+  --color-tag-amber: var(--tag-amber);
+  --color-tag-green: var(--tag-green);
+  --color-tag-teal: var(--tag-teal);
+  --color-tag-blue: var(--tag-blue);
+  --color-tag-purple: var(--tag-purple);
+  --color-tag-pink: var(--tag-pink);
+
+  /* The ground under a count pill. Its own token, because borrowing or
+     retuning a chart ramp hue would break that ramp's colour-blind
+     guarantee. */
+  --color-count-pill: var(--count-pill);
+  --color-info: var(--info);
+  --color-stat-track: var(--stat-track);
+  /* Resizable pane separators and their drag grip. */
+  --color-separator: var(--separator);
+  --color-separator-grip: var(--separator-grip);
+  /* A surface raised above the card fill, such as read-only value fields.
+     Lighter than --input-bg so read-only reads differently from editable. */
+  --color-surface-raised: var(--surface-raised);
+  /* A pill sitting on a raised surface: a clear step beyond it, so it
+     neither sinks into the surface nor passes for the field above it. */
+  --color-pill: var(--pill);
+
+  /* A floating surface, the only one that has to look off the page, or a menu
+     over a drawer dissolves into it. Three tokens because elevation needs all
+     three: a lighter ground, an edge and a shadow. */
+  --color-surface-overlay: var(--surface-overlay);
+  --color-surface-overlay-edge: var(--surface-overlay-edge);
+  --shadow-overlay: var(--overlay-shadow);
+
+  /* Collapsible group header in a grid. Recessed between --background and
+     --card, so it reads as the trough the rows sit on. */
+  --color-group-header: var(--group-header);
+
+  /* A quieter rule between data rows in a grouped grid. Section bands keep
+     --border; at full strength row lines would compete with them. */
+  --color-border-subtle: var(--border-subtle);
+
+  /* Body text one step off full strength, for grid rows under a heading band.
+     Not --muted-foreground, which reads as disabled on a row of real data. */
+  --color-foreground-dim: var(--foreground-dim);
+
+  /* Row hover fill in dialog grids: a hair above --card, so a hovered row
+     lifts without looking selected. */
+  --color-row-hover: var(--row-hover);
+
+  /* Fill inside an unselected round selector: a well the tick drops into, not
+     a hole through the card. */
+  --color-control-bg: var(--control-bg);
+
+  /* Positive and negative for chart fills. --success and --error are tuned for
+     small marks and look neon across a filled bar; these are the same hues,
+     calmer. */
+  --color-chart-positive: var(--chart-positive);
+  --color-chart-negative: var(--chart-negative);
+
+  /* Categorical chart palette, for series that are just different, not good or
+     bad. Each keeps its hue in both themes, and they're muted because they
+     fill whole bars. See chart-palette.ts for the rules. */
+  --color-chart-cat-1: var(--chart-cat-1);
+  --color-chart-cat-2: var(--chart-cat-2);
+  --color-chart-cat-3: var(--chart-cat-3);
+  --color-chart-cat-4: var(--chart-cat-4);
+  --color-chart-cat-5: var(--chart-cat-5);
+  --color-chart-cat-6: var(--chart-cat-6);
+  --color-chart-cat-7: var(--chart-cat-7);
+  --color-chart-cat-8: var(--chart-cat-8);
+  /* Axis ticks and chart subtitles, brighter than muted-foreground so labels
+     scan on the dark surface. Only where .charts-crisp opts in. */
+  --color-chart-axis: var(--chart-axis);
+
+  /* A fixed radius scale, not multiples of one base value. */
+  --radius-card: 3px;
+  --radius-input: 0px;
+  --radius-badge: 4px;
+  --radius-pill: 10px;
+  --radius-circle: 18px;
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+
+  /* The type scale. Use these text-* utilities, never text-[Npx]. Font size
+     only, no paired line-height. */
+  --text-page-heading: 20px;
+  --text-dialog-heading: 12px ;
+  --text-panel-heading: 16px;
+  /* Where you are under a drill-down's back button: a step under the panel
+     heading, a step over the body. */
+  --text-trail-heading: 14px;
+  /* The figure in a card's metrics band. Its own step so changing a heading
+     size never moves the metrics. */
+  --text-metric: 13px;
+  /* A running stopwatch, meant to be read across a room. Its own step so it
+     doesn't look like a heading. */
+  --text-timer: 22px;
+  /* A whole pixel so glyphs stay on the pixel grid; the lighter weight comes
+     from --font-weight-normal instead. 12 rather than 11 so body outranks
+     --text-helper. */
+  --text-body: 12px;
+  --text-button: 12px;
+  --text-label: 12px;
+  --text-helper: 11px;
+  --text-eyebrow: 10px;
+
+  --tracking-card: 0.015em;
+
+  /* One row height for every data grid, the same 38px as action buttons and
+     fields, so a table row and the field beside it line up. */
+  --spacing-row: 38px;
+}
+
+:root {
+  --radius: 3px;
+
+  --background: #e6e6e6;
+  --foreground: #111111;
+
+  --card: #f9f9f9;
+  --card-foreground: #111111;
+  --footer: #ececec; /* the card is nearly white already, so recess slightly */
+
+  --popover: #f9f9f9;
+  --popover-foreground: #111111;
+
+  --primary: #0077b6;
+  --primary-hover: #00679e;
+  --primary-pressed: #00456a;
+  --primary-foreground: #ffffff;
+
+  --secondary: #d8d8d8;
+  --secondary-foreground: #111111;
+
+  --muted: #d8d8d8;
+  /* Dark enough to clear WCAG AA (4.5:1) for small text on the page and card. */
+  --muted-foreground: #666666;
+  --foreground-dim: #3d3d3d; /* between --foreground and --muted-foreground */
+  /* Light mode reads fine already, so axis labels stay near muted-foreground. */
+  --chart-axis: #6b6b6b;
+
+  --accent: #dbdbdb; /* a subtle hover fill, not the brand colour */
+  --accent-foreground: #111111;
+
+  --destructive: #ff4500;
+  --destructive-foreground: #ffffff;
+
+  --border: #c2c2c2;
+  --border-subtle: #d8d8d8; /* row-to-row rule: a step lighter than --border */
+  --input: #bababa;
+  --input-hover: #9c9c9c;
+  --input-locked-text: #8a8a8a;
+  --input-locked-border: #d8d8d8;
+  --input-bg: #f9f9f9;
+  --chart-ghost: #ececec;
+  --chart-ghost-edge: #e0e0e0;
+  --ring: #0077b6;
+
+  /* Dark enough to pass WCAG AA (4.5:1) for small text on both the page and
+     the card while keeping the hues recognisable. The dark theme passes as is. */
+  --success: #0c753a;
+  --warning: #a64c08;
+  /* The warning callout (the sign-in failure banner): fill, left accent bar,
+     title and body, at contrast a light card can carry. */
+  --warning-surface: rgb(245 158 11 / 0.10);
+  --warning-accent: #d97706;
+  --warning-title: #92400e;
+  --warning-body: #44403c;
+  --error: #c42828;
+
+  --tag-red: #c0392b;
+  --tag-orange: #b45309;
+  --tag-amber: #92700e;
+  --tag-green: #2f7d32;
+  --tag-teal: #0f766e;
+  --tag-blue: #1d4ed8;
+  --tag-purple: #6d28d9;
+  --tag-pink: #a81b60;
+  /* Deeper than the tag teal, which falls just under AA for 11px text on the
+     page. This is 6.08:1. */
+  --count-pill: #115e59;
+  --info: #1565c0;
+  /* The unfilled part of a stat bar: a light recess, not the dark theme's slab. */
+  --stat-track: #cccccc;
+  --separator: #c4c4c4;
+  --separator-grip: #9c9c9c;
+  /* A step down from --card rather than up: on a light theme there's no
+     lighter to go, so a raised surface reads by being slightly recessed. */
+  --surface-raised: #dfdfdf;
+  --pill: #c9c9c9;
+
+  /* A floating surface goes up to white and leans on its edge and shadow. The
+     shadow is softer than the dark theme's, which would look like dirt here. */
+  --surface-overlay: #ffffff;
+  --surface-overlay-edge: rgb(0 0 0 / 0.12);
+  --overlay-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  /* Between --background and --card, as in the dark theme. */
+  --group-header: #f0f0f0;
+  --row-hover: #e0e0e0;
+  --control-bg: #f9f9f9;
+  --chart-positive: #2f8f57;
+  --chart-negative: #c0413c;
+  /* The categorical chart ramp. See chart-palette.ts for how it is used and
+     why the order matters. */
+  --chart-cat-1: #0091a6; /* teal       */
+  --chart-cat-2: #ad965f; /* khaki      */
+  --chart-cat-3: #5c6b40; /* olive      */
+  --chart-cat-4: #00588a; /* deep blue  */
+  --chart-cat-5: #768ddb; /* periwinkle */
+  --chart-cat-6: #af4f78; /* raspberry  */
+  --chart-cat-7: #00b5aa; /* turquoise  */
+  --chart-cat-8: #6d4f75; /* mauve      */
+
+  --sidebar: #dadada;
+  --sidebar-foreground: #111111;
+  --sidebar-primary: #0077b6;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #cecece;
+  --sidebar-accent-foreground: #111111;
+  --sidebar-border: #aeaeae;
+  --sidebar-ring: #0077b6;
+}
+
+.dark {
+  --background: #121314;
+  --foreground: #eaeaea;
+
+  --card: #191a1b;
+  --card-foreground: #eaeaea;
+  --footer: #222324; /* one step lighter than --card */
+
+  /* Darker than --card and even --background, not lighter. The bright edge
+     and shadow do the lifting, and on this palette a dark well under a bright
+     border separates better than another shade of grey. */
+  --surface-overlay: #141414;
+  --surface-overlay-edge: rgb(255 255 255 / 0.12);
+  --overlay-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+
+  /* Matches --surface-overlay, so every Radix flyout lands on the right colour
+     even where it isn't styled by name. */
+  --popover: #141414;
+  --popover-foreground: #f8fafc;
+
+  --primary: #0077b6;
+  --primary-hover: #00679e;
+  --primary-pressed: #00456a;
+  --primary-foreground: #ffffff;
+
+  --secondary: #191a1b;
+  --secondary-foreground: #eaeaea;
+
+  --muted: #1F2020;
+  --muted-foreground: #8a8a8a;
+  --foreground-dim: #c4c4c4; /* between --foreground and --muted-foreground */
+  /* Brighter than muted-foreground so axis labels scan on the dark surface. */
+  --chart-axis: #b0b0b0;
+
+  --accent: #252525;
+  --accent-foreground: #eaeaea;
+
+  --destructive: #c2413a;
+  --destructive-foreground: #ffffff;
+
+  --border: #2b2b2b;
+  --border-subtle: #212121; /* row-to-row rule: a step darker than --border */
+  --input: #343434;
+  --input-hover: #4e4e4e;
+  --input-locked-text: #757575;
+  --input-locked-border: #242424;
+  --input-bg: #141414;
+  --chart-ghost: #151517;
+  --chart-ghost-edge: #1C1C1D;
+  --ring: #0077b6;
+
+  --success: #2dc653;
+  --warning: #f2ae49;
+  /* The warning callout: amber accent bar, amber at 10% for the fill, pale
+     gold title, light grey body. */
+  --warning-surface: rgb(245 158 11 / 0.10);
+  --warning-accent: #f59e0b;
+  --warning-title: #fde68a;
+  --warning-body: #d1d5db;
+  --error: #ff7b72;
+
+  --tag-red: #ff8a80;
+  --tag-orange: #ffab70;
+  --tag-amber: #e8c468;
+  --tag-green: #7bd88f;
+  --tag-teal: #5fd4c4;
+  --tag-blue: #82b1ff;
+  --tag-purple: #c4a2ff;
+  --tag-pink: #ff9ec7;
+  /* The tag teal works as is here (10.36:1). */
+  --count-pill: #5fd4c4;
+  --info: #147e52;
+  --stat-track: #2a2d31;
+  --separator: #383839;
+  --separator-grip: #9c9c9c;
+  --surface-raised: #232425;
+  --pill: #34373a;
+  /* Just under --card, above --background. */
+  --group-header: #161718;
+  --row-hover: #1b1d1e;
+  --control-bg: #1e1f20;
+  /* The --success and --error hues, dialled back so a full bar doesn't glow. */
+  --chart-positive: #3d9a63;
+  --chart-negative: #c9504b;
+  /* The light ramp's hues, lifted so the marks sit off the dark card without
+     glowing. */
+  --chart-cat-1: #4ab9cf;
+  --chart-cat-2: #d5bc83;
+  --chart-cat-3: #879669;
+  --chart-cat-4: #0084ba;
+  --chart-cat-5: #9db2ff;
+  --chart-cat-6: #e07ba5;
+  --chart-cat-7: #35dcd0;
+  --chart-cat-8: #9c7ba3;
+
+  --sidebar: #191a1b;
+  --sidebar-foreground: #eaeaea;
+  --sidebar-primary: #0077b6;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #252525;
+  --sidebar-accent-foreground: #eaeaea;
+  --sidebar-border: #383839;
+  --sidebar-ring: #0077b6;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  /* No focus or invalid ring anywhere. Every Tailwind ring utility builds its
+     box-shadow from these vars, so forcing them transparent removes rings
+     globally while real shadows and borders stay. */
+  *,
+  ::before,
+  ::after {
+    --tw-ring-shadow: 0 0 #0000 !important;
+    --tw-ring-offset-shadow: 0 0 #0000 !important;
+    --tw-inset-ring-shadow: 0 0 #0000 !important;
+  }
+  /* And no focus outline either, or the browser's default thick outline shows
+     on Tab instead. */
+  :focus,
+  :focus-visible {
+    outline: none !important;
+  }
+  body {
+    @apply bg-background text-foreground text-[12px];
+  }
+  html {
+    /* scheme-dark, or native control chrome (the date-picker icon, scrollbars)
+       renders for a light page and vanishes against the dark fields. */
+    @apply font-sans font-normal scheme-dark;
+  }
+}
+
+/*
+  The optical cut follows the size, set here rather than at call sites. A
+  font-family can't ride on a --text-* token, so keying off the scale's own
+  classes keeps it in one place and no component needs to know.
+
+  12px and under is Small, 13 and 16 stay on the inherited Text, and 20 and 22
+  take Display.
+*/
+@layer base {
+  .text-body,
+  .text-button,
+  .text-label,
+  .text-dialog-heading,
+  .text-helper,
+  .text-eyebrow {
+    font-family: var(--font-small);
+  }
+
+  .text-page-heading,
+  .text-timer {
+    font-family: var(--font-display);
+  }
+
+  /*
+    Tabular figures so numbers line up in a column. Only on the classes that
+    are numbers, not globally, because even digit spacing makes prose read
+    gappy.
+  */
+  .text-metric,
+  .text-timer {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /*
+    Charts, which the size-keyed rules above can't reach: Recharts sizes its
+    labels with text-xs, not a scale class. SVG text inherits font-family, so
+    one rule on the wrapper covers the axes, tooltip and legend. Here rather
+    than in the vendored ui/chart.tsx.
+  */
+  .recharts-wrapper {
+    font-family: var(--font-small);
+  }
+}
+
+/*
+  Dashboard grid: while a chart card is dragged or resized, its border turns
+  dashed like the pane separators. The drop placeholder's !important is there
+  because Vite may order the library stylesheet after this file.
+*/
+.react-grid-item.resizing .chart-card,
+.react-grid-item.react-draggable-dragging .chart-card,
+.react-grid-item:has(> .react-resizable-handle:hover) .chart-card {
+  border-style: dashed;
+  border-color: var(--separator);
+}
+
+/*
+  The chart tooltip must clear the resize grips. dataviz-soft's filter makes
+  the chart container a stacking context that traps the tooltip's z-index, so
+  the container itself is lifted too. The grips only overlap the card's
+  padding, so nothing interactive ends up underneath it.
+*/
+.recharts-tooltip-wrapper {
+  z-index: 20;
+}
+.chart-card [data-slot='chart'] {
+  position: relative;
+  z-index: 5;
+}
+
+/*
+  Card entrance: each card rises in, lightly staggered, once the grid has
+  settled. The transform is on .chart-card, never the grid item, whose own
+  translate positions it.
+*/
+/* From-only keyframes with a backwards fill, so the animation stops applying
+   the moment it ends. A forwards fill would keep a stacking context on the card
+   for good and trap its tooltip under the resize grips. */
+@keyframes card-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.card-stagger.grid-mounting .chart-card {
+  opacity: 0;
+  pointer-events: none;
+}
+.card-stagger:not(.grid-mounting) .chart-card {
+  animation: card-rise-in 400ms ease-out backwards;
+}
+.card-stagger .react-grid-item:nth-child(2) .chart-card {
+  animation-delay: 60ms;
+}
+.card-stagger .react-grid-item:nth-child(3) .chart-card {
+  animation-delay: 120ms;
+}
+.card-stagger .react-grid-item:nth-child(4) .chart-card {
+  animation-delay: 180ms;
+}
+.card-stagger .react-grid-item:nth-child(5) .chart-card {
+  animation-delay: 240ms;
+}
+.card-stagger .react-grid-item:nth-child(6) .chart-card {
+  animation-delay: 300ms;
+}
+.card-stagger .react-grid-item:nth-child(n + 7) .chart-card {
+  animation-delay: 360ms;
+}
+
+/* Card grids share the same entrance: .card-enter is the rise-in, and
+   card-stagger-list adds the stagger. Delays hang on .card-enter, not the bare
+   child, so an exiting card never inherits a delay. */
+.card-enter {
+  animation: card-rise-in 400ms ease-out backwards;
+}
+.card-stagger-list > .card-enter:nth-child(2) {
+  animation-delay: 60ms;
+}
+.card-stagger-list > .card-enter:nth-child(3) {
+  animation-delay: 120ms;
+}
+.card-stagger-list > .card-enter:nth-child(4) {
+  animation-delay: 180ms;
+}
+.card-stagger-list > .card-enter:nth-child(5) {
+  animation-delay: 240ms;
+}
+.card-stagger-list > .card-enter:nth-child(6) {
+  animation-delay: 300ms;
+}
+.card-stagger-list > .card-enter:nth-child(n + 7) {
+  animation-delay: 360ms;
+}
+
+/* Card folds run as view transitions (view-transition.ts). Snapshots keep
+   their natural size and are clipped from the top, so a card opens like an
+   accordion instead of squashing its text. */
+::view-transition-group(*) {
+  animation-duration: 260ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+::view-transition-old(*),
+::view-transition-new(*) {
+  height: 100%;
+  object-fit: none;
+  object-position: top;
+}
+
+/* Headers fade in once the cards beneath have entered. 760ms is the longest
+   stagger delay plus the entrance. */
+.header-after-cards {
+  animation: header-fade-in 300ms ease-out 760ms backwards;
+}
+/* A card with a running timer: only the border pulses, so the clock itself
+   never dims. Slow so it reads as a heartbeat, not a warning. */
+@keyframes timer-pulse {
+  0%,
+  100% {
+    border-color: color-mix(in oklab, var(--color-primary) 30%, transparent);
+  }
+  50% {
+    border-color: var(--color-primary);
+  }
+}
+
+.timer-pulse {
+  animation: timer-pulse 2s ease-in-out infinite;
+}
+
+@keyframes header-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Resize grips stay hidden (and unclickable) until the cards have entered,
+   then the library's hover-reveal takes over. 760ms is the full stagger. */
+.card-stagger.grid-mounting .react-grid-item > .react-resizable-handle {
+  visibility: hidden;
+}
+.card-stagger:not(.grid-mounting) .react-grid-item > .react-resizable-handle {
+  animation: handles-hold-off 760ms step-end;
+}
+@keyframes handles-hold-off {
+  from {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-stagger .chart-card {
+    animation: none;
+    opacity: 1;
+  }
+  .card-stagger .react-grid-item > .react-resizable-handle {
+    animation: none;
+  }
+  .card-enter,
+  .header-after-cards {
+    animation: none;
+  }
+}
+
+/*
+  A drawer tab label reading bottom to top. writing-mode has no Tailwind
+  utility, so it's a named class here.
+*/
+.drawer-tab-label {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+/*
+  A grid item's transform makes it a stacking context, so a tooltip inside a
+  card can't paint over a later card. Lifting the hovered item lets it out.
+  Dragging and resizing go higher still, so a moving card passes over
+  everything.
+*/
+.react-grid-item:hover {
+  z-index: 4;
+}
+
+.react-grid-item.react-draggable-dragging,
+.react-grid-item.resizing {
+  z-index: 6;
+}
+
+.react-grid-item.react-grid-placeholder {
+  background: var(--primary) !important;
+  opacity: 0.12;
+  border-radius: var(--radius-card);
+}
+
+/* The library animates every position and size change, so this is off for the
+   first paint and the dashboard doesn't visibly assemble itself. */
+.grid-mounting .react-grid-item {
+  transition: none;
+}
+
+/*
+  Resize handles: the pane separators' grip bar instead of the library's
+  corner arrows, shifted half outside the item so each bar sits on the card
+  border.
+*/
+/* The doubled class matches the specificity of the library's per-direction
+   rotation rules, so the reset applies. */
+.react-grid-item > .react-resizable-handle.react-resizable-handle {
+  transform: none;
+}
+
+.react-grid-item > .react-resizable-handle::after {
+  top: 50%;
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  width: 4px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--separator-grip);
+  transform: translate(-50%, -50%);
+}
+
+.react-grid-item > .react-resizable-handle.react-resizable-handle-n::after,
+.react-grid-item > .react-resizable-handle.react-resizable-handle-s::after {
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
+.react-grid-item > .react-resizable-handle.react-resizable-handle-e {
+  right: -8px;
+}
+.react-grid-item > .react-resizable-handle.react-resizable-handle-w {
+  left: -8px;
+}
+.react-grid-item > .react-resizable-handle.react-resizable-handle-n {
+  top: -8px;
+}
+.react-grid-item > .react-resizable-handle.react-resizable-handle-s {
+  bottom: -8px;
+}
+
+/* Motion. The shimmer sweeps in the first 40% of the cycle then rests, which
+   is what lets staggered cards visibly hand the highlight along. */
+@keyframes shimmer-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  40% {
+    transform: translateX(120%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+/* Expanded-chart entrances: timelines wipe left to right, bar charts bottom to
+   top. Done in CSS because the chart library's own animations don't survive
+   the dialog. */
+@keyframes chart-reveal-draw {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes chart-reveal-rise {
+  from {
+    clip-path: inset(100% 0 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+/* Timeline bars grow out of their left edge. translateY(-50%) is in both frames
+   to keep the bar's vertical centring, or it would jump. */
+@keyframes gantt-bar-in {
+  from {
+    transform: translateY(-50%) scaleX(0);
+  }
+  to {
+    transform: translateY(-50%) scaleX(1);
+  }
+}
+
+@layer utilities {
+  .icon-hover {
+    transition: transform 140ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  .chart-reveal-draw {
+    animation: chart-reveal-draw 900ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  }
+  .chart-reveal-rise {
+    animation: chart-reveal-rise 900ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  }
+  /* A per-bar --bar-delay staggers the sweep across rows. */
+  .gantt-bar-in {
+    transform-origin: left center;
+    animation: gantt-bar-in 480ms cubic-bezier(0.4, 0, 0.2, 1) both;
+    animation-delay: var(--bar-delay, 0ms);
+  }
+  /* A slim scrollbar, because the native dark one is wide enough to read as a
+     second column. Firefox uses the standard properties, others the
+     pseudo-elements. */
+  .scrollbar-slim {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-stat-track) transparent;
+  }
+  /* Reserve the track even when it isn't needed, so a container whose overflow
+     flips while you watch doesn't shunt its contents 6px sideways. Opt-in,
+     and never on a bordered box, where the empty strip reads as a spare
+     column. */
+  .scrollbar-gutter-stable {
+    scrollbar-gutter: stable;
+  }
+  .scrollbar-slim::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .scrollbar-slim::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scrollbar-slim::-webkit-scrollbar-thumb {
+    border-radius: var(--radius-pill);
+    background: var(--color-stat-track);
+  }
+  .scrollbar-slim::-webkit-scrollbar-thumb:hover {
+    background: var(--color-muted-foreground);
+  }
+  /* Scrollbars stay invisible while a pane is moving, or the reflow flashes a
+     bar before the pane settles. Only the colour goes, so scroll position and
+     layout are kept. */
+  .scrollbars-hushed .scrollbar-slim {
+    scrollbar-color: transparent transparent;
+  }
+  /* An empty slot in a card grid: skeleton geometry with no shimmer, dimmed.
+     A shimmer that never resolves would look like broken loading; static, it
+     reads as room for another card. */
+  .ghost-slot {
+    opacity: 0.5;
+  }
+  .ghost-slot .shimmer-overlay {
+    display: none;
+  }
+  /* The plus is the only thing this slot shows. Hidden by colour, not
+     display, so the geometry still matches the cards beside it. !important
+     because a label's own text colour ties on specificity. */
+  .ghost-slot,
+  .ghost-slot * {
+    color: transparent !important;
+  }
+
+  /* Scrolls, but shows no bar: for surfaces that page with their own controls. */
+  .scrollbar-none {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+  .shimmer-overlay {
+    /* Anything brighter reads too strong on the dark fills. */
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgba(255, 255, 255, 0.08),
+      transparent
+    );
+    animation: shimmer-sweep 6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    /* Skeleton cards set --shimmer-delay by position so the sweep hands off
+       left to right. `backwards` keeps the band off-canvas during the delay
+       instead of parked mid-card. */
+    animation-delay: var(--shimmer-delay, 0s);
+    animation-fill-mode: backwards;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-hover,
+  .shimmer-overlay,
+  .chart-reveal-draw,
+  .chart-reveal-rise,
+  .gantt-bar-in {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Fully saturated colours vibrate on the dark surface, so in dark mode the
+   chart marks (not the card chrome) lose 10% saturation. Opt-in through
+   .dataviz-soft. */
+.dark .dataviz-soft [data-slot='chart'] {
+  filter: saturate(0.9);
+}
+
+/* Brighter axis and subtitle text where .charts-crisp opts in. !important
+   because ChartContainer's own fill rule has equal specificity. */
+.charts-crisp .recharts-cartesian-axis-tick text {
+  fill: var(--color-chart-axis) !important;
+}
+.charts-crisp .chart-subtitle {
+  color: var(--color-chart-axis);
+}
