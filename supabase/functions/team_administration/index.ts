@@ -11,6 +11,8 @@ import { deleteEntity, isLiveEntityOf, listEntities, saveEntity } from "../_shar
 import { effectiveCountry, effectiveCurrency, loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { TERM_KEYS, cleanTerm } from "../_shared/terms.ts";
 import { idList } from "../_shared/list-links.ts";
+import { allowedDocumentTypes } from "../_shared/document-categories.ts";
+import { parseRetentionYears } from "../_shared/file-approval.ts";
 import {
   canManageMembers,
   cleanTeamDetails,
@@ -178,6 +180,56 @@ Deno.serve((request) =>
           businessUnitIds: links.filter((l) => l.engagement_type_id === t.id).map((l) => String(l.business_unit_id)),
         })),
       }, request);
+    }
+
+    // Document categories: every signed-in user reads them (the file forms
+    // offer them), with how many files are of each.
+    if (resource === "categories") {
+      const { data: categories, error } = await selectAllRows(() =>
+        serviceClient.from("document_categories").select("id, name, code, sort_order, is_active, is_binding, retention_years").order("sort_order").order("id")
+      );
+      if (error) return internalError(request, error, "categories");
+      const counts = new Map<string, number>();
+      for (const table of ["engagement_documents", "client_documents"]) {
+        const { data: uses, error: useErr } = await selectAllRows(() => serviceClient.from(table).select("document_type").order("id"));
+        if (useErr) return internalError(request, useErr, "category use");
+        for (const u of uses) counts.set(String(u.document_type), (counts.get(String(u.document_type)) ?? 0) + 1);
+      }
+      const [typeLinks, unitLinks] = await Promise.all([
+        selectAllRows(() => serviceClient.from("document_category_engagement_types").select("category_id, engagement_type_id").order("category_id").order("engagement_type_id")),
+        selectAllRows(() => serviceClient.from("document_category_business_units").select("category_id, business_unit_id").order("category_id").order("business_unit_id")),
+      ]);
+      if (typeLinks.error || unitLinks.error) return internalError(request, typeLinks.error ?? unitLinks.error, "category links");
+      return jsonResponse({
+        categories: categories.map((c) => ({
+          id: c.id,
+          name: c.name,
+          code: c.code,
+          sortOrder: c.sort_order,
+          isActive: c.is_active,
+          isBinding: c.is_binding,
+          retentionYears: c.retention_years ?? null,
+          fileCount: counts.get(String(c.name)) ?? 0,
+          engagementTypeIds: typeLinks.data.filter((l) => l.category_id === c.id).map((l) => String(l.engagement_type_id)),
+          businessUnitIds: unitLinks.data.filter((l) => l.category_id === c.id).map((l) => String(l.business_unit_id)),
+        })),
+      }, request);
+    }
+
+    // The types a file on one client or engagement may be: the categories
+    // offered to it. No record yet means every active category.
+    if (resource === "document_types") {
+      const record = url.searchParams.get("record") ?? "";
+      const recordId = url.searchParams.get("recordId") ?? "";
+      if ((record !== "engagement" && record !== "client") || (recordId && !isUuid(recordId))) {
+        return jsonResponse({ error: "Invalid record." }, request, 400);
+      }
+      try {
+        const allowed = await allowedDocumentTypes(serviceClient, record, recordId || null);
+        return jsonResponse({ types: allowed.types.map((name) => ({ name, binding: allowed.binding.includes(name) })) }, request);
+      } catch (error) {
+        return internalError(request, error, "document types");
+      }
     }
 
     // The global admins themselves, for the Organisation settings.
@@ -717,6 +769,94 @@ Deno.serve((request) =>
     return jsonResponse({ message: "Team settings saved." }, request);
   };
 
+  // Document categories: global admins keep the list. One that files use is
+  // switched off rather than deleted, so no file loses its type.
+  const saveDocumentCategory = async (): Promise<Response> => {
+    if (!globalAdmin) return jsonResponse({ error: GLOBAL_ONLY }, request, 403);
+    const details = cleanTeamDetails(payload.name, "", "category");
+    if ("error" in details) return jsonResponse({ error: details.error }, request, 400);
+    const code = typeof payload.code === "string" ? payload.code.trim().toUpperCase() : "";
+    if (!/^[A-Z0-9]{0,10}$/.test(code)) return jsonResponse({ error: "A code is up to 10 capital letters or digits." }, request, 400);
+    const typeIds = idList(payload.engagementTypeIds);
+    const unitIds = idList(payload.businessUnitIds);
+    if (!typeIds || !unitIds) return jsonResponse({ error: "Engagement types and business units must be lists." }, request, 400);
+    // Saved with the category; one that has since gone refuses the lot.
+    const saveLinks = async (id: string): Promise<Response | null> => {
+      const { error } = await serviceClient.rpc("replace_document_category_links", { p_category_id: id, p_type_ids: typeIds, p_unit_ids: unitIds });
+      if (!error) return null;
+      if (error.code === "23503") return jsonResponse({ error: "One of those engagement types or business units no longer exists." }, request, 400);
+      return internalError(request, error, "category links");
+    };
+    const duplicate = () => jsonResponse({ error: "A category with that name already exists." }, request, 409);
+
+    const categoryId = typeof payload.categoryId === "string" ? payload.categoryId : "";
+    if (categoryId) {
+      if (!isUuid(categoryId)) return jsonResponse({ error: "Invalid category id." }, request, 400);
+      // One transaction: a rename follows through to the files of that type.
+      const { data: found, error } = await serviceClient.rpc("update_document_category", {
+        p_category_id: categoryId,
+        p_name: details.name,
+        p_code: code,
+        p_is_active: payload.isActive !== false,
+        p_is_binding: payload.isBinding === true,
+        p_actor: callerId,
+      });
+      if (error) return isUniqueViolation(error) ? duplicate() : internalError(request, error, "category update");
+      if (found !== true) return jsonResponse({ error: "Category not found." }, request, 404);
+      return (await saveLinks(categoryId)) ?? jsonResponse({ message: "Category saved." }, request);
+    }
+    const { data: org, error: orgErr } = await serviceClient.from("organisations").select("id").order("created_at").limit(1).single();
+    if (orgErr) return internalError(request, orgErr, "organisation");
+    const { data: last } = await serviceClient
+      .from("document_categories").select("sort_order").order("sort_order", { ascending: false }).limit(1).maybeSingle();
+    const { data, error } = await serviceClient
+      .from("document_categories")
+      .insert({ organisation_id: org.id, name: details.name, code, is_binding: payload.isBinding === true, sort_order: Number(last?.sort_order ?? 0) + 1, created_by: callerId })
+      .select("id")
+      .single();
+    if (error) return isUniqueViolation(error) ? duplicate() : internalError(request, error, "category insert");
+    return (await saveLinks(String(data.id))) ?? jsonResponse({ message: "Category created.", id: data.id }, request);
+  };
+
+  const deleteDocumentCategory = async (): Promise<Response> => {
+    if (!globalAdmin) return jsonResponse({ error: GLOBAL_ONLY }, request, 403);
+    const categoryId = payload.categoryId;
+    if (!isUuid(categoryId)) return jsonResponse({ error: "Invalid category id." }, request, 400);
+    const { data: category, error: readErr } = await serviceClient.from("document_categories").select("name").eq("id", categoryId).maybeSingle();
+    if (readErr) return internalError(request, readErr, "category read");
+    if (!category) return jsonResponse({ error: "Category not found." }, request, 404);
+    // Files hold their type by name, so they are counted rather than left to a foreign key.
+    for (const table of ["engagement_documents", "client_documents"]) {
+      const { count, error } = await serviceClient.from(table).select("id", { count: "exact", head: true }).eq("document_type", category.name);
+      if (error) return internalError(request, error, "category use");
+      if ((count ?? 0) > 0) return jsonResponse({ error: "This category is in use. Switch it off instead." }, request, 409);
+    }
+    const { error } = await serviceClient.from("document_categories").delete().eq("id", categoryId);
+    if (error) return internalError(request, error, "category delete");
+    return jsonResponse({ message: "Category deleted." }, request);
+  };
+
+  // How many years an approved file of each category is kept; blank for none.
+  const saveCategoryRetention = async (): Promise<Response> => {
+    if (!globalAdmin) return jsonResponse({ error: GLOBAL_ONLY }, request, 403);
+    const sent = Array.isArray(payload.retention) ? payload.retention as Record<string, unknown>[] : [];
+    const changes: { id: string; years: number | null }[] = [];
+    for (const entry of sent) {
+      if (!isUuid(entry?.categoryId)) return jsonResponse({ error: "Invalid category id." }, request, 400);
+      const parsed = parseRetentionYears(entry.years);
+      if (!parsed.ok) return jsonResponse({ error: parsed.error }, request, 400);
+      changes.push({ id: entry.categoryId as string, years: parsed.years });
+    }
+    for (const change of changes) {
+      const { error } = await serviceClient
+        .from("document_categories")
+        .update({ retention_years: change.years, updated_at: new Date().toISOString(), updated_by: callerId })
+        .eq("id", change.id);
+      if (error) return internalError(request, error, "category retention");
+    }
+    return jsonResponse({ message: "Retention saved." }, request);
+  };
+
   const MUTATIONS: Record<string, () => Promise<Response>> = {
     create_team: createTeam,
     update_team: updateTeam,
@@ -730,6 +870,9 @@ Deno.serve((request) =>
     create_engagement_type: createEngagementType,
     update_engagement_type: updateEngagementType,
     delete_engagement_type: deleteEngagementType,
+    save_document_category: saveDocumentCategory,
+    delete_document_category: deleteDocumentCategory,
+    save_category_retention: saveCategoryRetention,
     save_our_entity: saveOurEntity,
     delete_our_entity: deleteOurEntity,
     save_team_settings: saveTeamSettings,

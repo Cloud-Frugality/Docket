@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  BINDING_DOCUMENT_TYPES,
   DOCUMENT_STATUSES,
-  DOCUMENT_TYPES,
+  FEATURE_REQUEST_DOCUMENT_TYPES,
   MAX_DOCUMENT_NOTE,
   MAX_DOCUMENT_REFERENCE,
   OWN_REMOVE_WINDOW_HOURS,
@@ -15,25 +14,22 @@ import * as client from '@/lib/document-types'
 // functions run.
 
 describe('document vocabularies stay in step with the client copy', () => {
-  it('has the same type lists per record', () => {
-    expect(client.DOCUMENT_TYPES).toEqual(DOCUMENT_TYPES)
-  })
-  it('has the same binding types, statuses and caps', () => {
-    expect(client.BINDING_DOCUMENT_TYPES).toEqual(BINDING_DOCUMENT_TYPES)
+  it('has the same feature request types, statuses and caps', () => {
+    expect(client.FEATURE_REQUEST_DOCUMENT_TYPES).toEqual(FEATURE_REQUEST_DOCUMENT_TYPES)
     expect(client.DOCUMENT_STATUSES).toEqual(DOCUMENT_STATUSES)
     expect(client.MAX_DOCUMENT_NOTE).toBe(MAX_DOCUMENT_NOTE)
     expect(client.MAX_DOCUMENT_REFERENCE).toBe(MAX_DOCUMENT_REFERENCE)
   })
-  it('offers Other on every record, and every binding type is offered somewhere', () => {
-    for (const types of Object.values(DOCUMENT_TYPES)) expect(types).toContain('Other')
-    const offered = new Set(Object.values(DOCUMENT_TYPES).flat())
-    for (const type of BINDING_DOCUMENT_TYPES) expect(offered.has(type)).toBe(true)
-  })
 })
+
+// What two records might allow: a client's or engagement's categories, and a
+// feature request's own list.
+const PAPER = { types: ['Contract', 'RFP'], binding: ['Contract'] }
+const NOTES = { types: [...FEATURE_REQUEST_DOCUMENT_TYPES], binding: [] }
 
 describe('parseDocumentMetadata', () => {
   it('accepts a contract with its reference and window', () => {
-    const result = parseDocumentMetadata('engagement', {
+    const result = parseDocumentMetadata(PAPER, {
       documentType: 'Contract',
       status: 'Signed',
       reference: ' PO-123 ',
@@ -54,12 +50,12 @@ describe('parseDocumentMetadata', () => {
     })
   })
 
-  it("refuses a type from another record's list", () => {
-    expect(parseDocumentMetadata('feature_request', { documentType: 'Contract', status: 'Final' }).ok).toBe(false)
+  it('refuses a type its record does not allow', () => {
+    expect(parseDocumentMetadata(NOTES, { documentType: 'Contract', status: 'Final' }).ok).toBe(false)
   })
 
   it('drops the reference and dates from a type that is not binding', () => {
-    const result = parseDocumentMetadata('feature_request', {
+    const result = parseDocumentMetadata(NOTES, {
       documentType: 'Specification',
       status: 'Final',
       reference: 'X',
@@ -70,14 +66,14 @@ describe('parseDocumentMetadata', () => {
 
   it('refuses a window that ends before it starts, and a bad date', () => {
     const base = { documentType: 'Contract', status: 'Final' }
-    expect(parseDocumentMetadata('client', { ...base, effectiveFrom: '2026-05-01', effectiveTo: '2026-04-01' }).ok).toBe(false)
-    expect(parseDocumentMetadata('client', { ...base, effectiveFrom: '2026-02-30' }).ok).toBe(false)
+    expect(parseDocumentMetadata(PAPER, { ...base, effectiveFrom: '2026-05-01', effectiveTo: '2026-04-01' }).ok).toBe(false)
+    expect(parseDocumentMetadata(PAPER, { ...base, effectiveFrom: '2026-02-30' }).ok).toBe(false)
   })
 
   it('refuses an unknown status and an over-long note', () => {
-    expect(parseDocumentMetadata('engagement', { documentType: 'RFP', status: 'Approved' }).ok).toBe(false)
+    expect(parseDocumentMetadata(PAPER, { documentType: 'RFP', status: 'Approved' }).ok).toBe(false)
     expect(
-      parseDocumentMetadata('engagement', { documentType: 'RFP', status: 'Final', note: 'x'.repeat(MAX_DOCUMENT_NOTE + 1) }).ok,
+      parseDocumentMetadata(PAPER, { documentType: 'RFP', status: 'Final', note: 'x'.repeat(MAX_DOCUMENT_NOTE + 1) }).ok,
     ).toBe(false)
   })
 })

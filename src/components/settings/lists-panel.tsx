@@ -17,11 +17,15 @@ import {
   useCreateBusinessUnit,
   useCreateEngagementType,
   useDeleteBusinessUnit,
+  useDeleteDocumentCategory,
   useDeleteEngagementType,
+  useDocumentCategories,
+  useSaveDocumentCategory,
   useEngagementTypes,
   useUpdateBusinessUnit,
   useUpdateEngagementType,
 } from '@/hooks/use-teams'
+import { isOffered } from '@/lib/list-links'
 import { useOrgModules } from '@/hooks/use-org-locale'
 import { PANEL_BUTTON_PRIMARY } from '@/lib/ui-classes'
 import { PanelHeading } from '@/components/settings/panel-heading'
@@ -31,6 +35,7 @@ import { tr } from '@/lib/terms'
 const LISTS = [
   { key: 'units', label: 'Business Units', hint: 'The parts of the organisation a team can belong to.' },
   { key: 'types', label: 'Engagement Types', hint: 'The kinds of work an engagement can be, and the business units each is offered to.' },
+  { key: 'categories', label: 'Document Categories', hint: 'The kinds of file that can be stored, and who each is offered to.' },
 ] as const
 type ListKey = (typeof LISTS)[number]['key']
 type Option = { value: string; label: string }
@@ -56,7 +61,7 @@ export function ListsPanel({ open }: { open: boolean }) {
       <span
         role="group"
         aria-label="Which list"
-        className={cn('grid h-8 shrink-0 items-center rounded-badge border border-border p-0.5', lists.length === 2 ? 'grid-cols-2' : 'grid-cols-1')}
+        className={cn('grid h-8 shrink-0 items-center rounded-badge border border-border p-0.5', lists.length === 3 ? 'grid-cols-3' : 'grid-cols-2')}
       >
         {lists.map((l) => (
           <button
@@ -73,7 +78,7 @@ export function ListsPanel({ open }: { open: boolean }) {
           </button>
         ))}
       </span>
-      {list === 'units' ? <BusinessUnits open={open} /> : <EngagementTypes open={open} />}
+      {list === 'units' ? <BusinessUnits open={open} /> : list === 'types' ? <EngagementTypes open={open} /> : <DocumentCategories open={open} />}
     </div>
   )
 }
@@ -132,6 +137,62 @@ function EngagementTypes({ open }: { open: boolean }) {
       failed={types.isError && types.data === undefined}
       onCreate={({ name }) => create.mutateAsync({ name, businessUnitIds: [] })}
       onUpdate={(id, v) => update.mutateAsync({ typeId: id, input: { name: v.name, isActive: v.isActive, businessUnitIds: v.links.units ?? [] } })}
+      onDelete={(id) => remove.mutateAsync(id)}
+    />
+  )
+}
+
+function DocumentCategories({ open }: { open: boolean }) {
+  const categories = useDocumentCategories(open)
+  const types = useEngagementTypes(open)
+  const units = useBusinessUnits(open)
+  const save = useSaveDocumentCategory()
+  const remove = useDeleteDocumentCategory()
+  const modules = useOrgModules()
+  return (
+    <InlineList
+      nameLabel="Document Category"
+      namePlaceholder="Example: Statement of Work"
+      nameMax={200}
+      extra={{ label: 'Code', placeholder: 'SOW', max: 10, upper: true }}
+      countLabel="Files"
+      pickers={[
+        ...(modules.engagements
+          ? [{ key: 'types', label: tr('Offered for Engagement Types'), allLabel: tr('All Engagement Types'), ...pickerOf(types.data) }]
+          : []),
+        { key: 'units', label: 'Offered to Business Units', allLabel: 'All Business Units', ...pickerOf(units.data) },
+      ]}
+      // A category limited to types that none of its business units can use can never be picked for an engagement.
+      warning={(links) => {
+        const typeIds = links.types ?? []
+        const unitIds = links.units ?? []
+        if (!modules.engagements || typeIds.length === 0 || unitIds.length === 0) return null
+        const reachable = (types.data ?? []).some((t) => typeIds.includes(t.id) && unitIds.some((u) => isOffered(t.businessUnitIds, u)))
+        return reachable ? null : tr('None of those engagement types is offered to those business units, so no engagement could use this category.')
+      }}
+      rows={(categories.data ?? []).map((c) => ({
+        id: c.id,
+        name: c.name,
+        extra: c.code,
+        count: c.fileCount,
+        isActive: c.isActive,
+        links: { types: c.engagementTypeIds, units: c.businessUnitIds },
+      }))}
+      loading={categories.isLoading || types.isLoading || units.isLoading}
+      failed={categories.isError && categories.data === undefined}
+      onCreate={({ name, extra }) => save.mutateAsync({ name, code: extra, engagementTypeIds: [], businessUnitIds: [] })}
+      onUpdate={(id, v) =>
+        save.mutateAsync({
+          categoryId: id,
+          name: v.name,
+          code: v.extra,
+          isActive: v.isActive,
+          // Not on this form, so it keeps what it has.
+          isBinding: categories.data?.find((c) => c.id === id)?.isBinding ?? false,
+          engagementTypeIds: v.links.types ?? [],
+          businessUnitIds: v.links.units ?? [],
+        })
+      }
       onDelete={(id) => remove.mutateAsync(id)}
     />
   )

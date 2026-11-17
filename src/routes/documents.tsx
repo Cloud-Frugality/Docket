@@ -256,6 +256,7 @@ export default function DocumentsRoute() {
         open={!!open}
         onOpenChange={(next) => !next && setOpen(null)}
         record={shown?.record ?? 'engagement'}
+        recordId={shown?.recordId}
         document={shown}
         readOnly={!mayEdit}
         context={

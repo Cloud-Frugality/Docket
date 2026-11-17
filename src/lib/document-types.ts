@@ -1,55 +1,12 @@
-// What a file can be, per record. The server copy in _shared/document-rules.ts
-// is the one that counts, and a test fails if these drift.
+// What a stored file is. A client's or engagement's file takes its type from
+// the document categories (Settings, Lists); these are the fixed parts. The
+// server copy in _shared/document-rules.ts is the one that counts, and a test
+// fails if these drift.
 
 export type DocumentRecord = 'engagement' | 'client' | 'feature_request'
 
-export const DOCUMENT_TYPES: Record<DocumentRecord, readonly string[]> = {
-  engagement: [
-    'RFP',
-    'Proposal',
-    'Proposal Content',
-    'Solution Design',
-    'Pricing Model',
-    'Statement of Work',
-    'Contract',
-    'Service Level Agreement',
-    'Purchase Order',
-    'Change Request',
-    'Change Variance Order',
-    'Renewal',
-    'Project Plan',
-    'Status Report',
-    'Meeting Minutes',
-    'Acceptance Sign-off',
-    'Handover Document',
-    'Invoice',
-    'Other',
-  ],
-  client: [
-    'Non-Disclosure Agreement',
-    'Master Services Agreement',
-    'Contract',
-    'Service Level Agreement',
-    'Purchase Order',
-    'Renewal',
-    'Termination Notice',
-    'Company Registration',
-    'Other',
-  ],
-  feature_request: ['Specification', 'Screenshot', 'Other'],
-}
-
-/** Binding paper: these also ask for a reference and an effective window. */
-export const BINDING_DOCUMENT_TYPES: readonly string[] = [
-  'Statement of Work',
-  'Contract',
-  'Service Level Agreement',
-  'Purchase Order',
-  'Change Variance Order',
-  'Renewal',
-  'Non-Disclosure Agreement',
-  'Master Services Agreement',
-]
+/** What a feature request's attachment may be. */
+export const FEATURE_REQUEST_DOCUMENT_TYPES = ['Specification', 'Screenshot', 'Other'] as const
 
 export const DOCUMENT_STATUSES = ['Draft', 'Final', 'Signed'] as const
 export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number]
@@ -79,8 +36,6 @@ export interface DocumentMetadata {
   effectiveTo: string | null
   note: string | null
 }
-
-export const isBindingType = (type: string) => BINDING_DOCUMENT_TYPES.includes(type)
 
 /** How the record reads in the register and its filters. */
 export const DOCUMENT_RECORD_LABEL: Record<'engagement' | 'client', string> = {

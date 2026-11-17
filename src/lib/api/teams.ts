@@ -273,3 +273,57 @@ export interface TeamSettingsInput {
 export function saveTeamSettings(teamId: string, input: TeamSettingsInput) {
   return invokeMutation<{ message: string }>(FN, 'save_team_settings', { teamId, ...input })
 }
+
+/** A kind of file. One that files use is switched off rather than deleted. */
+export interface DocumentCategory {
+  id: string
+  name: string
+  /** A short code such as SOW; '' when it has none. */
+  code: string
+  sortOrder: number
+  isActive: boolean
+  /** Binding paper also takes a reference and effective dates. */
+  isBinding: boolean
+  /** Years an approved file is kept; null for none. */
+  retentionYears: number | null
+  /** Files of this category. */
+  fileCount: number
+  /** Who it's offered to; an empty list is everyone. */
+  engagementTypeIds: string[]
+  businessUnitIds: string[]
+}
+
+export function listDocumentCategories() {
+  return invokeQuery<{ categories: DocumentCategory[] }>(FN, { resource: 'categories' }).then((r) => r.categories)
+}
+
+export function saveDocumentCategory(input: {
+  categoryId?: string
+  name: string
+  code: string
+  isActive?: boolean
+  isBinding?: boolean
+  engagementTypeIds: string[]
+  businessUnitIds: string[]
+}) {
+  return invokeMutation<{ message: string; id?: string }>(FN, 'save_document_category', input)
+}
+
+export function deleteDocumentCategory(categoryId: string) {
+  return invokeMutation<{ message: string }>(FN, 'delete_document_category', { categoryId })
+}
+
+export function saveCategoryRetention(retention: { categoryId: string; years: number | null }[]) {
+  return invokeMutation<{ message: string }>(FN, 'save_category_retention', { retention })
+}
+
+/** A type a file on one record may be. */
+export interface DocumentTypeOption {
+  name: string
+  binding: boolean
+}
+
+/** The categories offered to one client or engagement; every active one when it isn't saved yet. */
+export function getDocumentTypes(record: 'engagement' | 'client', recordId: string | null) {
+  return invokeQuery<{ types: DocumentTypeOption[] }>(FN, { resource: 'document_types', record, recordId: recordId ?? undefined }).then((r) => r.types)
+}

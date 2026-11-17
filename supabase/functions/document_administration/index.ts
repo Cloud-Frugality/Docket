@@ -9,14 +9,13 @@ import { buildDisplayNameMap } from "../_shared/display-names.ts";
 import { appToday } from "../_shared/app-date.ts";
 import { loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { updateDocumentMetadata } from "../_shared/document-handlers.ts";
-import { BINDING_DOCUMENT_TYPES, DOCUMENT_STATUSES, DOCUMENT_TYPES, type DocumentRecord } from "../_shared/document-rules.ts";
+import { DOCUMENT_STATUSES, type DocumentRecord } from "../_shared/document-rules.ts";
 import {
   APPROVAL_DECISIONS,
   APPROVAL_STATES,
   approvalRight,
   approverPool,
   MAX_DECISION_COMMENT,
-  parseRetentionYears,
   retainUntil,
   submitRefusal,
   type ApprovalRight,
@@ -25,7 +24,7 @@ import {
 /**
  * The Documents page and everything that happens to a stored file after it is
  * uploaded: finding it, changing its details, sending it for approval,
- * deciding it, putting it on hold, and how long each type is kept. Read opens
+ * deciding it and putting it on hold. Read opens
  * the page (at Own, the files you uploaded, and any waiting on your decision).
  * Uploading, versions and removing stay on the file's record. Reads page
  * through the document_register view, filtered and counted at the query.
@@ -107,11 +106,12 @@ function applyFilters(query: any, params: URLSearchParams, ownUploader: string |
     );
   }
 
-  // In force: signed binding paper whose window covers today. Expiring is the
+  // In force: signed paper whose window covers today (only binding types
+  // carry dates). Expiring is the
   // same but ending within 60 days; expired has ended.
   const effective = params.get("effective") ?? "";
   if (effective) {
-    q = q.eq("status", "Signed").in("document_type", BINDING_DOCUMENT_TYPES as string[]);
+    q = q.eq("status", "Signed");
     if (effective === "in_force") {
       q = q.or(`effective_from.is.null,effective_from.lte.${today}`).or(`effective_to.is.null,effective_to.gte.${today}`);
     } else if (effective === "expiring") {
@@ -372,15 +372,6 @@ async function handleApproval(serviceClient: ServiceClient, request: Request, pa
   }, request);
 }
 
-/** Every type a file can be, with how many years an approved one is kept. */
-async function handleRetention(serviceClient: ServiceClient, request: Request) {
-  const { data, error } = await serviceClient.from("document_retention").select("document_type, years");
-  if (error) return internalError(request, error, "document retention");
-  const years = new Map(((data ?? []) as Row[]).map((r) => [String(r.document_type), Number(r.years)]));
-  const types = [...new Set([...DOCUMENT_TYPES.engagement, ...DOCUMENT_TYPES.client])].sort();
-  return jsonResponse({ retention: types.map((documentType) => ({ documentType, years: years.get(documentType) ?? null })) }, request);
-}
-
 async function handleUrl(serviceClient: ServiceClient, request: Request, params: URLSearchParams, callerId: string, readLevel: number) {
   const record = params.get("record") ?? "";
   const documentId = params.get("documentId") ?? "";
@@ -435,7 +426,7 @@ async function handleUpdate(ctx: MutationContext): Promise<Response> {
   // Documents write is the gate here, not the record's write; the shared
   // helper rechecks that grant for the Signed rule.
   // deno-lint-ignore no-explicit-any
-  return updateDocumentMetadata({ serviceClient, callerId }, REGISTER[String(file.row.record)], request, file.row as any, payload.metadata, false);
+  return updateDocumentMetadata({ serviceClient, callerId }, REGISTER[String(file.row.record)], request, file.row as any, payload.metadata, false, String(file.row.record_id));
 }
 
 /** Send a file for approval: its uploader, or someone who manages documents. */
@@ -491,9 +482,9 @@ async function handleDecide(ctx: MutationContext): Promise<Response> {
   let keptUntil: string | null = null;
   if (decision === "approved") {
     const { data: kept, error: keptError } = await serviceClient
-      .from("document_retention").select("years").eq("document_type", String(row.document_type)).maybeSingle();
+      .from("document_categories").select("retention_years").eq("name", String(row.document_type)).maybeSingle();
     if (keptError) return internalError(request, keptError, "read retention");
-    keptUntil = retainUntil(await orgToday(serviceClient), kept ? Number(kept.years) : null);
+    keptUntil = retainUntil(await orgToday(serviceClient), kept?.retention_years ? Number(kept.retention_years) : null);
   }
   const { data, error } = await serviceClient
     .from(table)
@@ -530,35 +521,6 @@ async function handleSetHold(ctx: MutationContext): Promise<Response> {
   return jsonResponse({ message: payload.onHold ? "On hold." : "Hold lifted." }, request);
 }
 
-/** How long approved files of one type are kept. A global admin's. */
-async function handleSaveRetention(ctx: MutationContext): Promise<Response> {
-  const { serviceClient, callerId, request, payload } = ctx;
-  if (!(await callerTeams(serviceClient, callerId)).globalAdmin) {
-    return jsonResponse({ error: "Only a global admin can change how long documents are kept." }, request, 403);
-  }
-  const sent = Array.isArray(payload.retention) ? payload.retention as Row[] : [];
-  const known = new Set<string>([...DOCUMENT_TYPES.engagement, ...DOCUMENT_TYPES.client]);
-  const keep: { document_type: string; years: number; updated_at: string; updated_by: string }[] = [];
-  const clear: string[] = [];
-  for (const entry of sent) {
-    const documentType = typeof entry?.documentType === "string" ? entry.documentType : "";
-    if (!known.has(documentType)) return jsonResponse({ error: "Unknown document type." }, request, 400);
-    const parsed = parseRetentionYears(entry.years);
-    if (!parsed.ok) return jsonResponse({ error: parsed.error }, request, 400);
-    if (parsed.years === null) clear.push(documentType);
-    else keep.push({ document_type: documentType, years: parsed.years, updated_at: new Date().toISOString(), updated_by: callerId });
-  }
-  if (keep.length) {
-    const { error } = await serviceClient.from("document_retention").upsert(keep, { onConflict: "document_type" });
-    if (error) return internalError(request, error, "save retention");
-  }
-  if (clear.length) {
-    const { error } = await serviceClient.from("document_retention").delete().in("document_type", clear);
-    if (error) return internalError(request, error, "clear retention");
-  }
-  return jsonResponse({ message: "Retention saved." }, request);
-}
-
 // Each action and its handler. Every one checks its own grant, because they
 // differ: details need Documents write, a decision needs the approval right.
 const MUTATIONS: Record<string, (ctx: MutationContext) => Promise<Response>> = {
@@ -566,7 +528,6 @@ const MUTATIONS: Record<string, (ctx: MutationContext) => Promise<Response>> = {
   submit: handleSubmit,
   decide: handleDecide,
   set_hold: handleSetHold,
-  save_retention: handleSaveRetention,
 };
 
 Deno.serve((request) =>
@@ -585,7 +546,6 @@ Deno.serve((request) =>
       if (action === "versions") return handleVersions(serviceClient, request, params, ownUploader);
       if (action === "dashboard") return handleDashboard(serviceClient, request, callerId, ownUploader);
       if (action === "approval") return handleApproval(serviceClient, request, params, callerId, perm.level);
-      if (action === "retention") return handleRetention(serviceClient, request);
       if (action === "document_url") return handleUrl(serviceClient, request, params, callerId, perm.level);
       return jsonResponse({ error: `Unknown action: ${action}` }, request, 400);
     }

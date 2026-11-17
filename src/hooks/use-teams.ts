@@ -1,5 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  deleteDocumentCategory,
+  getDocumentTypes,
+  listDocumentCategories,
+  saveCategoryRetention,
+  saveDocumentCategory,
   createBusinessUnit,
   createEngagementType,
   createTeam,
@@ -208,4 +213,29 @@ export function useDeleteOurEntity() {
 // A team admin's settings: default entity, email, approvers, categories.
 export function useSaveTeamSettings() {
   return useTeamMutation(({ teamId, input }: { teamId: string; input: TeamSettingsInput }) => saveTeamSettings(teamId, input))
+}
+
+// ── Document categories ─────────────────────────────────────────────────────
+export function useDocumentCategories(enabled = true) {
+  return useQuery({ queryKey: [QK.documentCategories], queryFn: listDocumentCategories, enabled })
+}
+
+// A rename shows on every file of that category, and changes what the forms offer.
+const CATEGORY_KEYS = [[QK.documentCategories], [QK.documentTypes], [QK.documents], [QK.documentFacets], [QK.engagementDocuments], [QK.clientDocuments]] as const
+
+export function useSaveDocumentCategory() {
+  return useInvalidatingMutation(CATEGORY_KEYS, saveDocumentCategory, 'Unable to save the document category.')
+}
+
+export function useDeleteDocumentCategory() {
+  return useInvalidatingMutation(CATEGORY_KEYS, deleteDocumentCategory, 'Unable to delete the document category.')
+}
+
+export function useSaveCategoryRetention() {
+  return useInvalidatingMutation([[QK.documentCategories]], saveCategoryRetention, 'Unable to save the retention periods.')
+}
+
+/** The types a file on one client or engagement may be. */
+export function useDocumentTypes(record: 'engagement' | 'client', recordId: string | null, enabled: boolean) {
+  return useQuery({ queryKey: [QK.documentTypes, record, recordId], queryFn: () => getDocumentTypes(record, recordId), enabled })
 }

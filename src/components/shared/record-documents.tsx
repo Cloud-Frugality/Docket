@@ -25,6 +25,7 @@ type Confirming = { kind: 'remove' | 'purge'; doc: StoredDocument }
  */
 export function RecordDocuments({
   record,
+  recordId,
   documents,
   pending,
   onPendingChange,
@@ -38,6 +39,8 @@ export function RecordDocuments({
   section = true,
 }: {
   record: DocumentRecord
+  /** The saved record, which decides the document categories on offer. */
+  recordId?: string | null
   documents: UseQueryResult<StoredDocument[]>
   pending: PendingDocument[]
   onPendingChange: (files: PendingDocument[]) => void
@@ -167,6 +170,7 @@ export function RecordDocuments({
         open={drawerOpen}
         onOpenChange={(next) => !next && closeDrawer()}
         record={record}
+        recordId={recordId}
         files={drawer.files}
         replaces={drawer.replaces ?? null}
         document={drawer.document ?? null}

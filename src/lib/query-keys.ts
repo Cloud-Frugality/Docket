@@ -10,11 +10,12 @@ export const QK = {
   documents: 'documents',
   documentFacets: 'document-facets',
   documentVersions: 'document-versions',
-  // One file's approval, hold and retention; Home's lists and counts; and
-  // how long each type is kept.
+  // One file's approval, hold and retention, and Home's lists and counts.
   fileApproval: 'file-approval',
   documentDashboard: 'document-dashboard',
-  documentRetention: 'document-retention',
+  // The categories a file's type is picked from, and the ones one record is offered.
+  documentCategories: 'document-categories',
+  documentTypes: 'document-types',
   engagements: 'engagements',
   engagementDocuments: 'engagement-documents',
   engagementTypes: 'engagement-types',

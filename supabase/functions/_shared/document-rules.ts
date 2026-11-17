@@ -1,66 +1,22 @@
 // What a document is, and who may remove it. Import-free so the tests run this
 // file; the client mirrors the vocabularies in src/lib/document-types.ts
-// (drift-tested). A Signed file is never removed, only superseded by a new
+// (drift-tested). The types themselves are rows (document_categories). A Signed file is never removed, only superseded by a new
 // version.
 
 /** The records that carry files, as the document tables name them. */
 export const DOCUMENT_RECORDS = ["engagement", "client", "feature_request"] as const;
 export type DocumentRecord = (typeof DOCUMENT_RECORDS)[number];
 
-/**
- * The types a file may be, per record type. Order is the picker's: roughly
- * the life of the work, Other last.
- */
-export const DOCUMENT_TYPES: Record<DocumentRecord, readonly string[]> = {
-  engagement: [
-    "RFP",
-    "Proposal",
-    "Proposal Content",
-    "Solution Design",
-    "Pricing Model",
-    "Statement of Work",
-    "Contract",
-    "Service Level Agreement",
-    "Purchase Order",
-    "Change Request",
-    "Change Variance Order",
-    "Renewal",
-    "Project Plan",
-    "Status Report",
-    "Meeting Minutes",
-    "Acceptance Sign-off",
-    "Handover Document",
-    "Invoice",
-    "Other",
-  ],
-  client: [
-    "Non-Disclosure Agreement",
-    "Master Services Agreement",
-    "Contract",
-    "Service Level Agreement",
-    "Purchase Order",
-    "Renewal",
-    "Termination Notice",
-    "Company Registration",
-    "Other",
-  ],
-  feature_request: ["Specification", "Screenshot", "Other"],
-};
+/** What a feature request's attachment may be. Client and engagement files
+ *  pick from the document categories instead (document-categories.ts). */
+export const FEATURE_REQUEST_DOCUMENT_TYPES = ["Specification", "Screenshot", "Other"] as const;
 
-/**
- * Binding types: these also ask for a reference (a PO or contract number) and
- * an effective window, so the Documents page can show what's in force.
- */
-export const BINDING_DOCUMENT_TYPES: readonly string[] = [
-  "Statement of Work",
-  "Contract",
-  "Service Level Agreement",
-  "Purchase Order",
-  "Change Variance Order",
-  "Renewal",
-  "Non-Disclosure Agreement",
-  "Master Services Agreement",
-];
+/** The types a file on one record may be, and which of them are binding:
+ *  those also take a reference (a PO or contract number) and effective dates. */
+export interface AllowedTypes {
+  types: readonly string[];
+  binding: readonly string[];
+}
 
 /** Draft while being worked on, Final once settled, Signed once executed.
  *  Superseded and Expired are derived from versions and dates, never stored,
@@ -98,16 +54,16 @@ function text(value: unknown): string {
 }
 
 /**
- * The metadata a caller sent, checked against the record's lists. Reference
+ * The metadata a caller sent, checked against the types its record allows. Reference
  * and dates only survive on a binding type, so switching to Other drops them.
  */
 export function parseDocumentMetadata(
-  record: DocumentRecord,
+  allowed: AllowedTypes,
   raw: Record<string, unknown>,
 ): { ok: true; value: DocumentMetadata } | { ok: false; error: string } {
   const documentType = text(raw.documentType);
-  if (!DOCUMENT_TYPES[record].includes(documentType)) {
-    return { ok: false, error: `documentType must be one of: ${DOCUMENT_TYPES[record].join(", ")}.` };
+  if (!allowed.types.includes(documentType)) {
+    return { ok: false, error: `documentType must be one of: ${allowed.types.join(", ")}.` };
   }
   const status = text(raw.status);
   if (!(DOCUMENT_STATUSES as readonly string[]).includes(status)) {
@@ -118,7 +74,7 @@ export function parseDocumentMetadata(
     return { ok: false, error: `The note must be ${MAX_DOCUMENT_NOTE} characters or fewer.` };
   }
 
-  const binding = BINDING_DOCUMENT_TYPES.includes(documentType);
+  const binding = allowed.binding.includes(documentType);
   const reference = binding ? text(raw.reference) : "";
   if (reference.length > MAX_DOCUMENT_REFERENCE) {
     return { ok: false, error: `The reference must be ${MAX_DOCUMENT_REFERENCE} characters or fewer.` };

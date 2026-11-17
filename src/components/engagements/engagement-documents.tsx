@@ -32,6 +32,7 @@ export function EngagementDocuments({
     // No caption: the drawer's Attachments rule heads it.
     <RecordDocuments
       record="engagement"
+      recordId={engagementId}
       documents={documents}
       pending={pending}
       onPendingChange={onPendingChange}

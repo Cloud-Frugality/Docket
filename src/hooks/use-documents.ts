@@ -4,8 +4,6 @@ import {
   getDocumentDashboard,
   getDocumentFacets,
   getFileApproval,
-  getRetention,
-  saveRetention,
   setFileHold,
   submitFile,
   getDocumentVersions,
@@ -95,10 +93,3 @@ export function useDocumentDashboard() {
   return useQuery({ queryKey: [QK.documentDashboard], queryFn: getDocumentDashboard })
 }
 
-export function useRetention(enabled: boolean) {
-  return useQuery({ queryKey: [QK.documentRetention], queryFn: getRetention, enabled })
-}
-
-export function useSaveRetention() {
-  return useInvalidatingMutation([[QK.documentRetention]], saveRetention, 'Unable to save the retention periods.')
-}

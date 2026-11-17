@@ -109,6 +109,7 @@ function Dashboard() {
         open={!!open}
         onOpenChange={(next) => !next && setOpen(null)}
         record={shown?.record ?? 'engagement'}
+        recordId={shown?.recordId}
         document={shown}
         // Home only reads and decides; details change on the Documents page.
         readOnly

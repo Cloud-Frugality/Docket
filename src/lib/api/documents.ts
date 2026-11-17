@@ -87,11 +87,6 @@ export interface DocumentDashboard {
   onHold: number
 }
 
-/** How many years an approved file of one type is kept; null for no retention. */
-export interface RetentionEntry {
-  documentType: string
-  years: number | null
-}
 
 export type EffectiveFilter = '' | 'in_force' | 'expiring' | 'expired'
 
@@ -165,10 +160,3 @@ export function getDocumentDashboard() {
   return invokeQuery<DocumentDashboard>(FN, { action: 'dashboard' })
 }
 
-export function getRetention() {
-  return invokeQuery<{ retention: RetentionEntry[] }>(FN, { action: 'retention' }).then((r) => r.retention)
-}
-
-export function saveRetention(retention: RetentionEntry[]) {
-  return invokeMutation<{ message: string }>(FN, 'save_retention', { retention })
-}

@@ -28,6 +28,7 @@ export function ClientDocuments({
   return (
     <RecordDocuments
       record="client"
+      recordId={clientId}
       documents={documents}
       pending={pending}
       onPendingChange={onPendingChange}

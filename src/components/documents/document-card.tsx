@@ -5,7 +5,7 @@ import { MetricsBand, MetricsBandCell } from '@/components/shared/metrics-band'
 import { DocumentStatusChip } from '@/components/shared/document-status-chip'
 import { cn } from '@/lib/utils'
 import { engagementTypeShort, formatDate, formatInstantDate } from '@/lib/format'
-import { APPROVAL_STATE_LABELS, DOCUMENT_RECORD_LABEL, isBindingType } from '@/lib/document-types'
+import { APPROVAL_STATE_LABELS, DOCUMENT_RECORD_LABEL } from '@/lib/document-types'
 import type { RegisterDocument } from '@/lib/api/documents'
 import { tr } from '@/lib/terms'
 
@@ -30,7 +30,8 @@ function sizeOf(bytes: number) {
  * within 60 days, or nothing to say.
  */
 function windowTone(doc: RegisterDocument, todayIso: string): 'error' | 'warning' | null {
-  if (doc.status !== 'Signed' || !isBindingType(doc.documentType) || !doc.effectiveTo) return null
+  // Only binding types keep an end date, so having one is the test.
+  if (doc.status !== 'Signed' || !doc.effectiveTo) return null
   if (doc.effectiveTo < todayIso) return 'error'
   const soon = new Date(`${todayIso}T00:00:00Z`)
   soon.setUTCDate(soon.getUTCDate() + EXPIRING_DAYS)

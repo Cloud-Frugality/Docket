@@ -20,7 +20,9 @@ const INVALIDATE: Record<string, string[]> = {
   // The two record tables the Documents page lists.
   engagement_documents: [QK.engagementDocuments, QK.documents, QK.documentFacets, QK.documentVersions, QK.fileApproval, QK.documentDashboard],
   client_documents: [QK.clientDocuments, QK.documents, QK.documentFacets, QK.documentVersions, QK.fileApproval, QK.documentDashboard],
-  document_retention: [QK.documentRetention],
+  document_categories: [QK.documentCategories, QK.documentTypes],
+  document_category_engagement_types: [QK.documentCategories, QK.documentTypes],
+  document_category_business_units: [QK.documentCategories, QK.documentTypes],
   // Role changes reach other sessions' can() gates without waiting out the
   // stale time.
   access_roles: [QK.myAccess, QK.accessRoles, QK.accessRoleUsers],

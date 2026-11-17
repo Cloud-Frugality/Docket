@@ -22,12 +22,12 @@ import {
 import { TABLE_TD, TABLE_TH, TABLE_TR } from '@/components/shared/table-chrome'
 import { DocumentStatusChip } from '@/components/shared/document-status-chip'
 import { formatInstantDate } from '@/lib/format'
+import { useDocumentTypes } from '@/hooks/use-teams'
 import {
   DOCUMENT_STATUSES,
-  DOCUMENT_TYPES,
+  FEATURE_REQUEST_DOCUMENT_TYPES,
   MAX_DOCUMENT_NOTE,
   MAX_DOCUMENT_REFERENCE,
-  isBindingType,
   type DocumentMetadata,
   type DocumentRecord,
   type DocumentStatus,
@@ -80,6 +80,7 @@ export function DocumentDetailsDrawer({
   open,
   onOpenChange,
   record,
+  recordId,
   files,
   replaces,
   document,
@@ -94,6 +95,8 @@ export function DocumentDetailsDrawer({
   open: boolean
   onOpenChange: (open: boolean) => void
   record: DocumentRecord
+  /** The client or engagement the file is on; absent while it isn't saved yet. */
+  recordId?: string | null
   files?: File[]
   replaces?: DetailsDocument | null
   document?: DetailsDocument | null
@@ -110,10 +113,17 @@ export function DocumentDetailsDrawer({
   onSubmit: (metadata: DocumentMetadata[]) => Promise<void>
 }) {
   const adding = !!files && files.length > 0
-  const typeOptions = DOCUMENT_TYPES[record].map((t) => ({ value: t, label: t }))
   const formId = useId()
 
   const seed = document ?? replaces ?? null
+  // A client's or engagement's file picks from the categories offered to it;
+  // the type it already has stays on the list.
+  const categorised = record !== 'feature_request'
+  const offered = useDocumentTypes(categorised ? record : 'client', recordId ?? null, open && categorised)
+  const names = categorised ? (offered.data ?? []).map((t) => t.name) : [...FEATURE_REQUEST_DOCUMENT_TYPES]
+  if (seed && !names.includes(seed.documentType)) names.push(seed.documentType)
+  const typeOptions = names.map((t) => ({ value: t, label: t }))
+  const isBindingType = (type: string) => (offered.data ?? []).some((t) => t.name === type && t.binding)
   const [types, setTypes] = useState<string[]>([])
   const [form, setForm] = useState({ status: 'Final' as DocumentStatus, reference: '', effectiveFrom: '', effectiveTo: '', note: '' })
   const [attempted, setAttempted] = useState(false)
@@ -172,6 +182,8 @@ export function DocumentDetailsDrawer({
       title={title}
       subtitle={subtitle}
       width={520}
+      // Held on a spinner until the types to pick from are in.
+      loading={categorised && offered.isLoading}
       unsavedValue={readOnly ? undefined : [types, form]}
       footer={
         <SheetFooter className="flex-row items-center justify-end gap-3 border-t border-border px-5 py-4">

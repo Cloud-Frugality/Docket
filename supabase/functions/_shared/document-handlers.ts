@@ -14,6 +14,7 @@ import { buildDisplayNameMap } from "./display-names.ts";
 import { callerLevel, LEVEL_ALL, LEVEL_OWN } from "./permissions.ts";
 import { legacyMetadata, parseDocumentMetadata, removalRefusal, type DocumentRecord } from "./document-rules.ts";
 import { retentionRefusal } from "./file-approval.ts";
+import { allowedDocumentTypes } from "./document-categories.ts";
 import { appToday } from "./app-date.ts";
 import { loadOrgLocale } from "./organisation-locale.ts";
 import type { ServiceClient } from "./service-client.ts";
@@ -289,7 +290,7 @@ export async function handleRegisterDocument(
   const metadata = payload.metadata === undefined
     ? { ok: true as const, value: legacyMetadata() }
     : parseDocumentMetadata(
-      cfg.record,
+      await allowedDocumentTypes(serviceClient, cfg.record, entityId),
       payload.metadata && typeof payload.metadata === "object" ? payload.metadata as Record<string, unknown> : {},
     );
   if (!metadata.ok) return jsonResponse({ error: metadata.error }, request, 400);
@@ -404,9 +405,12 @@ export async function updateDocumentMetadata(
   doc: DocumentRow,
   rawMetadata: unknown,
   recordWriteAllowed: boolean,
+  /** The client or engagement the file is on. */
+  entityId: string,
 ): Promise<Response> {
   const parsed = parseDocumentMetadata(
-    cfg.record,
+    // The type it already has stays allowed, even if its category is now off.
+    await allowedDocumentTypes(ctx.serviceClient, cfg.record, entityId, String(doc.document_type ?? "")),
     rawMetadata && typeof rawMetadata === "object" ? rawMetadata as Record<string, unknown> : {},
   );
   if (!parsed.ok) return jsonResponse({ error: parsed.error }, request, 400);
@@ -462,7 +466,7 @@ export async function handleUpdateDocument(
   if (readDenied) return jsonResponse({ error: readDenied.error }, request, readDenied.status);
   const writeDenied = await cfg.checkAccess(String(doc[cfg.idColumn]), "write");
 
-  return updateDocumentMetadata(ctx, cfg, request, doc, payload.metadata, writeDenied === null);
+  return updateDocumentMetadata(ctx, cfg, request, doc, payload.metadata, writeDenied === null, String(doc[cfg.idColumn]));
 }
 
 /** POST { documentId }: Remove archives. The row and bytes stay, hidden and
