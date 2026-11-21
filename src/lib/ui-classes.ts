@@ -16,13 +16,6 @@ export const PANEL_HANDLE =
 // text-transform, because the strings are already written in title case.
 export const PANEL_HEADING = 'text-dialog-heading font-normal'
 
-/**
- * The rule between a panel's heading and its actions, so the title doesn't
- * read as the first control. Sized to the buttons beside it, and a step
- * brighter than --border, which disappears against the page.
- */
-export const PANEL_DIVIDER = 'mx-1 h-8 w-px shrink-0 bg-muted-foreground/50'
-
 // The footer action pair for dialogs, drawers and the auth cards, at the 38px
 // action height.
 export const BUTTON_CANCEL =

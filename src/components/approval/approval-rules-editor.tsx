@@ -7,8 +7,9 @@ import { SelectField } from '@/components/shared/dialog-form'
 import { CardHeaderButton } from '@/components/shared/entity-card'
 import { EmptyState } from '@/components/shared/empty-state'
 import { PanelSpinner } from '@/components/settings/panel-spinner'
-import { useApprovalRules, useSetApprovalRule } from '@/hooks/use-teams'
+import { useApprovalRuleOptions, useApprovalRules, useSetApprovalRule } from '@/hooks/use-teams'
 import type { RuleScope } from '@/lib/api/teams'
+import { withPendingRule, type PendingRule } from '@/lib/pending-rules'
 import { PANEL_BUTTON, PANEL_BUTTON_PRIMARY } from '@/lib/ui-classes'
 import { tr } from '@/lib/terms'
 
@@ -24,13 +25,36 @@ const FALLBACK: Record<RuleScope, string> = {
 }
 const FROM = { client: 'Set on the client', team: 'Set on the team' } as const
 
+export type { PendingRule }
+/** The rules of a record not saved yet. They are kept by the form and saved after it. */
+export interface PendingRules {
+  rules: PendingRule[]
+  onChange: (rules: PendingRule[]) => void
+  /** The team and client a new engagement is going on; neither for a new client. */
+  teamId: string | null
+  clientId: string | null
+}
+
 /**
  * Which approver group each document category goes to, for one team, client
  * or engagement. A rule is added or removed on its own; the most specific
  * rule wins, so an engagement shows the ones it falls back to as well.
  */
-export function ApprovalRulesEditor({ scope, id, open }: { scope: RuleScope; id: string; open: boolean }) {
-  const query = useApprovalRules(scope, id, open)
+export function ApprovalRulesEditor({
+  scope,
+  id,
+  open,
+  pending,
+}: {
+  scope: RuleScope
+  /** Absent while the record is new, when `pending` holds its rules. */
+  id?: string
+  open: boolean
+  pending?: PendingRules
+}) {
+  const saved = useApprovalRules(scope, id ?? null, open && !pending)
+  const options = useApprovalRuleOptions(pending?.teamId ?? null, pending?.clientId ?? null, open && !!pending)
+  const query = pending ? options : saved
   const set = useSetApprovalRule()
   // Null until the add row is opened.
   const [adding, setAdding] = useState<{ categoryId: string; groupId: string } | null>(null)
@@ -38,7 +62,8 @@ export function ApprovalRulesEditor({ scope, id, open }: { scope: RuleScope; id:
 
   if (query.isLoading) return <PanelSpinner />
   if (!query.data) return <EmptyState title="Could not load the approval rules." hint="Check your connection and try again." />
-  const { rules, inherited, groups, categories, canEdit } = query.data
+  const { inherited, groups, categories, canEdit } = query.data
+  const rules = pending ? pending.rules : query.data.rules
 
   // The organisation's groups are marked where a team's are offered beside them.
   const mixed = groups.some((g) => g.teamId !== null)
@@ -59,6 +84,11 @@ export function ApprovalRulesEditor({ scope, id, open }: { scope: RuleScope; id:
 
   // The hook reports a failure itself, so this only tracks the spinner.
   async function run(key: string, categoryId: string, groupId: string | null, done: () => void) {
+    if (pending) {
+      pending.onChange(withPendingRule(pending.rules, categoryId, groupId))
+      return done()
+    }
+    if (!id) return
     setBusy(key)
     try {
       await set.mutateAsync({ scope, id, categoryId, groupId })

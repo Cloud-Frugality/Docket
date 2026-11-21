@@ -99,16 +99,6 @@ export function countryName(code: string | null | undefined) {
   }
 }
 
-// Engagement type as an initialism for the card footer. Types are editable, so
-// it's worked out from the capital of each word ("Proof of Concept" is POC). A
-// one-word name stays whole.
-export function engagementTypeShort(type: string | null | undefined) {
-  if (!type) return '-'
-  const words = type.trim().split(/\s+/)
-  if (words.length < 2) return type
-  return words.map((w) => w[0]).filter((c) => c === c.toUpperCase()).join('').toUpperCase()
-}
-
 // ── Money as you type ────────────────────────────────────────────────────────
 // A currency field has to stay legible while typed, and <input type="number">
 // refuses grouped values, so these keep a text input readable instead.

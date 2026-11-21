@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react'
-import { Download } from 'lucide-react'
+import { Download, FileText, History, ShieldCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -7,6 +7,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { SheetFooter } from '@/components/ui/sheet'
 import { Spinner } from '@/components/ui/spinner'
 import { AppSheet } from '@/components/shared/app-sheet'
+import { SectionMenu } from '@/components/shared/section-menu'
+import { PanelHeading } from '@/components/settings/panel-heading'
 import { DateField } from '@/components/shared/date-fields'
 import { FilterField } from '@/components/shared/filter-drawer'
 import {
@@ -21,7 +23,7 @@ import {
 } from '@/components/shared/dialog-form'
 import { TABLE_TD, TABLE_TH, TABLE_TR } from '@/components/shared/table-chrome'
 import { DocumentStatusChip } from '@/components/shared/document-status-chip'
-import { formatInstantDate } from '@/lib/format'
+import { formatDateTime } from '@/lib/format'
 import { useDocumentTypes } from '@/hooks/use-teams'
 import {
   DOCUMENT_STATUSES,
@@ -60,6 +62,14 @@ export interface DocumentVersionRow {
 
 const STATUS_OPTIONS = DOCUMENT_STATUSES.map((s) => ({ value: s, label: s }))
 
+// A stored file's sections, down the drawer's left.
+const SECTIONS = [
+  { key: 'details', label: 'Details', icon: FileText, hint: 'What this file is, where it stands, and the dates it covers.' },
+  { key: 'approval', label: 'Approval', icon: ShieldCheck, hint: 'Who approves this file, any hold on it and how long it is kept.' },
+  { key: 'versions', label: 'Versions', icon: History, hint: 'Every version of this file, newest first.' },
+] as const
+export type DocumentSection = (typeof SECTIONS)[number]['key']
+
 function metadataOf(doc: Pick<DetailsDocument, 'documentType' | 'status' | 'reference' | 'effectiveFrom' | 'effectiveTo' | 'note'>) {
   return {
     status: doc.status,
@@ -74,7 +84,8 @@ function metadataOf(doc: Pick<DetailsDocument, 'documentType' | 'status' | 'refe
  * Document Details: one drawer for adding files, adding a new version (seeded
  * from the file it replaces) and viewing or editing an existing file, so the
  * fields never differ between them. The reference and effective dates only
- * appear for binding documents like contracts, so a CV stays quick.
+ * appear for binding documents like contracts, so a CV stays quick. A stored
+ * file opens wide, in sections; adding files stays one narrow form.
  */
 export function DocumentDetailsDrawer({
   open,
@@ -85,9 +96,11 @@ export function DocumentDetailsDrawer({
   replaces,
   document,
   readOnly = false,
+  section = 'details',
   context,
   approval,
   versions,
+  onDownload,
   onDownloadVersion,
   saving,
   onSubmit,
@@ -101,12 +114,16 @@ export function DocumentDetailsDrawer({
   replaces?: DetailsDocument | null
   document?: DetailsDocument | null
   readOnly?: boolean
+  /** The section a stored file opens on. */
+  section?: DocumentSection
   /** Whose file this is, shown above the details. */
   context?: ReactNode
   /** A stored file's approval, hold and retention, shown under its details. */
   approval?: ReactNode
   /** Every version, newest first. Shown when there's more than one. */
   versions?: DocumentVersionRow[]
+  /** Downloads the file on show. With it, the footer has a Download button. */
+  onDownload?: () => Promise<void>
   onDownloadVersion?: (id: string) => Promise<void>
   saving: boolean
   /** One metadata per file being added, or one for an existing file. */
@@ -129,11 +146,25 @@ export function DocumentDetailsDrawer({
   const [attempted, setAttempted] = useState(false)
   const [downloading, setDownloading] = useState<string | null>(null)
 
+  // The sections this file has; one that goes away falls back to Details.
+  const sections = SECTIONS.filter(
+    (s) => s.key === 'details' || (s.key === 'approval' ? !!approval : !!versions && versions.length > 1),
+  )
+  const [picked, setPicked] = useState<DocumentSection>('details')
+  const shown = sections.find((s) => s.key === picked) ?? sections[0]
+  const page = shown.key
+  // What the form held as it opened, to tell whether anything has changed.
+  const [initial, setInitial] = useState('')
+  const dirty = JSON.stringify([types, form]) !== initial
+
   useResetOnOpen(open, () => {
     setAttempted(false)
-    if (adding) setTypes(files!.map(() => replaces?.documentType ?? ''))
-    else setTypes([document?.documentType ?? ''])
-    setForm(seed ? metadataOf(seed) : { status: 'Final', reference: '', effectiveFrom: '', effectiveTo: '', note: '' })
+    setPicked(section)
+    const startTypes = adding ? files!.map(() => replaces?.documentType ?? '') : [document?.documentType ?? '']
+    const startForm = seed ? metadataOf(seed) : { status: 'Final' as DocumentStatus, reference: '', effectiveFrom: '', effectiveTo: '', note: '' }
+    setTypes(startTypes)
+    setForm(startForm)
+    setInitial(JSON.stringify([startTypes, startForm]))
   })
 
   const binding = types.some(isBindingType)
@@ -141,7 +172,8 @@ export function DocumentDetailsDrawer({
 
   async function submit() {
     setAttempted(true)
-    if (types.some((t) => !t) || datesInvalid) return
+    // Shown inline, on the section with the field to fix.
+    if (types.some((t) => !t) || datesInvalid) return setPicked('details')
     await onSubmit(
       types.map((documentType) => {
         const keepTerms = isBindingType(documentType)
@@ -157,11 +189,10 @@ export function DocumentDetailsDrawer({
     )
   }
 
-  async function download(id: string) {
-    if (!onDownloadVersion) return
+  async function download(id: string, get = () => onDownloadVersion?.(id)) {
     setDownloading(id)
     try {
-      await onDownloadVersion(id)
+      await get()
     } finally {
       setDownloading(null)
     }
@@ -173,7 +204,7 @@ export function DocumentDetailsDrawer({
     : adding
       ? 'Say what each file is. They upload once you continue.'
       : 'What this file is, where it stands, and the dates it covers.'
-  const submitLabel = adding ? (files!.length > 1 ? `Add ${files!.length} Files` : 'Add File') : 'Save Details'
+  const submitLabel = adding ? (files!.length > 1 ? `Add ${files!.length} Files` : 'Add File') : 'Save Changes'
 
   return (
     <AppSheet
@@ -181,22 +212,35 @@ export function DocumentDetailsDrawer({
       onOpenChange={onOpenChange}
       title={title}
       subtitle={subtitle}
-      width={520}
+      // Wide for a stored file, with its section menu down the left.
+      width={adding ? 520 : 820}
       // Held on a spinner until the types to pick from are in.
       loading={categorised && offered.isLoading}
       unsavedValue={readOnly ? undefined : [types, form]}
       footer={
         <SheetFooter className="flex-row items-center justify-end gap-3 border-t border-border px-5 py-4">
-          {readOnly ? (
-            <Button type="button" className={BUTTON_SAVE} onClick={() => onOpenChange(false)}>
+          {!adding && onDownload && (
+            <Button
+              type="button"
+              variant="outline"
+              className={cn(BUTTON_CANCEL, 'mr-auto')}
+              disabled={downloading === 'file'}
+              onClick={() => void download('file', onDownload)}
+            >
+              {downloading === 'file' ? <Spinner /> : 'Download'}
+            </Button>
+          )}
+          {readOnly || (!adding && !dirty) ? (
+            // Keyed apart, or Done would be reused as Cancel and fade from blue.
+            <Button key="done" type="button" className={BUTTON_SAVE} onClick={() => onOpenChange(false)}>
               Done
             </Button>
           ) : (
             <>
-              <Button type="button" variant="outline" className={BUTTON_CANCEL} onClick={() => onOpenChange(false)}>
+              <Button key="cancel" type="button" variant="outline" className={BUTTON_CANCEL} onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button type="submit" form={formId} className={BUTTON_SAVE} disabled={saving}>
+              <Button key="save" type="submit" form={formId} className={BUTTON_SAVE} disabled={saving}>
                 {saving ? <Spinner /> : submitLabel}
               </Button>
             </>
@@ -204,9 +248,16 @@ export function DocumentDetailsDrawer({
         </SheetFooter>
       }
     >
+      <div className="flex min-h-0 flex-1">
+      {!adding && <SectionMenu label="Document sections" sections={sections} section={page} onSection={setPicked} />}
       {/* The history sits outside the form because a read-only view makes the
           form inert, and version downloads still need to work there. */}
-      <div className="scrollbar-slim flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5">
+      <div className="scrollbar-slim flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5">
+      {!adding && (
+        <div className="-mb-4">
+          <PanelHeading title={shown.label} hint={shown.hint} />
+        </div>
+      )}
       <form
         id={formId}
         inert={readOnly || undefined}
@@ -214,7 +265,7 @@ export function DocumentDetailsDrawer({
           e.preventDefault()
           void submit()
         }}
-        className={cn('grid grid-cols-2 content-start gap-4 [&_input]:h-row!', readOnly && 'opacity-60')}
+        className={cn('grid grid-cols-2 content-start gap-4 [&_input]:h-row!', readOnly && 'opacity-60', page !== 'details' && 'hidden')}
       >
         {context}
 
@@ -230,9 +281,9 @@ export function DocumentDetailsDrawer({
                 </ReadOnlyValue>
               </FilterField>
               <SelectField
-                label="Type"
+                label="Document Category"
                 required
-                placeholder="Select Type"
+                placeholder="Select Category"
                 value={types[i] ?? ''}
                 invalid={attempted && !types[i]}
                 options={typeOptions}
@@ -251,13 +302,13 @@ export function DocumentDetailsDrawer({
               </ReadOnlyValue>
               <span className="text-helper text-muted-foreground">
                 Version {document?.version ?? 1}, uploaded by {document?.uploadedByDisplayName ?? 'Unknown'} on{' '}
-                {formatInstantDate(document?.createdAtUtc)}.
+                {formatDateTime(document?.createdAtUtc)}.
               </span>
             </FilterField>
             <SelectField
-              label="Type"
+              label="Document Category"
               required
-              placeholder="Select Type"
+              placeholder="Select Category"
               value={types[0] ?? ''}
               invalid={attempted && !types[0]}
               options={typeOptions}
@@ -324,13 +375,12 @@ export function DocumentDetailsDrawer({
 
       </form>
 
-        {!adding && approval}
+        {/* Kept mounted, so a decision half typed survives a look at another section. */}
+        {!adding && approval && <div className={cn('flex flex-col gap-4', page !== 'approval' && 'hidden')}>{approval}</div>}
 
         {/* Shown on read-only views too, since viewing history isn't an edit. */}
-        {!adding && versions && versions.length > 1 && (
-          <div className="grid grid-cols-2 gap-4">
-            <FormSection label="Versions" />
-            <div className="col-span-2 overflow-hidden rounded-card border border-border">
+        {!adding && page === 'versions' && versions && (
+            <div className="overflow-hidden rounded-card border border-border">
               <table className="w-full table-fixed border-separate border-spacing-0 text-left">
                 <thead>
                   <tr>
@@ -351,7 +401,7 @@ export function DocumentDetailsDrawer({
                           {v.removed && ' (removed)'}
                         </span>
                       </td>
-                      <td className={TABLE_TD}>{formatInstantDate(v.createdAtUtc)}</td>
+                      <td className={TABLE_TD}>{formatDateTime(v.createdAtUtc)}</td>
                       <td className={TABLE_TD}>
                         <DocumentStatusChip status={v.status} />
                       </td>
@@ -372,8 +422,8 @@ export function DocumentDetailsDrawer({
                 </tbody>
               </table>
             </div>
-          </div>
         )}
+      </div>
       </div>
     </AppSheet>
   )

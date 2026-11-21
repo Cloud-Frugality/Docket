@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useRef, useState, type ComponentType, type MouseEvent, type ReactNode } from 'react'
 import { notifyError } from '@/lib/notify'
 import { NavLink, Outlet, useLocation } from 'react-router'
-import { MessageSquareText, Settings, Building2, ChevronDown, ChevronRight, House, LockKeyhole, PanelRightClose, PanelRightOpen, Moon, Route, ShieldCheck, ShieldUser, Sun, BriefcaseBusiness, FolderOpen, UsersRound } from 'lucide-react'
+import { MessageSquareText, Settings, ChevronDown, ChevronRight, House, LockKeyhole, PanelRightClose, PanelRightOpen, Moon, Route, ShieldCheck, Sun, FolderOpen, Trash2, UsersRound } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/context/auth-context'
 import { startPreferenceSync, stopPreferenceSync } from '@/lib/preference-sync'
@@ -34,12 +34,11 @@ const NAV_SECTIONS = [
     items: [
       // Readable by everyone.
       { to: '/home', label: 'Home', icon: House },
-      { to: '/clients', label: 'Client Management', icon: Building2, entity: 'Clients' },
-      { to: '/engagements', label: 'Engagement Management', icon: BriefcaseBusiness, entity: 'Engagements' },
       { to: '/documents', label: 'Documents', icon: FolderOpen, entity: 'Documents' },
-      { to: '/users', label: 'Users', icon: ShieldUser, entity: 'Users' },
+      // Only for those who may restore a removed file.
+      { to: '/recycle-bin', label: 'Recycle Bin', icon: Trash2, entity: 'Documents', action: 'delete' },
       // Readable by everyone: each person sees the teams they are in.
-      { to: '/teams', label: 'Teams', icon: UsersRound },
+      { to: '/users', label: 'Users and Teams', icon: UsersRound },
     ],
   },
 ] as const
@@ -183,8 +182,7 @@ export function AppShell() {
     <TeamProvider>
     <div className="flex min-h-svh overflow-x-clip bg-background text-foreground">
       {/* The rail's permanent 60px column. The rail is fixed and expands over
-          this, while <main> slides right by the same amount — so the page moves
-          aside rather than being covered, and never reflows. */}
+          this and over the page, which stays where it is. */}
       <div className="w-[60px] shrink-0" />
       <nav
         ref={navRef}
@@ -196,11 +194,9 @@ export function AppShell() {
           // than taking layout width from it; z-40 keeps it under dialogs (z-50).
           'fixed top-0 left-0 z-40 h-svh',
           'flex flex-col justify-between overflow-hidden border-r border-sidebar-border bg-sidebar py-3 text-sidebar-foreground transition-[width] duration-150',
-          // No shadow: the page moves aside for the rail rather than being covered
-          // by it.
-          expanded ? 'w-[235px]' : 'w-[60px]',
+          expanded ? 'w-[256px]' : 'w-[60px]',
           // Slide in from the left on mount (after sign-in); slide back out on
-          // sign-out. -64 (16rem = 256px) clears the widest rail state (235px).
+          // sign-out. -64 (16rem = 256px) clears the widest rail state (256px).
           loggingOut
             ? 'animate-out slide-out-to-left-64 fill-mode-forwards duration-300 ease-in'
             : 'animate-in slide-in-from-left-64 duration-300 ease-out',
@@ -209,15 +205,18 @@ export function AppShell() {
         <div>
           <div className="flex flex-col gap-2 px-2">
             <RailToggle expanded={expanded} onToggle={() => setExpanded((v) => !v)} />
-            {/* The team switcher sits at the top of the rail. */}
-            <TeamSwitcher
-              expanded={expanded}
-              rowClass={cn(ITEM_BASE, ITEM_HOVER)}
-              iconSlotClass={ICON_SLOT}
-              iconClass={ICON_CLASS}
-              iconStroke={ICON_STROKE}
-              labelClass={cn(RAIL_LABEL, labelFade(expanded))}
-            />
+            {/* The team switcher has its own row on the narrow rail. Open, it
+                moves up beside the collapse button, which keeps the right end. */}
+            <div className={cn('transition-[margin] duration-150', expanded && '-mt-[calc(var(--spacing-row)+0.5rem)] mr-11')}>
+              <TeamSwitcher
+                expanded={expanded}
+                rowClass={cn(ITEM_BASE, ITEM_HOVER)}
+                iconSlotClass={ICON_SLOT}
+                iconClass={ICON_CLASS}
+                iconStroke={ICON_STROKE}
+                labelClass={cn(RAIL_LABEL, labelFade(expanded))}
+              />
+            </div>
           </div>
           <div className="mx-2 my-3 border-t border-border" />
           <div className="flex flex-col gap-2 px-2">
@@ -228,7 +227,7 @@ export function AppShell() {
               // Hide destinations the user can't read; a section with none left
               // drops its header too, so the rail shows only what they can
               // reach. A page you cannot open is not worth a locked row.
-              const items = section.items.filter((item) => !('entity' in item) || can(item.entity, 'read'))
+              const items = section.items.filter((item) => !('entity' in item) || can(item.entity, 'action' in item ? item.action : 'read'))
               if (items.length === 0) return null
               const open = !collapsedSections.has(section.label)
               return (
@@ -317,13 +316,6 @@ export function AppShell() {
       <main
         className={cn(
           'scrollbar-slim min-w-0 flex-1 overflow-y-auto px-6 py-6',
-          // Slide, don't shrink: translating leaves the layout box untouched, so
-          // nothing inside re-flows or re-wraps — the page just moves aside and
-          // its right edge is clipped by the shell. 175px = the rail's 235
-          // expanded minus the 60 it always occupies, and duration-150 matches
-          // the rail's width transition so the two move as one.
-          'transition-transform duration-150',
-          expanded && 'translate-x-[175px]',
           // Fade the page (and its cards) out alongside the rail on sign-out.
           loggingOut && 'animate-out fade-out-0 fill-mode-forwards duration-300 ease-in',
         )}

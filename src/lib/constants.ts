@@ -84,10 +84,8 @@ export const LANDING_PAGES: readonly {
   label: string
   entity: string
 }[] = [
-  { path: '/clients', label: 'Client Management', entity: 'Clients' },
-  { path: '/engagements', label: 'Engagement Management', entity: 'Engagements' },
   { path: '/documents', label: 'Documents', entity: 'Documents' },
-  { path: '/users', label: 'Users', entity: 'Users' },
+  { path: '/users', label: 'Users and Teams', entity: 'Users' },
 ] as const
 // A person's role within one team. Mirrored in _shared/vocabularies.ts and
 // drift-tested.
@@ -177,7 +175,6 @@ export const PAGE_SIZE = 12
 // How many skeletons a card grid loads with. Not the measured capacity: a wall
 // of forty shimmering cards reads as a much longer wait. Callers clamp it to
 // their capacity so it never overflows.
-export const LOADING_CARDS = 11
 
 export const DAY_MS = 86_400_000
 

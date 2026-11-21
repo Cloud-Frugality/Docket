@@ -31,6 +31,12 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 const COUNTRY_OPTIONS = COUNTRIES.map((c) => ({ value: c.code, label: c.name, flagCode: c.code }))
 const CURRENCY_OPTIONS = CURRENCIES.map((c) => ({ value: c, label: c }))
+// A select can't hold an empty value, so "no automatic delete" has a name.
+const BIN_NEVER = 'never'
+const BIN_OPTIONS = [
+  { value: BIN_NEVER, label: 'Never (Until Deleted by Hand)' },
+  ...[30, 60, 90, 180, 365].map((days) => ({ value: String(days), label: `${days} Days` })),
+]
 const TIME_ZONE_OPTIONS = TIME_ZONES.map((z) => ({ value: z, label: z.replace(/_/g, ' ') }))
 // Each format shown as the date it would print.
 const DATE_FORMAT_OPTIONS = DATE_FORMATS.map((f) => ({ value: f, label: format(new Date(2026, 9, 31), f) }))
@@ -56,6 +62,7 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
   const [clientsEnabled, setClientsEnabled] = useState(true)
   const [engagementsEnabled, setEngagementsEnabled] = useState(true)
   const [allowSelfApproval, setAllowSelfApproval] = useState(false)
+  const [binDays, setBinDays] = useState(BIN_NEVER)
   const [terms, setTerms] = useState<Terms>(DEFAULT_TERMS)
   const [attempted, setAttempted] = useState(false)
   const [page, setPage] = useState<Page>('details')
@@ -76,6 +83,7 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
     setClientsEnabled(organisation?.clientsEnabled ?? true)
     setEngagementsEnabled(organisation?.engagementsEnabled ?? true)
     setAllowSelfApproval(organisation?.allowSelfApproval ?? false)
+    setBinDays(organisation?.binRetentionDays ? String(organisation.binRetentionDays) : BIN_NEVER)
     setTerms(organisation?.terms ?? DEFAULT_TERMS)
     setAttempted(false)
   }
@@ -98,6 +106,7 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
       clientsEnabled !== organisation.clientsEnabled ||
       engagementsEnabled !== organisation.engagementsEnabled ||
       allowSelfApproval !== organisation.allowSelfApproval ||
+      binDays !== (organisation.binRetentionDays ? String(organisation.binRetentionDays) : BIN_NEVER) ||
       JSON.stringify(terms) !== JSON.stringify(organisation.terms))
 
   const nameInvalid = attempted && !name.trim()
@@ -162,6 +171,7 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
         clientsEnabled,
         engagementsEnabled,
         allowSelfApproval,
+        binRetentionDays: binDays === BIN_NEVER ? null : Number(binDays),
         terms,
       })
       setAttempted(false)
@@ -183,7 +193,7 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
       <PanelHeading title="Organisation" hint={PAGES.find((x) => x.page === page)!.hint} />
       {/* Under the heading, so the pages read as parts of Organisation. The
           trail brings its own drawer padding, which the pane already has. */}
-      <div className="-mt-2 mb-4 [&>nav]:p-0">
+      <div className="-mt-1 mb-4 [&>nav]:p-0">
         <PageTrail pages={PAGES} page={page} onPage={setPage} />
       </div>
       <div className="grid grid-cols-2 content-start gap-4 [&_button[role=combobox]]:h-row! [&_input]:h-row!">
@@ -236,6 +246,18 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
           checked={allowSelfApproval}
           onCheckedChange={setAllowSelfApproval}
         />
+
+        <FormSection label="Recycle Bin" />
+        <SelectField
+          label="Delete Removed Files After"
+          value={binDays}
+          // What is saved stays on offer even if it is not one of the usual choices.
+          options={BIN_OPTIONS.some((o) => o.value === binDays) ? BIN_OPTIONS : [...BIN_OPTIONS, { value: binDays, label: `${binDays} Days` }]}
+          onChange={setBinDays}
+        />
+        <p className="col-span-2 text-helper text-muted-foreground">
+          How long a removed file can still be restored. After that it is deleted for good. A file on hold or still in its retention period is kept.
+        </p>
 
         <FormSection label="Global Admins" />
         <p className="col-span-2 text-helper text-muted-foreground">

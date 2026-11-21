@@ -68,11 +68,9 @@ function lazyRoute<T extends { default: ComponentType }>(factory: () => Promise<
 }
 
 const AppShell = lazyRoute(() => import('@/components/layout/app-shell').then((m) => ({ default: m.AppShell })))
-const ClientsRoute = lazyRoute(() => import('@/routes/clients'))
-const EngagementsRoute = lazyRoute(() => import('@/routes/engagements'))
 const DocumentsRoute = lazyRoute(() => import('@/routes/documents'))
+const RecycleBinRoute = lazyRoute(() => import('@/routes/recycle-bin'))
 const PeopleRoute = lazyRoute(() => import('@/routes/people'))
-const TeamsRoute = lazyRoute(() => import('@/routes/teams'))
 const HomeRoute = lazyRoute(() => import('@/routes/home'))
 // Dev builds only: the constant folds away and the chunk never ships.
 const DevShowcaseRoute = import.meta.env.DEV ? lazyRoute(() => import('@/routes/dev-showcase')) : null
@@ -100,23 +98,17 @@ export default function App() {
             {DevShowcaseRoute && <Route path="/dev/showcase" element={<DevShowcaseRoute />} />}
             {/* Each page sits behind its entity's Read, so a direct link a user
                 lacks bounces home rather than rendering a wall of 403s. */}
-            <Route element={<RequirePermission entity="Clients" />}>
-              {/* Both depths render the same component, which reads the
-                  params, so a refresh keeps the exact place. */}
-              <Route path="/clients" element={<ClientsRoute />} />
-              <Route path="/clients/:clientId" element={<ClientsRoute />} />
-            </Route>
-            <Route element={<RequirePermission entity="Engagements" />}>
-              <Route path="/engagements" element={<EngagementsRoute />} />
-            </Route>
             <Route element={<RequirePermission entity="Documents" />}>
               <Route path="/documents" element={<DocumentsRoute />} />
+              <Route path="/recycle-bin" element={<RecycleBinRoute />} />
             </Route>
-            <Route element={<RequirePermission entity="Users" />}>
-              <Route path="/users" element={<PeopleRoute />} />
-            </Route>
-            {/* Everyone reads the teams they are in. */}
-            <Route path="/teams" element={<TeamsRoute />} />
+            {/* Users and teams share a page. Everyone reads the teams they are
+                in; the users on it need Users read, which the page checks. */}
+            <Route path="/users" element={<PeopleRoute />} />
+            {/* Clients and engagements are kept on the Documents page now. */}
+            <Route path="/teams" element={<Navigate to="/users" replace />} />
+            <Route path="/clients/*" element={<Navigate to="/documents" replace />} />
+            <Route path="/engagements" element={<Navigate to="/documents" replace />} />
             {/* Old links, and any role that still lands here, go to the landing
                 redirect rather than a dead end. */}
             <Route path="/access-roles" element={<Navigate to="/" replace />} />

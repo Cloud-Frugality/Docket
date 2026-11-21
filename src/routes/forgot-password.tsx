@@ -95,7 +95,7 @@ export default function ForgotPasswordRoute() {
     return (
       <AuthShell
         title="Enter Your Code"
-        subtitle={`If ${emailValid ? trimmedEmail : 'that address'} has an account, we've emailed it a reset code. It expires in 15 minutes.`}
+        subtitle={`If the email you've entered has an account, we've emailed it a reset code. It expires in 15 minutes.`}
         step={{ steps: RESET_STEPS, current: 1 }}
         onSubmit={onVerify}
         footer={

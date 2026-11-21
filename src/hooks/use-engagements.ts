@@ -13,14 +13,6 @@ import { mutationErrorToast } from '@/lib/mutation-error'
 import { QK } from '@/lib/query-keys'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 
-export function useEngagements(clientId: string | null) {
-  return useQuery({
-    queryKey: [QK.engagements, clientId],
-    queryFn: () => listEngagements(clientId as string),
-    enabled: !!clientId,
-  })
-}
-
 // Every client's engagements, for the All Engagements page. Under the same root
 // as the per-client lists, so the mutations below keep both views current.
 export function useAllEngagements(enabled = true) {

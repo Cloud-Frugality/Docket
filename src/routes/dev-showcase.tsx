@@ -1,6 +1,6 @@
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { format, parseISO } from 'date-fns'
-import { Bell, TextCursorInput, Trash2 } from 'lucide-react'
+import { Bell, Download, ExternalLink, Info, List, Tag, TextCursorInput, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -31,6 +31,7 @@ import { RequiredMark } from '@/components/shared/required-mark'
 import { StatBar } from '@/components/shared/stat-bar'
 import { StatusDot } from '@/components/shared/status-dot'
 import { TABLE_EMPTY, TABLE_TD, TABLE_TH, TABLE_TR } from '@/components/shared/table-chrome'
+import { Ribbon, RibbonButton, RibbonGroup } from '@/components/shared/ribbon'
 import { TickSelect } from '@/components/shared/tick-select'
 import { ToggleRow } from '@/components/shared/toggle-row'
 import { PageTrail } from '@/components/shared/page-trail'
@@ -251,6 +252,7 @@ export default function DevShowcaseRoute() {
       <FieldsSection />
       <CardsSection />
       <TableSection />
+      <RibbonSection />
       <ButtonsSection />
       <FeedbackSection />
     </div>
@@ -744,6 +746,26 @@ function TableSection() {
           </table>
         </div>
       </div>
+    </Section>
+  )
+}
+
+function RibbonSection() {
+  return (
+    <Section title="Ribbon">
+      <Ribbon label="Sample commands">
+        <RibbonGroup label="Open">
+          <RibbonButton icon={ExternalLink} label="Open" />
+          <RibbonButton icon={Download} label="Download" />
+        </RibbonGroup>
+        <RibbonGroup label="Details">
+          <RibbonButton icon={Info} label="Properties" disabled />
+          <RibbonButton icon={Tag} label="Change Status" menu />
+        </RibbonGroup>
+        <RibbonGroup label="View">
+          <RibbonButton icon={List} label="List" active />
+        </RibbonGroup>
+      </Ribbon>
     </Section>
   )
 }

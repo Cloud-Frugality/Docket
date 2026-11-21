@@ -24,6 +24,8 @@ export interface Organisation {
   engagementsEnabled: boolean
   /** On: someone may approve a document they wrote. */
   allowSelfApproval: boolean
+  /** Days a removed file stays in the recycle bin; null keeps it until deleted by hand. */
+  binRetentionDays: number | null
   /** What it calls a client and an engagement. */
   terms: Terms
 }
@@ -39,6 +41,7 @@ export interface OrganisationInput {
   clientsEnabled: boolean
   engagementsEnabled: boolean
   allowSelfApproval: boolean
+  binRetentionDays: number | null
   terms: Terms
 }
 
@@ -301,6 +304,8 @@ export function saveDocumentCategory(input: {
   categoryId?: string
   name: string
   code: string
+  /** Years an approved file is kept; null for none. */
+  retentionYears: number | null
   isActive?: boolean
   isBinding?: boolean
   engagementTypeIds: string[]
@@ -311,10 +316,6 @@ export function saveDocumentCategory(input: {
 
 export function deleteDocumentCategory(categoryId: string) {
   return invokeMutation<{ message: string }>(FN, 'delete_document_category', { categoryId })
-}
-
-export function saveCategoryRetention(retention: { categoryId: string; years: number | null }[]) {
-  return invokeMutation<{ message: string }>(FN, 'save_category_retention', { retention })
 }
 
 /** A type a file on one record may be. */
@@ -360,6 +361,36 @@ export function deleteApproverGroup(groupId: string) {
   return invokeMutation<{ message: string }>(FN, 'delete_approver_group', { groupId })
 }
 
+/** The folders a new client or engagement starts with. */
+export interface FolderTemplate {
+  id: string
+  kind: 'client' | 'engagement'
+  /** Null for any team, or any type. Always null on the client template. */
+  teamId: string | null
+  engagementTypeId: string | null
+  /** One path per folder ("Contracts/Signed"), a parent before what is inside it. */
+  folders: string[]
+}
+
+export function listFolderTemplates() {
+  return invokeQuery<{ templates: FolderTemplate[] }>(FN, { resource: 'folder_templates' }).then((r) => r.templates)
+}
+
+/** Changes a template's folders, or with no id makes the template for that kind, team and type. */
+export function saveFolderTemplate(input: {
+  templateId?: string
+  kind: FolderTemplate['kind']
+  teamId: string | null
+  engagementTypeId: string | null
+  folders: string[]
+}) {
+  return invokeMutation<{ message: string; id: string }>(FN, 'save_folder_template', input)
+}
+
+export function deleteFolderTemplate(templateId: string) {
+  return invokeMutation<{ message: string }>(FN, 'delete_folder_template', { templateId })
+}
+
 export type RuleScope = 'team' | 'client' | 'engagement'
 
 export interface ApprovalRules {
@@ -374,6 +405,15 @@ export interface ApprovalRules {
 
 export function getApprovalRules(scope: RuleScope, id: string) {
   return invokeQuery<ApprovalRules>(FN, { resource: 'approval_rules', scope, id })
+}
+
+/** What a client or engagement not saved yet could be given: no rules of its own. */
+export function getApprovalRuleOptions(teamId: string | null, clientId: string | null) {
+  return invokeQuery<ApprovalRules>(FN, {
+    resource: 'approval_rule_options',
+    teamId: teamId ?? undefined,
+    clientId: clientId ?? undefined,
+  })
 }
 
 /** Sets or changes one category's rule; no group removes it. */

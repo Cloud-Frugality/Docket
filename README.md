@@ -31,4 +31,4 @@ Environment: copy `.env.example` to `.env` and fill `VITE_SUPABASE_URL` and `VIT
    ```
 
    Everyone after that is invited from Workforce Management.
-5. Optional sample data: `SUPABASE_PROJECT_REF=<ref> node --use-system-ca scripts/seed.mjs` adds six people (`@example.com`, read-only Member role, no email sent), clients, engagements, rate cards, three teams, a published sample template and a few bugs and feature requests. It refuses a database that already has clients; [supabase/seed.sql](supabase/seed.sql) assumes the first admin is `admin@example.com`.
+5. Optional sample data: `SUPABASE_PROJECT_REF=<ref> node --use-system-ca scripts/seed.mjs` adds six people (`@example.com`, read-only Member role, no email sent), clients, engagements, three teams, approver groups and rules, sample files in every approval state and a few bugs and feature requests. It refuses a database that already has clients, and treats the first Administrator as the owner of the sample data.

@@ -6,11 +6,12 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
-import { FIELD_INPUT, NO_AUTOFILL } from '@/components/shared/dialog-form'
+import { FIELD_INPUT, FIELD_INVALID_INPUT, NO_AUTOFILL } from '@/components/shared/dialog-form'
 import { CardHeaderButton } from '@/components/shared/entity-card'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { EmptyState } from '@/components/shared/empty-state'
 import { FilterMultiSelect } from '@/components/reports/chart-scaffolding'
+import { FilterField } from '@/components/shared/filter-drawer'
 import { RoleChips } from '@/components/access-roles/role-chips'
 import {
   useBusinessUnits,
@@ -26,6 +27,7 @@ import {
   useUpdateEngagementType,
 } from '@/hooks/use-teams'
 import { isOffered } from '@/lib/list-links'
+import { MAX_RETENTION_YEARS } from '@/lib/document-types'
 import { useOrgModules } from '@/hooks/use-org-locale'
 import { PANEL_BUTTON_PRIMARY } from '@/lib/ui-classes'
 import { PanelHeading } from '@/components/settings/panel-heading'
@@ -35,7 +37,7 @@ import { tr } from '@/lib/terms'
 const LISTS = [
   { key: 'units', label: 'Business Units', hint: 'The parts of the organisation a team can belong to.' },
   { key: 'types', label: 'Engagement Types', hint: 'The kinds of work an engagement can be, and the business units each is offered to.' },
-  { key: 'categories', label: 'Document Categories', hint: 'The kinds of file that can be stored, and who each is offered to.' },
+  { key: 'categories', label: 'Document Categories', hint: 'The kinds of file that can be stored, how long each is kept and who it is offered to.' },
 ] as const
 type ListKey = (typeof LISTS)[number]['key']
 type Option = { value: string; label: string }
@@ -102,7 +104,7 @@ function BusinessUnits({ open }: { open: boolean }) {
       namePlaceholder="Example: Consulting"
       nameMax={100}
       countLabel="Teams"
-      rows={(units.data ?? []).map((u) => ({ id: u.id, name: u.name, extra: '', count: u.teamCount, isActive: u.isActive, links: {} }))}
+      rows={(units.data ?? []).map((u) => ({ id: u.id, name: u.name, extra: '', years: '', count: u.teamCount, isActive: u.isActive, links: {} }))}
       loading={units.isLoading}
       failed={units.isError && units.data === undefined}
       onCreate={({ name }) => create.mutateAsync({ name })}
@@ -129,6 +131,7 @@ function EngagementTypes({ open }: { open: boolean }) {
         id: t.id,
         name: t.name,
         extra: '',
+        years: '',
         count: t.engagementCount,
         isActive: t.isActive,
         links: { units: t.businessUnitIds },
@@ -155,6 +158,7 @@ function DocumentCategories({ open }: { open: boolean }) {
       namePlaceholder="Example: Statement of Work"
       nameMax={200}
       extra={{ label: 'Code', placeholder: 'SOW', max: 10, upper: true }}
+      retention
       countLabel="Files"
       pickers={[
         ...(modules.engagements
@@ -174,18 +178,20 @@ function DocumentCategories({ open }: { open: boolean }) {
         id: c.id,
         name: c.name,
         extra: c.code,
+        years: c.retentionYears === null ? '' : String(c.retentionYears),
         count: c.fileCount,
         isActive: c.isActive,
         links: { types: c.engagementTypeIds, units: c.businessUnitIds },
       }))}
       loading={categories.isLoading || types.isLoading || units.isLoading}
       failed={categories.isError && categories.data === undefined}
-      onCreate={({ name, extra }) => save.mutateAsync({ name, code: extra, engagementTypeIds: [], businessUnitIds: [] })}
+      onCreate={({ name, extra, years }) => save.mutateAsync({ name, code: extra, retentionYears: toYears(years), engagementTypeIds: [], businessUnitIds: [] })}
       onUpdate={(id, v) =>
         save.mutateAsync({
           categoryId: id,
           name: v.name,
           code: v.extra,
+          retentionYears: toYears(v.years),
           isActive: v.isActive,
           // Not on this form, so it keeps what it has.
           isBinding: categories.data?.find((c) => c.id === id)?.isBinding ?? false,
@@ -205,11 +211,17 @@ interface Row {
   name: string
   /** The list's second value (a category's code); '' when it has none. */
   extra: string
+  /** Years an approved file is kept, as typed; '' for none or a list without it. */
+  years: string
   count: number
   isActive: boolean
   links: Links
 }
-type Values = { name: string; extra: string; isActive: boolean; links: Links }
+type Values = { name: string; extra: string; years: string; isActive: boolean; links: Links }
+
+// Blank is no retention; otherwise whole years up to the limit.
+const toYears = (typed: string) => (typed === '' ? null : Number(typed))
+const validYears = (typed: string) => typed === '' || (Number(typed) >= 1 && Number(typed) <= MAX_RETENTION_YEARS)
 interface Picker {
   key: string
   label: string
@@ -226,6 +238,7 @@ function InlineList({
   namePlaceholder,
   nameMax,
   extra,
+  retention = false,
   countLabel,
   pickers = [],
   warning,
@@ -241,6 +254,8 @@ function InlineList({
   nameMax: number
   /** The second column, for the lists that have one. */
   extra?: { label: string; placeholder: string; max: number; upper?: boolean }
+  /** The list keeps a retention period per entry. */
+  retention?: boolean
   /** What uses an entry, in the plural: "Teams". */
   countLabel: string
   /** The "offered to" pickers an entry has when edited. */
@@ -250,14 +265,14 @@ function InlineList({
   rows: Row[]
   loading: boolean
   failed: boolean
-  onCreate: (values: { name: string; extra: string }) => Promise<unknown>
+  onCreate: (values: { name: string; extra: string; years: string }) => Promise<unknown>
   onUpdate: (id: string, values: Values) => Promise<unknown>
   /** Refused by the server while anything uses the entry. */
   onDelete: (id: string) => Promise<unknown>
 }) {
   // Null until the add row is opened.
-  const [adding, setAdding] = useState<{ name: string; extra: string } | null>(null)
-  const [editing, setEditing] = useState<{ id: string; name: string; extra: string; links: Links } | null>(null)
+  const [adding, setAdding] = useState<{ name: string; extra: string; years: string } | null>(null)
+  const [editing, setEditing] = useState<{ id: string; name: string; extra: string; years: string; links: Links } | null>(null)
   // The entry being asked about before it is deleted.
   const [toDelete, setToDelete] = useState<Row | null>(null)
   // The row or add box a save is running for.
@@ -279,15 +294,15 @@ function InlineList({
 
   function add() {
     const name = adding?.name.trim()
-    if (!adding || !name) return
-    void run('add', () => onCreate({ name, extra: adding.extra.trim() }), () => setAdding(null))
+    if (!adding || !name || !validYears(adding.years)) return
+    void run('add', () => onCreate({ name, extra: adding.extra.trim(), years: adding.years }), () => setAdding(null))
   }
 
   function saveEdit(row: Row) {
-    if (!editing || !editing.name.trim()) return
+    if (!editing || !editing.name.trim() || !validYears(editing.years)) return
     void run(
       row.id,
-      () => onUpdate(row.id, { name: editing.name.trim(), extra: editing.extra.trim(), isActive: row.isActive, links: editing.links }),
+      () => onUpdate(row.id, { name: editing.name.trim(), extra: editing.extra.trim(), years: editing.years, isActive: row.isActive, links: editing.links }),
       () => setEditing(null),
     )
   }
@@ -300,42 +315,69 @@ function InlineList({
     }
   }
 
-  // The name and, where the list has one, its second value, as inputs.
-  const inputs = <V extends { name: string; extra: string }>(values: V, change: (next: V) => void, save: () => void) => (
+  // The name and, where the list has them, its second value and retention,
+  // each under its label so a filled field still says what it is.
+  const inputs = <V extends { name: string; extra: string; years: string }>(values: V, change: (next: V) => void, save: () => void) => (
     <>
-      <Input
-        autoFocus
-        value={values.name}
-        placeholder={namePlaceholder}
-        aria-label={nameLabel}
-        autoComplete={NO_AUTOFILL}
-        spellCheck={false}
-        maxLength={nameMax}
-        className={cn(FIELD_INPUT, 'min-w-0 flex-1')}
-        onChange={(e) => change({ ...values, name: e.target.value })}
-        onKeyDown={onEnter(save)}
-      />
-      {extra && (
+      <FilterField label={nameLabel} className="min-w-0 flex-1">
         <Input
-          value={values.extra}
-          placeholder={extra.placeholder}
-          aria-label={extra.label}
+          autoFocus
+          value={values.name}
+          placeholder={namePlaceholder}
+          aria-label={nameLabel}
           autoComplete={NO_AUTOFILL}
           spellCheck={false}
-          maxLength={extra.max}
-          className={cn(FIELD_INPUT, extra.upper ? 'w-[96px] shrink-0' : 'min-w-0 flex-1')}
-          onChange={(e) => change({ ...values, extra: clean(e.target.value) })}
+          maxLength={nameMax}
+          className={cn(FIELD_INPUT, 'w-full')}
+          onChange={(e) => change({ ...values, name: e.target.value })}
           onKeyDown={onEnter(save)}
         />
+      </FilterField>
+      {extra && (
+        <FilterField label={extra.label} className={extra.upper ? 'w-[96px] shrink-0' : 'min-w-0 flex-1'}>
+          <Input
+            value={values.extra}
+            placeholder={extra.placeholder}
+            aria-label={extra.label}
+            autoComplete={NO_AUTOFILL}
+            spellCheck={false}
+            maxLength={extra.max}
+            className={cn(FIELD_INPUT, 'w-full')}
+            onChange={(e) => change({ ...values, extra: clean(e.target.value) })}
+            onKeyDown={onEnter(save)}
+          />
+        </FilterField>
+      )}
+      {retention && (
+        <FilterField label="Retention Years" className="w-[124px] shrink-0">
+          <Input
+            value={values.years}
+            inputMode="numeric"
+            placeholder="None"
+            aria-label="Retention Years"
+            title={`Years an approved file is kept, from 1 to ${MAX_RETENTION_YEARS}. Leave blank for none.`}
+            aria-invalid={!validYears(values.years) || undefined}
+            autoComplete={NO_AUTOFILL}
+            maxLength={3}
+            className={cn(FIELD_INPUT, 'w-full', !validYears(values.years) && FIELD_INVALID_INPUT)}
+            onChange={(e) => change({ ...values, years: e.target.value.replace(/\D/g, '') })}
+            onKeyDown={onEnter(save)}
+          />
+        </FilterField>
       )}
     </>
   )
   const TILE = 'rounded-card border border-border px-4'
   const ROW = 'flex items-center gap-3'
+  // A row of labelled fields: its buttons line up with the inputs, not the labels.
+  const FIELD_ROW = 'flex items-end gap-3'
+  const ACTIONS = 'flex h-row shrink-0 items-center gap-3'
   // The add row and a tile being edited are raised; the values sit on the drawer's own background and answer the cursor.
   const RAISED = 'bg-surface-raised'
   // A row being changed shows its tick and cross plainly: they're its only way out.
-  const CLEAR = 'opacity-80!'
+  const CLEAR = 'opacity-100!'
+  // Save reads as the action to take.
+  const SAVE = 'text-primary opacity-100! hover:text-primary-hover'
   // As tall as the fields, and a step lighter than the raised tile they sit on.
   const PILL = 'h-row bg-pill py-0 transition-colors hover:border-input-hover'
   // Who a tile is limited to, in words; nothing when it's offered to everyone.
@@ -351,18 +393,20 @@ function InlineList({
   return (
     <div className="grid grid-cols-2 gap-3 [&_button[data-size=default]]:h-row! [&_input]:h-row!">
       {adding ? (
-        <div className={cn(TILE, ROW, RAISED, 'col-span-2 py-2.5')}>
+        <div className={cn(TILE, FIELD_ROW, RAISED, 'col-span-2 py-3.5')}>
           {inputs(adding, setAdding, add)}
-          <Button type="button" size="sm" className={cn(PANEL_BUTTON_PRIMARY, 'shrink-0')} disabled={!adding.name.trim() || busy === 'add'} onClick={add}>
+          <div className={ACTIONS}>
+          <Button type="button" size="sm" className={cn(PANEL_BUTTON_PRIMARY, 'shrink-0')} disabled={!adding.name.trim() || !validYears(adding.years) || busy === 'add'} onClick={add}>
             {busy === 'add' ? <Spinner /> : <CirclePlus size={14} />}
             Add
           </Button>
           <CardHeaderButton icon={X} label="Cancel" className={CLEAR} onClick={() => setAdding(null)} />
+          </div>
         </div>
       ) : (
         <button
           type="button"
-          onClick={() => setAdding({ name: '', extra: '' })}
+          onClick={() => setAdding({ name: '', extra: '', years: '' })}
           className={cn(TILE, ROW, RAISED, 'col-span-2 cursor-pointer py-3.5 text-left transition-colors hover:border-input-hover')}
         >
           <CirclePlus size={16} strokeWidth={1.5} className="shrink-0 text-primary" />
@@ -378,13 +422,19 @@ function InlineList({
         if (mine) {
           const caution = warning?.(mine.links)
           return (
-            // A one-row edit keeps the tile's height; one with pickers has the same room on all four sides.
-            <div key={row.id} className={cn(TILE, RAISED, 'col-span-2 flex flex-col gap-3', pickers.length > 0 ? 'p-3.5' : 'py-2.5')}>
-              <div className={ROW}>
+            // The same room on all four sides, with or without pickers.
+            <div key={row.id} className={cn(TILE, RAISED, 'col-span-2 flex flex-col gap-3 p-3.5')}>
+              <div className={FIELD_ROW}>
                 {inputs(mine, setEditing, () => saveEdit(row))}
-                <CardHeaderButton icon={Check} label="Save" className={CLEAR} onClick={() => saveEdit(row)} disabled={busy === row.id || !mine.name.trim()} />
+                <div className={ACTIONS}>
+                {(() => {
+                  // A save that can't run keeps the button's own dimmed look.
+                  const blocked = busy === row.id || !mine.name.trim() || !validYears(mine.years)
+                  return <CardHeaderButton icon={Check} label="Save" className={blocked ? undefined : SAVE} onClick={() => saveEdit(row)} disabled={blocked} />
+                })()}
                 <CardHeaderButton icon={X} label="Cancel" className={CLEAR} onClick={() => setEditing(null)} />
                 <CardHeaderButton icon={Trash2} label={`Delete ${row.name}`} className={CLEAR} danger onClick={() => setToDelete(row)} />
+                </div>
               </div>
               {pickers.length > 0 && (
                 <div className="grid grid-cols-2 gap-3">
@@ -409,7 +459,8 @@ function InlineList({
             </div>
           )
         }
-        const detail = [row.extra, `${row.count} ${row.count === 1 ? noun.replace(/s$/, '') : noun}`, ...limits(row)].filter(Boolean).join(', ')
+        const kept = row.years && `Kept ${row.years} ${row.years === '1' ? 'year' : 'years'}`
+        const detail = [row.extra, `${row.count} ${row.count === 1 ? noun.replace(/s$/, '') : noun}`, kept, ...limits(row)].filter(Boolean).join(', ')
         return (
           <div key={row.id} className={cn(TILE, ROW, 'group py-3 transition-colors hover:border-input-hover hover:bg-row-hover', !row.isActive && 'opacity-50')}>
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -425,13 +476,13 @@ function InlineList({
               className="size-5"
               iconClassName="size-5"
               label={`Edit ${row.name}`}
-              onClick={() => setEditing({ id: row.id, name: row.name, extra: row.extra, links: row.links })}
+              onClick={() => setEditing({ id: row.id, name: row.name, extra: row.extra, years: row.years, links: row.links })}
             />
             <Switch
               checked={row.isActive}
               disabled={busy === row.id}
               aria-label={`${row.name} in use`}
-              onCheckedChange={(next) => void run(row.id, () => onUpdate(row.id, { name: row.name, extra: row.extra, isActive: next, links: row.links }), () => {})}
+              onCheckedChange={(next) => void run(row.id, () => onUpdate(row.id, { name: row.name, extra: row.extra, years: row.years, isActive: next, links: row.links }), () => {})}
             />
           </div>
         )

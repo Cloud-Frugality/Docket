@@ -1,7 +1,8 @@
 import { Fragment, type FormEvent, type ReactNode } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Moon, Sun } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { ALERT_TITLE, AlertBanner, useSurfaceAlert } from '@/components/shared/alert-banner'
+import { useTheme } from '@/context/theme-context'
 
 /**
  * The one shell every sign-in screen is drawn in: a centred card in the drawer
@@ -37,8 +38,21 @@ export function AuthShell({
   // A failure on this screen shows here, under the step trail, rather than as a
   // corner toast (src/lib/notify.ts). Cleared as the person edits.
   const [alert, setAlert] = useSurfaceAlert(true)
+  const { theme, setTheme } = useTheme()
+  const ThemeIcon = theme === 'dark' ? Sun : Moon
+  const themeLabel = theme === 'dark' ? 'Light Theme' : 'Dark Theme'
   return (
-    <div className="flex min-h-svh items-center justify-center bg-background p-4">
+    <div className="relative flex min-h-svh items-center justify-center bg-background p-4">
+      {/* The theme belongs to the page, not the form, so it sits in the corner. */}
+      <button
+        type="button"
+        aria-label={themeLabel}
+        title={themeLabel}
+        onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+        className="absolute top-4 right-4 text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <ThemeIcon size={18} strokeWidth={1.5} />
+      </button>
       <Panel
         {...(onSubmit ? { noValidate: true, autoComplete: 'off', onSubmit } : {})}
         onChangeCapture={alert ? () => setAlert(null) : undefined}
@@ -48,12 +62,12 @@ export function AuthShell({
         )}
       >
         {/* AppSheet's header, except the subtitle wraps (here it is the
-            instruction) and sits 6px under the title. */}
+            instruction) and sits 4px under the title. */}
         <div className="shrink-0 border-b border-border px-5 py-4.5">
-          <h1 className="font-heading text-label font-normal tracking-wide text-foreground">{title}</h1>
-          {subtitle && <p className="mt-1.5 text-helper text-muted-foreground">{subtitle}</p>}
+          <h1 className="text-body font-normal text-foreground">{title}</h1>
+          {subtitle && <p className="mt-1 text-helper text-muted-foreground">{subtitle}</p>}
         </div>
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-6">
           {step && <AuthSteps step={step} />}
           {alert && (
             <AlertBanner title={ALERT_TITLE} action={alert.action} onDismiss={() => setAlert(null)}>

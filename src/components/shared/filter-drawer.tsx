@@ -191,6 +191,7 @@ export function CardFilterDrawer({
   children,
   columns = 1,
   disabled = false,
+  trigger,
 }: {
   search: string
   onSearchChange: (value: string) => void
@@ -212,13 +213,17 @@ export function CardFilterDrawer({
    * need to clear it.
    */
   disabled?: boolean
+  /** Stands in for the Filter Cards and Clear Filter buttons, where the page draws its own. */
+  trigger?: ReactNode
 }) {
   const searchId = useId()
   return (
     <>
       {/* Only flips to Clear while closed, so the drawer stays mounted through
           its close animation. */}
-      {filtered && onClear && !open ? (
+      {trigger !== undefined ? (
+        trigger
+      ) : filtered && onClear && !open ? (
         <Button variant="ghost" size="sm" className={PANEL_BUTTON} onClick={onClear}>
           <RotateCcw size={14} />
           Clear Filter

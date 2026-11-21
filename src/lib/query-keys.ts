@@ -10,6 +10,7 @@ export const QK = {
   documents: 'documents',
   documentFacets: 'document-facets',
   documentVersions: 'document-versions',
+  documentFolders: 'document-folders',
   // One file's approval, hold and retention, and Home's lists and counts.
   fileApproval: 'file-approval',
   documentDashboard: 'document-dashboard',
@@ -18,6 +19,7 @@ export const QK = {
   documentTypes: 'document-types',
   // Who approves which category: the groups, and one record's rules.
   approverGroups: 'approver-groups',
+  folderTemplates: 'folder-templates',
   approvalRules: 'approval-rules',
   engagements: 'engagements',
   engagementDocuments: 'engagement-documents',

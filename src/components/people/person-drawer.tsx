@@ -1,9 +1,8 @@
 import { useId, useState } from 'react'
 import { notifyError } from '@/lib/notify'
-import { CirclePlus, LockKeyhole, ShieldCheck, UserRound, X } from 'lucide-react'
+import { LockKeyhole, ShieldCheck, UserRound, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { AddCardSlot, PersonCardSkeleton } from '@/components/shared/card-skeletons'
 import { Input } from '@/components/ui/input'
 import { SheetFooter } from '@/components/ui/sheet'
 import { Spinner } from '@/components/ui/spinner'
@@ -28,7 +27,7 @@ import { PanelHeading } from '@/components/settings/panel-heading'
 import { FilterField } from '@/components/shared/filter-drawer'
 import { FilterMultiSelect } from '@/components/reports/chart-scaffolding'
 import { RoleChips } from '@/components/access-roles/role-chips'
-import { PANEL_BUTTON_PRIMARY, TAG } from '@/lib/ui-classes'
+import { TAG } from '@/lib/ui-classes'
 import { EMAIL_RE } from '@/lib/email'
 import { useInvitePerson, usePeople, useUpdatePerson } from '@/hooks/use-people'
 import { useAccessRoles } from '@/hooks/use-access-roles'
@@ -569,33 +568,6 @@ export function PersonDrawer({
           void save(true)
         }}
       />
-    </>
-  )
-}
-
-export function InvitePersonButton({ asCard = false }: { asCard?: boolean }) {
-  const [open, setOpen] = useState(false)
-  // An invite always carries roles, so it needs Users & Access Roles write too.
-  const { can } = usePermissions()
-  if (!can('Users', 'write') || !can('Users & Access Roles', 'write')) return null
-
-  return (
-    <>
-      {asCard ? (
-        <AddCardSlot
-          label="Invite user"
-          transitionName="add-card-slot"
-          onClick={() => setOpen(true)}
-          // Matches however far open the cards beside it are.
-          render={() => <PersonCardSkeleton />}
-        />
-      ) : (
-        <Button size="sm" className={PANEL_BUTTON_PRIMARY} onClick={() => setOpen(true)}>
-          <CirclePlus size={14} />
-          Invite User
-        </Button>
-      )}
-      <PersonDrawer open={open} onOpenChange={setOpen} />
     </>
   )
 }

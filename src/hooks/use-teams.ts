@@ -1,6 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   deleteApproverGroup,
+  deleteFolderTemplate,
+  getApprovalRuleOptions,
+  listFolderTemplates,
+  saveFolderTemplate,
   getApprovalRules,
   listApproverGroups,
   saveApproverGroup,
@@ -9,7 +13,6 @@ import {
   deleteDocumentCategory,
   getDocumentTypes,
   listDocumentCategories,
-  saveCategoryRetention,
   saveDocumentCategory,
   createBusinessUnit,
   createEngagementType,
@@ -237,10 +240,6 @@ export function useDeleteDocumentCategory() {
   return useInvalidatingMutation(CATEGORY_KEYS, deleteDocumentCategory, 'Unable to delete the document category.')
 }
 
-export function useSaveCategoryRetention() {
-  return useInvalidatingMutation([[QK.documentCategories]], saveCategoryRetention, 'Unable to save the retention periods.')
-}
-
 /** The types a file on one client or engagement may be. */
 export function useDocumentTypes(record: 'engagement' | 'client', recordId: string | null, enabled: boolean) {
   return useQuery({ queryKey: [QK.documentTypes, record, recordId], queryFn: () => getDocumentTypes(record, recordId), enabled })
@@ -249,6 +248,18 @@ export function useDocumentTypes(record: 'engagement' | 'client', recordId: stri
 // ── Approver groups and approval rules ──────────────────────────────────────
 // A group or rule change moves who a waiting file is with.
 const APPROVAL_KEYS = [[QK.approverGroups], [QK.approvalRules], [QK.fileApproval], [QK.documentDashboard]] as const
+
+export function useFolderTemplates(enabled = true) {
+  return useQuery({ queryKey: [QK.folderTemplates], queryFn: listFolderTemplates, enabled })
+}
+
+export function useSaveFolderTemplate() {
+  return useInvalidatingMutation([[QK.folderTemplates]], saveFolderTemplate, 'Unable to save the folder template.')
+}
+
+export function useDeleteFolderTemplate() {
+  return useInvalidatingMutation([[QK.folderTemplates]], deleteFolderTemplate, 'Unable to delete the folder template.')
+}
 
 export function useApproverGroups(teamId: string | null, enabled = true) {
   return useQuery({ queryKey: [QK.approverGroups, teamId], queryFn: () => listApproverGroups(teamId), enabled })
@@ -267,6 +278,14 @@ export function useApprovalRules(scope: RuleScope, id: string | null, enabled = 
     queryKey: [QK.approvalRules, scope, id],
     queryFn: () => getApprovalRules(scope, id as string),
     enabled: enabled && !!id,
+  })
+}
+
+export function useApprovalRuleOptions(teamId: string | null, clientId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: [QK.approvalRules, 'new', teamId, clientId],
+    queryFn: () => getApprovalRuleOptions(teamId, clientId),
+    enabled,
   })
 }
 

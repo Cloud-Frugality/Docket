@@ -1,12 +1,10 @@
 import { useId, useState } from 'react'
-import type { CardFold } from '@/hooks/use-card-density'
 import type { PendingDocument } from '@/components/shared/documents-field'
 import { notifyError } from '@/lib/notify'
 import { DateRangeField } from '@/components/shared/date-fields'
-import { Briefcase, CalendarRange, CirclePlus, Paperclip, ShieldCheck } from 'lucide-react'
+import { Briefcase, CalendarRange, Paperclip, ShieldCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { AddCardSlot, EngagementCardSkeleton } from '@/components/shared/card-skeletons'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { SheetFooter } from '@/components/ui/sheet'
@@ -27,13 +25,12 @@ import {
 import { CAL_END, CAL_START } from '@/components/shared/pricing-grid'
 import { FilterField } from '@/components/shared/filter-drawer'
 import { EngagementDocuments } from '@/components/engagements/engagement-documents'
-import { ApprovalRulesEditor } from '@/components/approval/approval-rules-editor'
+import { ApprovalRulesEditor, type PendingRule } from '@/components/approval/approval-rules-editor'
 import { COUNTRIES, ENGAGEMENT_STATUSES, ENGAGEMENT_STATUS_LABELS, type EngagementStatus } from '@/lib/constants'
-import { PANEL_BUTTON_PRIMARY } from '@/lib/ui-classes'
 import { useCreateEngagement, useUpdateEngagement, useUploadEngagementDocument } from '@/hooks/use-engagements'
 import { useClientEntities, useClients } from '@/hooks/use-clients'
 import { isOffered } from '@/lib/list-links'
-import { useEngagementTypes, useOurEntities } from '@/hooks/use-teams'
+import { useEngagementTypes, useOurEntities, useSetApprovalRule } from '@/hooks/use-teams'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useOrgLocale } from '@/hooks/use-org-locale'
 import { ALL_TEAMS, useCurrentTeam } from '@/context/team-context'
@@ -189,12 +186,15 @@ export function EngagementDialog({
 
   // Files dropped before the engagement exists. They upload once the save returns an id.
   const [pendingDocuments, setPendingDocuments] = useState<PendingDocument[]>([])
+  // Approval rules picked before the engagement exists, saved the same way.
+  const [pendingRules, setPendingRules] = useState<PendingRule[]>([])
+  const setRule = useSetApprovalRule()
 
   const [page, setPage] = useState<SectionKey>('details')
   const shown = SECTIONS.find((s) => s.key === page)!
   // What the drawer holds, and what it held as it opened, to tell whether
   // anything has changed.
-  const current = [form, pickedClientId, pendingDocuments.map((p) => p.file.name)]
+  const current = [form, pickedClientId, pendingDocuments.map((p) => p.file.name), pendingRules]
   const [initial, setInitial] = useState('')
   const dirty = JSON.stringify(current) !== initial
 
@@ -202,9 +202,10 @@ export function EngagementDialog({
     const start = formOf(engagement, defaultTeamId)
     const opened = { ...start, country: locale.lockCountry || !engagement ? startCountry(start.teamId) : start.country }
     setForm(opened)
-    setInitial(JSON.stringify([opened, '', []]))
+    setInitial(JSON.stringify([opened, '', [], []]))
     setPickedClientId('')
     setPendingDocuments([])
+    setPendingRules([])
     setAttempted(false)
     setPage('details')
   }, !loading)
@@ -230,6 +231,16 @@ export function EngagementDialog({
       setPendingDocuments([])
     } catch {
       // useUploadEngagementDocument already toasts the reason.
+    }
+  }
+
+  // Like the files: a rule that fails doesn't undo the save, and can be set again.
+  async function savePendingRules(id: string) {
+    try {
+      for (const rule of pendingRules) await setRule.mutateAsync({ scope: 'engagement', id, ...rule })
+      setPendingRules([])
+    } catch {
+      // useSetApprovalRule already reports the reason.
     }
   }
 
@@ -268,7 +279,10 @@ export function EngagementDialog({
         await attachPending(engagement.id)
       } else {
         const created = await createEngagement.mutateAsync(input)
-        if (created.engagementId) await attachPending(created.engagementId)
+        if (created.engagementId) {
+          await attachPending(created.engagementId)
+          await savePendingRules(created.engagementId)
+        }
         onCreated?.(created.engagementId ?? null)
       }
       onOpenChange(false)
@@ -361,13 +375,15 @@ export function EngagementDialog({
         )}
 
         <FormSection label={tr('Engagement Details')} />
-        {pickClient && (
+        {/* Asked for when there is no client yet; fixed when it was opened from one. */}
+        {!engagement && (
           <div className="col-span-2">
             <SelectField
               label={tr('Client')}
               required
               placeholder={tr('Select Client')}
-              value={pickedClientId}
+              value={targetClientId}
+              disabled={!pickClient}
               invalid={clientInvalid}
               options={clientOptions}
               onChange={(v) => {
@@ -415,9 +431,11 @@ export function EngagementDialog({
               ? [...teamOptions, { value: engagement.teamId, label: engagement.teamName }]
               : teamOptions
           }
-          onChange={(v) =>
+          onChange={(v) => {
             patch({ teamId: v, ...(!engagement && form.country === startCountry(form.teamId) ? { country: startCountry(v) } : {}) })
-          }
+            // Another team has other approver groups, so rules picked for the last one go.
+            setPendingRules([])
+          }}
         />
         <SelectField label="Type" required placeholder="Select Type" value={form.typeId} invalid={typeInvalid} options={typeOptions} onChange={(v) => patch({ typeId: v })} />
         <SelectField label="Country" required placeholder="Select Country" value={form.country} invalid={countryInvalid} disabled={locale.lockCountry} options={COUNTRY_OPTIONS} onChange={(v) => patch({ country: v })} contentClassName="max-h-48" />
@@ -473,8 +491,16 @@ export function EngagementDialog({
             <div className="col-span-2">
               <ApprovalRulesEditor scope="engagement" id={engagement.id} open={open} />
             </div>
+          ) : form.teamId ? (
+            <div className="col-span-2">
+              <ApprovalRulesEditor
+                scope="engagement"
+                open={open}
+                pending={{ rules: pendingRules, onChange: setPendingRules, teamId: form.teamId, clientId: targetClientId || null }}
+              />
+            </div>
           ) : (
-            <p className="col-span-2 text-helper text-muted-foreground">{tr('Approval rules can be set once the engagement is saved.')}</p>
+            <p className="col-span-2 text-helper text-muted-foreground">Pick the owning team on Details first. Its approver groups are offered here.</p>
           ))}
         {page === 'attachments' && (
           <EngagementDocuments
@@ -488,42 +514,5 @@ export function EngagementDialog({
       </div>
 
     </AppSheet>
-  )
-}
-
-export function CreateEngagementDialog({
-  clientId,
-  onCreated,
-  asCard = false,
-  cardFold = 'full',
-}: {
-  /** Null on the All Engagements page: the drawer asks for the client. */
-  clientId: string | null
-  onCreated?: (engagementId: string | null) => void
-  asCard?: boolean
-  /** The add slot folds with the cards beside it. */
-  cardFold?: CardFold
-}) {
-  // Each instance keeps its own open state, which is simpler than lifting it
-  // into the route for the two triggers.
-  const [open, setOpen] = useState(false)
-
-  return (
-    <>
-      {asCard ? (
-        <AddCardSlot
-          label={tr('New engagement')}
-          onClick={() => setOpen(true)}
-          transitionName={clientId === null ? 'add-card-slot' : undefined}
-          render={() => <EngagementCardSkeleton withClient={clientId === null} fold={cardFold} />}
-        />
-      ) : (
-        <Button size="sm" className={PANEL_BUTTON_PRIMARY} onClick={() => setOpen(true)}>
-          <CirclePlus size={14} />
-          {tr('New Engagement')}
-        </Button>
-      )}
-      <EngagementDialog open={open} onOpenChange={setOpen} clientId={clientId} onCreated={onCreated} />
-    </>
   )
 }

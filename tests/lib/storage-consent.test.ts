@@ -49,7 +49,7 @@ describe('storage consent (BUG-02)', () => {
     expect(stray).toEqual([])
     // The scan really is finding the keys, not passing on an empty set.
     expect(found.has('stencil-current-team')).toBe(true)
-    expect(found.has('stencil-clients-search')).toBe(true)
+    expect(found.has('stencil-documents-search')).toBe(true)
   })
 
   it('declining clears preference keys from both stores and leaves essential ones', () => {

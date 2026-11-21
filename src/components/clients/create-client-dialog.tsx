@@ -1,10 +1,9 @@
 import { useId, useState } from 'react'
 import type { PendingDocument } from '@/components/shared/documents-field'
 import { notifyError } from '@/lib/notify'
-import { Building2, CirclePlus, Paperclip, Scale, ShieldCheck } from 'lucide-react'
+import { Building2, Paperclip, Scale, ShieldCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { AddCardSlot, ClientCardSkeleton } from '@/components/shared/card-skeletons'
 import { Input } from '@/components/ui/input'
 import { SheetFooter } from '@/components/ui/sheet'
 import { AppSheet } from '@/components/shared/app-sheet'
@@ -24,13 +23,13 @@ import {
 import { FilterField } from '@/components/shared/filter-drawer'
 import { COUNTRIES, INDUSTRIES } from '@/lib/constants'
 import { EMAIL_RE } from '@/lib/email'
-import { PANEL_BUTTON_PRIMARY } from '@/lib/ui-classes'
 import { useClientEntities, useCreateClient, useSaveClientEntity, useUpdateClient, useUploadClientDocument } from '@/hooks/use-clients'
 import { EntityList } from '@/components/legal-entities/entity-list'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useOrgLocale } from '@/hooks/use-org-locale'
 import { ClientDocuments } from '@/components/clients/client-documents'
-import { ApprovalRulesEditor } from '@/components/approval/approval-rules-editor'
+import { ApprovalRulesEditor, type PendingRule } from '@/components/approval/approval-rules-editor'
+import { useSetApprovalRule } from '@/hooks/use-teams'
 import type { Client } from '@/types/entities'
 import { tr } from '@/lib/terms'
 
@@ -101,12 +100,15 @@ export function ClientDialog({
   const formId = useId()
   // Files picked before the client exists. They upload once the save returns an id.
   const [pendingDocuments, setPendingDocuments] = useState<PendingDocument[]>([])
+  // Approval rules picked before the client exists, saved the same way.
+  const [pendingRules, setPendingRules] = useState<PendingRule[]>([])
+  const setRule = useSetApprovalRule()
 
   const [page, setPage] = useState<SectionKey>('details')
   const shown = SECTIONS.find((s) => s.key === page)!
   // What the drawer holds, and what it held as it opened, to tell whether
   // anything has changed.
-  const current = [form, pendingDocuments.map((p) => p.file.name)]
+  const current = [form, pendingDocuments.map((p) => p.file.name), pendingRules]
   const [initial, setInitial] = useState('')
   const dirty = JSON.stringify(current) !== initial
 
@@ -114,8 +116,9 @@ export function ClientDialog({
     const start = formOf(client)
     const opened = { ...start, countryCode: locale.lockCountry || !client ? locale.defaultCountryCode : start.countryCode }
     setForm(opened)
-    setInitial(JSON.stringify([opened, []]))
+    setInitial(JSON.stringify([opened, [], []]))
     setPendingDocuments([])
+    setPendingRules([])
     setAttempted(false)
     setPage('details')
   })
@@ -140,6 +143,16 @@ export function ClientDialog({
       setPendingDocuments([])
     } catch {
       // useUploadClientDocument already toasts the reason.
+    }
+  }
+
+  // Like the files: a rule that fails doesn't undo the save, and can be set again.
+  async function savePendingRules(id: string) {
+    try {
+      for (const rule of pendingRules) await setRule.mutateAsync({ scope: 'client', id, ...rule })
+      setPendingRules([])
+    } catch {
+      // useSetApprovalRule already reports the reason.
     }
   }
 
@@ -170,6 +183,7 @@ export function ClientDialog({
         // By id, not a name lookup, which gets clients with similar names wrong.
         if (created.id) {
           await attachPending(created.id)
+          await savePendingRules(created.id)
           onCreated?.(created.id)
         }
       }
@@ -309,7 +323,13 @@ export function ClientDialog({
               <ApprovalRulesEditor scope="client" id={client.id} open={open} />
             </div>
           ) : (
-            <p className="col-span-2 text-helper text-muted-foreground">{tr('Approval rules can be set once the client is saved.')}</p>
+            <div className="col-span-2">
+              <ApprovalRulesEditor
+                scope="client"
+                open={open}
+                pending={{ rules: pendingRules, onChange: setPendingRules, teamId: null, clientId: null }}
+              />
+            </div>
           ))}
         {page === 'attachments' && (
           <ClientDocuments
@@ -339,34 +359,5 @@ function ClientEntities({ clientId, clientName, readOnly }: { clientId: string; 
       onSave={(input) => save.mutateAsync({ clientId, input })}
       saving={save.isPending}
     />
-  )
-}
-
-export function CreateClientDialog({
-  asCard = false,
-  disabled = false,
-}: {
-  asCard?: boolean
-  /** Greys the toolbar button while the same button shows in the centred prompt. */
-  disabled?: boolean
-}) {
-  // Each instance keeps its own open state, which is simpler than lifting it
-  // into the route for the two triggers.
-  const [open, setOpen] = useState(false)
-  const { can } = usePermissions()
-  if (!can('Clients', 'write')) return null
-
-  return (
-    <>
-      {asCard ? (
-        <AddCardSlot label={tr('New client')} onClick={() => setOpen(true)} render={() => <ClientCardSkeleton />} />
-      ) : (
-        <Button size="sm" className={PANEL_BUTTON_PRIMARY} disabled={disabled} onClick={() => setOpen(true)}>
-          <CirclePlus size={14} />
-          {tr('New Client')}
-        </Button>
-      )}
-      <ClientDialog open={open} onOpenChange={setOpen} />
-    </>
   )
 }

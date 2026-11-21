@@ -138,7 +138,7 @@ export function AppSheet({
       >
         <SheetHeader className="flex-row items-center justify-between gap-2 border-b border-border px-5 py-4.5">
           <div className="min-w-0">
-            <SheetTitle className="text-label font-normal tracking-wide text-foreground">{title}</SheetTitle>
+            <SheetTitle className="font-small! text-label font-normal tracking-wide text-foreground">{title}</SheetTitle>
             {heldSubtitle && <p className="truncate text-helper text-muted-foreground">{heldSubtitle}</p>}
           </div>
           <div className="flex shrink-0 items-center gap-2">

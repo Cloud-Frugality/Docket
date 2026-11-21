@@ -20,10 +20,12 @@ const INVALIDATE: Record<string, string[]> = {
   // The two record tables the Documents page lists.
   engagement_documents: [QK.engagementDocuments, QK.documents, QK.documentFacets, QK.documentVersions, QK.fileApproval, QK.documentDashboard],
   client_documents: [QK.clientDocuments, QK.documents, QK.documentFacets, QK.documentVersions, QK.fileApproval, QK.documentDashboard],
+  document_folders: [QK.documentFolders],
   document_categories: [QK.documentCategories, QK.documentTypes],
   document_category_engagement_types: [QK.documentCategories, QK.documentTypes],
   document_category_business_units: [QK.documentCategories, QK.documentTypes],
   // Who a waiting file is with follows the groups, their members and the rules.
+  folder_templates: [QK.folderTemplates],
   approver_groups: [QK.approverGroups, QK.approvalRules, QK.fileApproval, QK.documentDashboard],
   approver_group_members: [QK.approverGroups, QK.fileApproval, QK.documentDashboard],
   approval_rules: [QK.approvalRules, QK.approverGroups, QK.fileApproval, QK.documentDashboard],

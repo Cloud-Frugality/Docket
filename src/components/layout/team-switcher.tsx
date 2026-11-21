@@ -66,7 +66,7 @@ export function TeamSwitcher({
               <span className={iconSlotClass}>
                 <UsersRound size={20} strokeWidth={iconStroke} className={iconClass} />
               </span>
-              <span className={cn(labelClass, 'flex w-[150px] items-center justify-between gap-2')}>
+              <span className={cn(labelClass, 'flex w-[124px] items-center justify-between gap-2')}>
                 <span className="truncate">{label}</span>
                 {!noChoice && <ChevronsUpDown size={14} strokeWidth={iconStroke} className="shrink-0" />}
               </span>

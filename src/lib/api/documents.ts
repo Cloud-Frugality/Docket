@@ -49,12 +49,16 @@ export interface RegisterDocument {
   version: number
   versionCount: number
   archivedAtUtc: string | null
+  /** Who removed it; null on a file that is not removed. */
+  archivedByDisplayName: string | null
   updatedAtUtc: string | null
   updatedByDisplayName: string | null
   approvalState: ApprovalState
   onHold: boolean
   /** The first day it may be deleted; null when its type has no retention. */
   retainUntil: string | null
+  /** The folder it is in; null when it sits directly on its record. */
+  folderId: string | null
 }
 
 /** One file's approval, hold and retention, and what the caller may do about them. */
@@ -110,11 +114,19 @@ export interface RegisterFilters {
   types: string[]
   statuses: string[]
   clientIds: string[]
+  /** The one client or engagement a folder stands for. */
+  recordIds?: string[]
+  /** Only the files in this folder. */
+  folderId?: string
   workTypes: string[]
+  /** Only files these people uploaded. */
+  uploaderIds?: string[]
   effective: EffectiveFilter
   approvalStates: string[]
   /** On hold, or still inside its retention period. */
   kept: boolean
+  /** The recycle bin: removed files, not the live ones. */
+  removed?: boolean
 }
 
 export function listDocumentRegister(filters: RegisterFilters, offset: number, limit: number) {
@@ -125,17 +137,26 @@ export function listDocumentRegister(filters: RegisterFilters, offset: number, l
     types: filters.types.join(',') || undefined,
     statuses: filters.statuses.join(',') || undefined,
     clientIds: filters.clientIds.join(',') || undefined,
+    recordIds: filters.recordIds?.join(',') || undefined,
+    folderId: filters.folderId || undefined,
     workTypes: filters.workTypes.join(',') || undefined,
+    uploaderIds: filters.uploaderIds?.join(',') || undefined,
     effective: filters.effective || undefined,
     approvalStates: filters.approvalStates.join(',') || undefined,
     kept: filters.kept ? 'true' : undefined,
+    removed: filters.removed ? 'true' : undefined,
     offset: String(offset),
     limit: String(limit),
   })
 }
 
 export function getDocumentFacets() {
-  return invokeQuery<{ clients: { id: string; name: string }[]; types: string[]; workTypes: string[] }>(FN, {
+  return invokeQuery<{
+    clients: { id: string; name: string }[]
+    types: string[]
+    workTypes: string[]
+    uploaders: { id: string; name: string }[]
+  }>(FN, {
     action: 'facets',
   })
 }
@@ -168,6 +189,34 @@ export function decideFile(input: { record: RegisterRecord; documentId: string; 
 
 export function setFileHold(input: { record: RegisterRecord; documentId: string; onHold: boolean }) {
   return invokeMutation<{ message: string }>(FN, 'set_hold', input)
+}
+
+/** A folder on a client or an engagement. The page nests them by parent. */
+export interface DocumentFolder {
+  id: string
+  parentId: string | null
+  name: string
+}
+
+export function listDocumentFolders(record: RegisterRecord, recordId: string) {
+  return invokeQuery<{ folders: DocumentFolder[] }>(FN, { action: 'folders', record, recordId }).then((r) => r.folders)
+}
+
+export function createDocumentFolder(input: { record: RegisterRecord; recordId: string; parentId: string | null; name: string }) {
+  return invokeMutation<{ message: string; id: string }>(FN, 'create_folder', input)
+}
+
+export function renameDocumentFolder(input: { folderId: string; name: string }) {
+  return invokeMutation<{ message: string }>(FN, 'rename_folder', input)
+}
+
+export function deleteDocumentFolder(folderId: string) {
+  return invokeMutation<{ message: string }>(FN, 'delete_folder', { folderId })
+}
+
+/** Into a folder of the file's own record, or with null back onto the record. */
+export function moveDocument(input: { record: RegisterRecord; documentId: string; folderId: string | null }) {
+  return invokeMutation<{ message: string }>(FN, 'move_document', input)
 }
 
 export function getDocumentDashboard() {
