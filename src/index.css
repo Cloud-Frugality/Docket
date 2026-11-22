@@ -320,15 +320,16 @@
   --card-foreground: #eaeaea;
   --footer: #222324; /* one step lighter than --card */
 
-  /* Darker than --card and even --background, not lighter. The bright edge
-     and shadow do the lifting, and on this palette a dark well under a bright
-     border separates better than another shade of grey. */
-  --surface-overlay: #141414;
-  --surface-overlay-edge: rgb(255 255 255 / 0.12);
-  --overlay-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+  /* A step lighter than --card, so a menu reads as sitting above the page
+     rather than sinking into it. Kept under --accent, which is the hover fill
+     of the rows inside. The edge and a deeper shadow do the rest. */
+  --surface-overlay: #1e1f21;
+  --surface-overlay-edge: rgb(255 255 255 / 0.16);
+  --overlay-shadow: 0 12px 32px rgb(0 0 0 / 0.65);
 
-  /* Matches --surface-overlay, so every Radix flyout lands on the right colour
-     even where it isn't styled by name. */
+  /* The ground of drawers and dialogs, which sit over a dimmed page and need
+     no lift. Menus and other small flyouts take --surface-overlay by name
+     (OVERLAY_SURFACE), which is lighter so they stand off whatever is under them. */
   --popover: #141414;
   --popover-foreground: #f8fafc;
 

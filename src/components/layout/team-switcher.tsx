@@ -61,12 +61,13 @@ export function TeamSwitcher({
               // A mouse click leaves focus on the trigger, which would bring
               // its tooltip back once the menu closes.
               onPointerUp={(e: MouseEvent<HTMLButtonElement>) => e.currentTarget.blur()}
-              className={cn(rowClass, 'w-full transition-all duration-150 disabled:opacity-50', expanded && 'pl-2')}
+              // Outlined like a field, so it reads as something to pick from.
+              className={cn(rowClass, 'w-full border border-input hover:border-input-hover disabled:opacity-50')}
             >
               <span className={iconSlotClass}>
                 <UsersRound size={20} strokeWidth={iconStroke} className={iconClass} />
               </span>
-              <span className={cn(labelClass, 'flex w-[124px] items-center justify-between gap-2')}>
+              <span className={cn(labelClass, 'flex w-[141px] items-center justify-between gap-2')}>
                 <span className="truncate">{label}</span>
                 {!noChoice && <ChevronsUpDown size={14} strokeWidth={iconStroke} className="shrink-0" />}
               </span>

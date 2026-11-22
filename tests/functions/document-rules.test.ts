@@ -46,6 +46,7 @@ describe('parseDocumentMetadata', () => {
         effectiveFrom: '2026-01-01',
         effectiveTo: '2026-12-31',
         note: null,
+        custom: {},
       },
     })
   })

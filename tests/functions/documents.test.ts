@@ -1,15 +1,11 @@
 import { describe, expect, it } from 'vitest'
-// The REAL server module: _shared/documents.ts has no imports, so there is no
-// pinned copy to drift (same arrangement as validation.ts).
-import {
-  ALLOWED_DOCUMENT_TYPES,
-  MAX_DOCUMENT_BYTES,
-  documentStoragePath,
-  safeFileName,
-  validateDocument,
-} from '../../supabase/functions/_shared/documents.ts'
+// The REAL server module: _shared/documents.ts touches no database, so there
+// is no pinned copy to drift (same arrangement as validation.ts).
+import { documentStoragePath, safeFileName, validateDocument } from '../../supabase/functions/_shared/documents.ts'
+import { DEFAULT_UPLOAD_MAX_MB } from '../../supabase/functions/_shared/upload-rules.ts'
 
 const PDF = 'application/pdf'
+const MAX_DOCUMENT_BYTES = DEFAULT_UPLOAD_MAX_MB * 1024 * 1024
 
 describe('safeFileName', () => {
   it('keeps an ordinary name intact', () => {
@@ -62,25 +58,37 @@ describe('validateDocument', () => {
     expect(validateDocument(ok)).toBeNull()
   })
 
-  it('accepts every type on the allowlist', () => {
-    for (const contentType of ALLOWED_DOCUMENT_TYPES) {
-      expect(validateDocument({ ...ok, contentType })).toBeNull()
-    }
+  it('accepts every kind allowed by default', () => {
+    const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    expect(validateDocument({ ...ok, fileName: 'Scope.docx', contentType: DOCX })).toBeNull()
+    expect(validateDocument({ ...ok, fileName: 'Rates.XLS', contentType: 'application/vnd.ms-excel' })).toBeNull()
   })
 
-  it('refuses a type that is not on it', () => {
+  it('follows what the organisation allows, in kind and in size', () => {
+    const rules = { types: ['pdf', 'image', 'drawio'], maxMb: 5 }
+    expect(validateDocument({ ...ok, fileName: 'site.png', contentType: 'image/png' }, rules)).toBeNull()
+    expect(validateDocument({ ...ok, fileName: 'network.drawio', contentType: 'application/vnd.jgraph.mxfile' }, rules)).toBeNull()
+    expect(validateDocument({ ...ok, fileName: 'scope.doc', contentType: 'application/msword' }, rules)).toMatch(/PDF, Draw.io or Images/)
+    expect(validateDocument({ ...ok, sizeBytes: 5 * 1024 * 1024 + 1 }, rules)).toMatch(/5MB limit/)
+    expect(validateDocument({ ...ok, sizeBytes: 5 * 1024 * 1024 }, rules)).toBeNull()
+  })
+
+  it('reads the kind from the name, so a file cannot pass as another kind', () => {
+    // A program called a PDF, and a PDF name carrying another content type.
+    expect(validateDocument({ ...ok, fileName: 'setup.exe', contentType: PDF })).toMatch(/not supported/)
     expect(validateDocument({ ...ok, contentType: 'application/x-msdownload' })).toMatch(/not supported/)
-    expect(validateDocument({ ...ok, contentType: 'text/html' })).toMatch(/not supported/)
+    expect(validateDocument({ ...ok, fileName: 'page.html', contentType: 'text/html' })).toMatch(/not supported/)
+    expect(validateDocument({ ...ok, fileName: 'Contract', contentType: PDF })).toMatch(/not supported/)
   })
 
-  it('is documents only: no loose text, CSV or images', () => {
-    for (const contentType of ['text/plain', 'text/csv', 'image/png', 'image/jpeg']) {
-      expect(validateDocument({ ...ok, contentType })).toMatch(/not supported/)
+  it('is documents only until more is allowed: no loose text, CSV or images', () => {
+    for (const [fileName, contentType] of [['a.txt', 'text/plain'], ['a.csv', 'text/csv'], ['a.png', 'image/png'], ['a.jpg', 'image/jpeg']]) {
+      expect(validateDocument({ ...ok, fileName, contentType })).toMatch(/not supported/)
     }
   })
 
   it('names what IS allowed, so the refusal is actionable', () => {
-    expect(validateDocument({ ...ok, contentType: 'image/png' })).toMatch(/PDF, Word or Excel/)
+    expect(validateDocument({ ...ok, fileName: 'a.png', contentType: 'image/png' })).toMatch(/PDF, Word or Excel/)
   })
 
   it('refuses an empty or missing name', () => {

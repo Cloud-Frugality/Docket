@@ -10,7 +10,13 @@ export const QK = {
   documents: 'documents',
   documentFacets: 'document-facets',
   documentVersions: 'document-versions',
+  documentHistory: 'document-history',
+  documentAccess: 'document-access',
   documentFolders: 'document-folders',
+  // The record of files destroyed at the end of their retention.
+  documentDisposals: 'document-disposals',
+  // Where the caller may move a file to.
+  moveTargets: 'move-targets',
   // One file's approval, hold and retention, and Home's lists and counts.
   fileApproval: 'file-approval',
   documentDashboard: 'document-dashboard',

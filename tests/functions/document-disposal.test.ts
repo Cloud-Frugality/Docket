@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest'
+import { disposalRefusal, extensionRefusal } from '../../supabase/functions/_shared/document-disposal.ts'
+
+const TODAY = '2026-11-22'
+const due = { archived: false, isLatest: true, onHold: false, retainUntil: '2026-11-01' }
+
+describe('disposalRefusal', () => {
+  it('lets a file past its retention go', () => {
+    expect(disposalRefusal(due, [], TODAY)).toBeNull()
+    expect(disposalRefusal(due, [{ onHold: false, retainUntil: null }, { onHold: false, retainUntil: '2025-01-01' }], TODAY)).toBeNull()
+  })
+
+  it('refuses a file still inside its retention', () => {
+    expect(disposalRefusal({ ...due, retainUntil: '2027-01-01' }, [], TODAY)).toContain('2027-01-01')
+  })
+
+  it('refuses when an older version is still retained or on hold', () => {
+    expect(disposalRefusal(due, [{ onHold: false, retainUntil: '2028-05-05' }], TODAY)).toContain('2028-05-05')
+    expect(disposalRefusal(due, [{ onHold: true, retainUntil: null }], TODAY)).toContain('on hold')
+  })
+
+  it('refuses a file on hold, removed, never retained, or not the latest version', () => {
+    expect(disposalRefusal({ ...due, onHold: true }, [], TODAY)).toContain('on hold')
+    expect(disposalRefusal({ ...due, archived: true }, [], TODAY)).toContain('Recycle Bin')
+    expect(disposalRefusal({ ...due, retainUntil: null }, [], TODAY)).toContain('no retention')
+    expect(disposalRefusal({ ...due, isLatest: false }, [], TODAY)).toContain('latest version')
+  })
+})
+
+describe('extensionRefusal', () => {
+  const file = { archived: false, retainUntil: '2026-11-01' }
+
+  it('takes a later day that is after today', () => {
+    expect(extensionRefusal(file, '2027-11-01', TODAY)).toBeNull()
+  })
+
+  it('refuses today, a day gone by, or a day no later than it has', () => {
+    expect(extensionRefusal(file, TODAY, TODAY)).not.toBeNull()
+    expect(extensionRefusal(file, '2026-10-01', TODAY)).not.toBeNull()
+    expect(extensionRefusal({ archived: false, retainUntil: '2030-01-01' }, '2029-01-01', TODAY)).toContain('longer')
+  })
+
+  it('refuses something that is not a date', () => {
+    expect(extensionRefusal(file, 'soon', TODAY)).not.toBeNull()
+    expect(extensionRefusal(file, undefined, TODAY)).not.toBeNull()
+  })
+
+  it('refuses a removed file, or one never retained', () => {
+    expect(extensionRefusal({ archived: true, retainUntil: '2026-11-01' }, '2027-11-01', TODAY)).not.toBeNull()
+    expect(extensionRefusal({ archived: false, retainUntil: null }, '2027-11-01', TODAY)).not.toBeNull()
+  })
+})

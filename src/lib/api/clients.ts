@@ -57,6 +57,7 @@ export function uploadClientDocument(input: { clientId: string; file: File } & D
   return uploadDocument(FN, 'client-documents', 'clientId', input.clientId, input.file, {
     metadata: input.metadata,
     versionOf: input.versionOf,
+    folderId: input.folderId,
   })
 }
 

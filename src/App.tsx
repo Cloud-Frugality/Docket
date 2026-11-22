@@ -70,6 +70,7 @@ function lazyRoute<T extends { default: ComponentType }>(factory: () => Promise<
 const AppShell = lazyRoute(() => import('@/components/layout/app-shell').then((m) => ({ default: m.AppShell })))
 const DocumentsRoute = lazyRoute(() => import('@/routes/documents'))
 const RecycleBinRoute = lazyRoute(() => import('@/routes/recycle-bin'))
+const RetentionRoute = lazyRoute(() => import('@/routes/retention'))
 const PeopleRoute = lazyRoute(() => import('@/routes/people'))
 const HomeRoute = lazyRoute(() => import('@/routes/home'))
 // Dev builds only: the constant folds away and the chunk never ships.
@@ -101,6 +102,7 @@ export default function App() {
             <Route element={<RequirePermission entity="Documents" />}>
               <Route path="/documents" element={<DocumentsRoute />} />
               <Route path="/recycle-bin" element={<RecycleBinRoute />} />
+              <Route path="/retention" element={<RetentionRoute />} />
             </Route>
             {/* Users and teams share a page. Everyone reads the teams they are
                 in; the users on it need Users read, which the page checks. */}

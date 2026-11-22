@@ -16,6 +16,8 @@ import { PanelHeading } from '@/components/settings/panel-heading'
 import { COUNTRIES, CURRENCIES, DATE_FORMATS, TIME_ZONES } from '@/lib/constants'
 import { countryName } from '@/lib/format'
 import { DEFAULT_TERMS, MAX_TERM, type Terms } from '@/lib/terms'
+import { DEFAULT_UPLOAD_MAX_MB, DEFAULT_UPLOAD_TYPES, UPLOAD_FILE_TYPES, UPLOAD_MAX_MB_CEILING, UPLOAD_MAX_MB_CHOICES } from '@/lib/upload-rules'
+import { FilterMultiSelect } from '@/components/reports/chart-scaffolding'
 import { TAG } from '@/lib/ui-classes'
 import type { LocaleDrift, ModuleDrift } from '@/lib/api/teams'
 import { useGlobalAdmins, useLocaleDriftCheck, useModuleDriftCheck, useTeamsOverview, useUpdateOrganisation } from '@/hooks/use-teams'
@@ -37,6 +39,7 @@ const BIN_OPTIONS = [
   { value: BIN_NEVER, label: 'Never (Until Deleted by Hand)' },
   ...[30, 60, 90, 180, 365].map((days) => ({ value: String(days), label: `${days} Days` })),
 ]
+const UPLOAD_TYPE_OPTIONS = UPLOAD_FILE_TYPES.map((t) => ({ value: t.key, label: t.label }))
 const TIME_ZONE_OPTIONS = TIME_ZONES.map((z) => ({ value: z, label: z.replace(/_/g, ' ') }))
 // Each format shown as the date it would print.
 const DATE_FORMAT_OPTIONS = DATE_FORMATS.map((f) => ({ value: f, label: format(new Date(2026, 9, 31), f) }))
@@ -63,6 +66,8 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
   const [engagementsEnabled, setEngagementsEnabled] = useState(true)
   const [allowSelfApproval, setAllowSelfApproval] = useState(false)
   const [binDays, setBinDays] = useState(BIN_NEVER)
+  const [uploadTypes, setUploadTypes] = useState<string[]>(DEFAULT_UPLOAD_TYPES)
+  const [uploadMaxMb, setUploadMaxMb] = useState(DEFAULT_UPLOAD_MAX_MB)
   const [terms, setTerms] = useState<Terms>(DEFAULT_TERMS)
   const [attempted, setAttempted] = useState(false)
   const [page, setPage] = useState<Page>('details')
@@ -84,6 +89,8 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
     setEngagementsEnabled(organisation?.engagementsEnabled ?? true)
     setAllowSelfApproval(organisation?.allowSelfApproval ?? false)
     setBinDays(organisation?.binRetentionDays ? String(organisation.binRetentionDays) : BIN_NEVER)
+    setUploadTypes(organisation?.uploadTypes ?? DEFAULT_UPLOAD_TYPES)
+    setUploadMaxMb(organisation?.uploadMaxMb ?? DEFAULT_UPLOAD_MAX_MB)
     setTerms(organisation?.terms ?? DEFAULT_TERMS)
     setAttempted(false)
   }
@@ -107,6 +114,9 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
       engagementsEnabled !== organisation.engagementsEnabled ||
       allowSelfApproval !== organisation.allowSelfApproval ||
       binDays !== (organisation.binRetentionDays ? String(organisation.binRetentionDays) : BIN_NEVER) ||
+      uploadMaxMb !== organisation.uploadMaxMb ||
+      uploadTypes.length !== organisation.uploadTypes.length ||
+      uploadTypes.some((t) => !organisation.uploadTypes.includes(t)) ||
       JSON.stringify(terms) !== JSON.stringify(organisation.terms))
 
   const nameInvalid = attempted && !name.trim()
@@ -138,7 +148,7 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
   async function save(confirmed: 'none' | 'hides' | 'all' = 'none') {
     setAttempted(true)
     // A blocked save opens the page with the field to fix.
-    if (!name.trim()) return setPage('details')
+    if (!name.trim() || uploadTypes.length === 0) return setPage('details')
     if (termsMissing) return setPage('records')
     try {
       if ((clientsGoOff || engagementsGoOff) && confirmed === 'none') {
@@ -172,6 +182,8 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
         engagementsEnabled,
         allowSelfApproval,
         binRetentionDays: binDays === BIN_NEVER ? null : Number(binDays),
+        uploadTypes,
+        uploadMaxMb,
         terms,
       })
       setAttempted(false)
@@ -257,6 +269,29 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
         />
         <p className="col-span-2 text-helper text-muted-foreground">
           How long a removed file can still be restored. After that it is deleted for good. A file on hold or still in its retention period is kept.
+        </p>
+
+        <FormSection label="File Uploads" />
+        <FilterMultiSelect
+          label="File Types Allowed"
+          required
+          values={uploadTypes}
+          onChange={setUploadTypes}
+          options={UPLOAD_TYPE_OPTIONS}
+          allLabel="Select File Types"
+          invalid={attempted && uploadTypes.length === 0}
+        />
+        <SelectField
+          label="Largest File"
+          value={String(uploadMaxMb)}
+          // What is saved stays on offer even if it is not one of the usual choices.
+          options={(UPLOAD_MAX_MB_CHOICES.includes(uploadMaxMb) ? UPLOAD_MAX_MB_CHOICES : [...UPLOAD_MAX_MB_CHOICES, uploadMaxMb].sort((a, b) => a - b)).map(
+            (mb) => ({ value: String(mb), label: `${mb}MB` }),
+          )}
+          onChange={(v) => setUploadMaxMb(Number(v))}
+        />
+        <p className="col-span-2 text-helper text-muted-foreground">
+          {`What anyone may upload, to a client, an engagement or a feature request. ${UPLOAD_MAX_MB_CEILING}MB is the most a file can ever be. Files already stored stay.`}
         </p>
 
         <FormSection label="Global Admins" />

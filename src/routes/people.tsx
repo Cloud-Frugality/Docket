@@ -14,6 +14,7 @@ import {
 import { notifyError } from '@/lib/notify'
 import { cn } from '@/lib/utils'
 import { Spinner } from '@/components/ui/spinner'
+import { PageLoading } from '@/components/shared/page-loading'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { EmptyState } from '@/components/shared/empty-state'
 import { Ribbon, RibbonButton, RibbonGroup } from '@/components/shared/ribbon'
@@ -175,6 +176,9 @@ export default function PeopleRoute() {
     ...(isGlobalAdmin ? [action(Plus, 'New Team', () => setCreatingTeam(true))] : []),
   ]
   const columns = team ? 7 : 6
+
+  // The first load is one wait: the teams and the users arrive together.
+  if (overview.isLoading || (mayReadUsers && people.isLoading)) return <PageLoading />
 
   return (
     // -m-6 cancels the shell's padding so the page runs to its edges.

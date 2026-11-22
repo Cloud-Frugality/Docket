@@ -35,6 +35,69 @@ export interface DocumentMetadata {
   effectiveFrom: string | null
   effectiveTo: string | null
   note: string | null
+  /** Its answers to its category's own fields, by field key. */
+  custom: Record<string, string>
+}
+
+// The fields a document category asks for. Mirrored in
+// _shared/document-fields.ts and drift-tested.
+export const FIELD_TYPES = ['text', 'number', 'date', 'choice'] as const
+export type FieldType = (typeof FIELD_TYPES)[number]
+export const FIELD_TYPE_LABELS: Record<FieldType, string> = { text: 'Text', number: 'Number', date: 'Date', choice: 'Choice' }
+export const MAX_CATEGORY_FIELDS = 12
+export const MAX_FIELD_LABEL = 60
+export const MAX_FIELD_VALUE = 200
+
+/** One field of a category. `key` is what a file's answer is stored under, so it never changes. */
+export interface CategoryField {
+  key: string
+  label: string
+  type: FieldType
+  /** What a choice field offers; empty on the other types. */
+  options: string[]
+  required: boolean
+}
+
+// What a file's history records, and how each line reads before the person's
+// name. Mirrored in _shared/document-events.ts and drift-tested.
+export const DOCUMENT_EVENTS = [
+  'uploaded',
+  'version_added',
+  'opened',
+  'details_changed',
+  'moved',
+  'submitted',
+  'approval_recorded',
+  'approved',
+  'sent_back',
+  'hold_set',
+  'hold_lifted',
+  'access_changed',
+  'removed',
+  'restored',
+  'deleted',
+  'retention_extended',
+  'disposed',
+] as const
+export type DocumentEvent = (typeof DOCUMENT_EVENTS)[number]
+export const DOCUMENT_EVENT_LABELS: Record<DocumentEvent, string> = {
+  uploaded: 'Uploaded',
+  version_added: 'New version added',
+  opened: 'Opened',
+  details_changed: 'Details changed',
+  moved: 'Moved',
+  submitted: 'Sent for approval',
+  approval_recorded: 'Approval given',
+  approved: 'Approved',
+  sent_back: 'Sent back',
+  hold_set: 'Put on hold',
+  hold_lifted: 'Hold lifted',
+  access_changed: 'Access changed',
+  removed: 'Removed',
+  restored: 'Restored',
+  deleted: 'Deleted for good',
+  retention_extended: 'Retention extended',
+  disposed: 'Disposed of at the end of retention',
 }
 
 /** How the record reads in the register and its filters. */

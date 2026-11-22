@@ -138,6 +138,8 @@ export interface StoredDocument {
   effectiveFrom: string | null
   effectiveTo: string | null
   note: string | null
+  /** Its answers to its category's own fields; absent on a feature request's file. */
+  custom?: Record<string, string>
   familyId: string
   version: number
   archivedAtUtc: string | null

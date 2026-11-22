@@ -11,17 +11,15 @@ import {
   FIELD_INPUT,
   FIELD_INVALID_INPUT,
   NO_AUTOFILL,
-  SelectField,
   useResetOnOpen,
 } from '@/components/shared/dialog-form'
 import { cn } from '@/lib/utils'
 
 // Matches the server's limit.
 const MAX_FOLDER_NAME = 120
-// A select can't hold an empty value, so the record itself has a name.
-const TOP = 'top'
 
-function Footer({ formId, saving, label, onCancel }: { formId: string; saving: boolean; label: string; onCancel: () => void }) {
+/** Cancel and the drawer's one verb, which submits its form. */
+export function Footer({ formId, saving, label, onCancel }: { formId: string; saving: boolean; label: string; onCancel: () => void }) {
   return (
     <SheetFooter className="flex-row items-center justify-end gap-3 border-t border-border px-5 py-4">
       <Button type="button" variant="outline" className={cn(BUTTON_CANCEL, 'min-w-0 flex-1')} onClick={onCancel}>
@@ -94,66 +92,6 @@ export function FolderNameDrawer({
             onChange={(e) => setName(e.target.value)}
           />
         </FilterField>
-      </form>
-    </AppSheet>
-  )
-}
-
-/** Picks the folder a file moves to, among the folders of its own record. */
-export function MoveDocumentDrawer({
-  open,
-  onOpenChange,
-  fileName,
-  topLabel,
-  folders,
-  currentFolderId,
-  loading,
-  saving,
-  onMove,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  fileName: string
-  /** How the record itself reads in the list ("Core Banking Support"). */
-  topLabel: string
-  folders: { id: string; path: string }[]
-  currentFolderId: string | null
-  loading: boolean
-  saving: boolean
-  onMove: (folderId: string | null) => Promise<void>
-}) {
-  const formId = useId()
-  const [target, setTarget] = useState(TOP)
-  useResetOnOpen(open, () => setTarget(currentFolderId ?? TOP), !loading)
-
-  return (
-    <AppSheet
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Move"
-      subtitle={fileName}
-      width={420}
-      loading={loading}
-      unsavedValue={target}
-      footer={<Footer formId={formId} saving={saving} label="Move" onCancel={() => onOpenChange(false)} />}
-    >
-      <form
-        id={formId}
-        className="flex min-h-0 flex-1 flex-col gap-4 px-5 py-5"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void onMove(target === TOP ? null : target)
-        }}
-      >
-        <SelectField
-          label="Move To"
-          required
-          value={target}
-          options={[{ value: TOP, label: `${topLabel} (no folder)` }, ...folders.map((f) => ({ value: f.id, label: f.path }))]}
-          contentClassName="max-h-60"
-          onChange={setTarget}
-        />
-        <p className="text-helper text-muted-foreground">A file moves with all of its versions, and stays on the record it was filed on.</p>
       </form>
     </AppSheet>
   )

@@ -4,10 +4,11 @@ import { cn } from '@/lib/utils'
 import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { EmptyState } from '@/components/shared/empty-state'
+import { PageLoading } from '@/components/shared/page-loading'
 import { Ribbon, RibbonButton, RibbonGroup } from '@/components/shared/ribbon'
 import { TABLE_EMPTY, TABLE_TD, TABLE_TH, TABLE_TR } from '@/components/shared/table-chrome'
 import { ColumnHeading, ColumnTextFilter } from '@/components/documents/column-filter'
-import { DocumentTree, type Place } from '@/components/documents/document-tree'
+import { DocumentTree, useTreeLoading, type Place } from '@/components/documents/document-tree'
 import { FileTypeIcon } from '@/components/documents/file-type-icon'
 import { useBinActions, useDocumentFacets, useDocumentRegister } from '@/hooks/use-documents'
 import { useTeamsOverview } from '@/hooks/use-teams'
@@ -27,6 +28,7 @@ const keyOf = (doc: Pick<RegisterDocument, 'record' | 'id'>) => `${doc.record}-$
  */
 export default function RecycleBinRoute() {
   const facets = useDocumentFacets()
+  const treeLoading = useTreeLoading()
   // How long the organisation keeps a removed file; null means until deleted by hand.
   const binDays = useTeamsOverview().data?.organisation.binRetentionDays ?? null
   const todayIso = localIsoDate()
@@ -82,6 +84,9 @@ export default function RecycleBinRoute() {
   const [purging, setPurging] = useState<RegisterDocument | null>(null)
   const lastPurging = useRef<RegisterDocument | null>(null)
   if (purging) lastPurging.current = purging
+
+  // The first load is one wait: the tree and the list arrive together.
+  if (query.isLoading || facets.isLoading || treeLoading) return <PageLoading />
 
   return (
     // -m-6 cancels the shell's padding so the page runs to its edges.

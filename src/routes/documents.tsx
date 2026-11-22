@@ -2,19 +2,27 @@ import { useEffect, useRef, useState } from 'react'
 import {
   BriefcaseBusiness,
   Building2,
+  CloudOff,
   Download,
   ExternalLink,
+  Files,
+  EyeOff,
   Folder,
+  FolderArchive,
   FolderInput,
+  FolderOpen,
   FolderPen,
   FolderPlus,
+  FolderTree,
   FolderX,
   History,
   Info,
   Lock,
   Plus,
   RotateCcw,
+  ScrollText,
   Send,
+  Share2,
   ShieldCheck,
   SlidersHorizontal,
   Tag,
@@ -24,21 +32,27 @@ import {
 } from 'lucide-react'
 import { notifyError } from '@/lib/notify'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Spinner } from '@/components/ui/spinner'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { EmptyState } from '@/components/shared/empty-state'
+import { PageLoading } from '@/components/shared/page-loading'
 import { CardFilterDrawer, FilterField, FilterSelect } from '@/components/shared/filter-drawer'
 import { FilterMultiSelect } from '@/components/reports/chart-scaffolding'
 import { FormSection, OVERLAY_SURFACE, ReadOnlyValue } from '@/components/shared/dialog-form'
 import { DocumentDetailsDrawer, type DocumentSection } from '@/components/shared/document-details-drawer'
-import { ACCEPTED_DOCUMENT_TYPES, acceptDocuments } from '@/components/shared/documents-field'
-import { Ribbon, RibbonButton, RibbonGroup } from '@/components/shared/ribbon'
+import { acceptDocuments } from '@/components/shared/documents-field'
+import { Ribbon, RIBBON_MENU, RIBBON_MENU_ITEM, RIBBON_MENU_OFFSET, RibbonButton, RibbonGroup, RibbonMenu } from '@/components/shared/ribbon'
 import { TABLE_EMPTY, TABLE_TD, TABLE_TH, TABLE_TR } from '@/components/shared/table-chrome'
-import { DocumentTree, folderPaths, placeKey, type Place, type TreeAction } from '@/components/documents/document-tree'
-import { FolderNameDrawer, MoveDocumentDrawer } from '@/components/documents/folder-drawers'
+import { DocumentTree, FILE_DRAG_TYPE, placeKey, type Place, type TreeAction } from '@/components/documents/document-tree'
+import { FolderNameDrawer } from '@/components/documents/folder-drawers'
+import { MoveDialog } from '@/components/documents/move-dialog'
 import { FileApprovalPanel } from '@/components/documents/file-approval-panel'
 import { FileTypeIcon } from '@/components/documents/file-type-icon'
+import { FileHistoryPanel } from '@/components/documents/file-history-panel'
+import { AccessPanel, FolderAccessDrawer } from '@/components/documents/access-panel'
 import { ColumnChoiceFilter, ColumnHeading, ColumnTextFilter } from '@/components/documents/column-filter'
 import { toOptions } from '@/components/clients/panel-shared'
 import { ClientDialog } from '@/components/clients/create-client-dialog'
@@ -46,6 +60,7 @@ import { EngagementDialog } from '@/components/engagements/create-engagement-dia
 import { useCurrentTeam } from '@/context/team-context'
 import { useClients, useUploadClientDocument } from '@/hooks/use-clients'
 import {
+  useApplyFolderTemplate,
   useDocumentFacets,
   useDocumentFolders,
   useDocumentRegister,
@@ -59,15 +74,28 @@ import { useDraftFilters } from '@/hooks/use-draft-filters'
 import { useAllEngagements, useUploadEngagementDocument } from '@/hooks/use-engagements'
 import { usePermissions } from '@/hooks/use-permissions'
 import { usePreferenceState } from '@/hooks/use-preference-state'
-import { getRegisterDocumentUrl, type EffectiveFilter, type RegisterDocument, type RegisterRecord } from '@/lib/api/documents'
+import {
+  getRegisterDocumentUrl,
+  listAllDocumentFolders,
+  listDocumentRegister,
+  type EffectiveFilter,
+  type RegisterDocument,
+  type RegisterRecord,
+} from '@/lib/api/documents'
+import { foldersUnder, MAX_ZIP_FILES, zipPaths, zipRefusal } from '@/lib/document-zip'
+import { readDropped } from '@/lib/dropped-files'
+import { uploadAccept, uploadHint, uploadRefusal } from '@/lib/upload-rules'
+import { useUploadRules } from '@/hooks/use-upload-rules'
 import { APPROVAL_STATES, APPROVAL_STATE_LABELS, DOCUMENT_RECORD_LABEL, DOCUMENT_STATUSES, type DocumentStatus } from '@/lib/document-types'
 import { fileFormat, fileSize } from '@/lib/file-format'
 import { formatDate, formatDateTime, localIsoDate } from '@/lib/format'
 import { tr } from '@/lib/terms'
-import { CHIP, CHIP_TONE } from '@/lib/ui-classes'
+import { CHIP, CHIP_TONE, PANEL_BUTTON_PRIMARY } from '@/lib/ui-classes'
 
 /** Files per server batch. */
 const BATCH = 40
+/** The most files one drop from the desktop adds, since each is listed for its category. */
+const MAX_DROP_FILES = 100
 
 const APPROVAL_OPTIONS = APPROVAL_STATES.map((s) => ({ value: s, label: APPROVAL_STATE_LABELS[s] }))
 const KEPT_OPTIONS = [{ value: 'true', label: 'On Hold or Retained' }]
@@ -107,21 +135,29 @@ const keyOf = (doc: Pick<RegisterDocument, 'record' | 'id'>) => `${doc.record}-$
  * made on them, and the files of the place picked on the right.
  */
 export default function DocumentsRoute() {
-  const { can } = usePermissions()
+  const { can, levelOf } = usePermissions()
   const mayEdit = can('Documents', 'write')
   // A file is added to or removed from a record by whoever may change that record.
   const mayChange = (record: RegisterRecord) => can(record === 'client' ? 'Clients' : 'Engagements', 'write')
   const facets = useDocumentFacets()
-  const [place, setPlace] = useState<Place>({})
 
   // The client and engagement the tree stands on, for the ribbon to open or add to.
   const { teams, isGlobalAdmin } = useCurrentTeam()
   const mayReadClients = can('Clients', 'read')
   const mayReadEngagements = can('Engagements', 'read')
   const clients = useClients(mayReadClients)
-  const placeClient = clients.data?.find((c) => c.id === place.client?.id)
   // The tree's own list, so nothing here waits on a second request.
   const engagements = useAllEngagements(mayReadEngagements)
+  // The page opens where it was left, unless that client or engagement has since gone.
+  const [storedPlace, setPlace] = usePreferenceState<Place>('stencil-documents-place', {})
+  const placeGone =
+    (mayReadClients && !!storedPlace.client && !!clients.data && !clients.data.some((c) => c.id === storedPlace.client?.id && !c.isArchived)) ||
+    (mayReadEngagements &&
+      storedPlace.record?.kind === 'engagement' &&
+      !!engagements.data &&
+      !engagements.data.some((e) => e.id === storedPlace.record?.id))
+  const place: Place = placeGone ? {} : storedPlace
+  const placeClient = clients.data?.find((c) => c.id === place.client?.id)
   const placeEngagement =
     place.record?.kind === 'engagement' ? engagements.data?.find((e) => e.id === place.record?.id) : undefined
   // The mode outlives the drawer closing, so its content stays through the animation.
@@ -134,7 +170,7 @@ export default function DocumentsRoute() {
       label,
       onSelect: () => {
         setPlace(at)
-        setPicked(null)
+        setPickedKeys([])
         run()
       },
     })
@@ -175,6 +211,7 @@ export default function DocumentsRoute() {
       records: place.record ? [place.record.kind] : [],
       recordIds: place.record ? [place.record.id] : [],
       folderId: place.folder?.id,
+      shared: !!place.shared,
     },
     BATCH,
   )
@@ -198,14 +235,36 @@ export default function DocumentsRoute() {
     return () => observer.disconnect()
   }, [hasNextPage, isFetchingNextPage, fetchNextPage, documents.length])
 
-  // The file the toolbar acts on. One that has left the list no longer counts.
-  const [picked, setPicked] = useState<string | null>(null)
-  const selected = documents.find((d) => keyOf(d) === picked) ?? null
+  // The files the ribbon acts on. One that has left the list no longer counts.
+  const [pickedKeys, setPickedKeys] = useState<string[]>([])
+  // Where a Shift click's run starts.
+  const anchor = useRef<string | null>(null)
+  const selectedDocs = documents.filter((d) => pickedKeys.includes(keyOf(d)))
+  // The commands that only make sense for one file need exactly one.
+  const selected = selectedDocs.length === 1 ? selectedDocs[0] : null
+  // A plain click picks one, Ctrl adds or drops one, Shift picks the run from the last one.
+  function pick(doc: RegisterDocument, how: { toggle: boolean; range: boolean }) {
+    const key = keyOf(doc)
+    if (how.range && anchor.current) {
+      const keys = documents.map(keyOf)
+      const [from, to] = [keys.indexOf(anchor.current), keys.indexOf(key)].sort((a, b) => a - b)
+      if (from >= 0) return setPickedKeys(keys.slice(from, to + 1))
+    }
+    anchor.current = key
+    setPickedKeys((keys) => (how.toggle ? (keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]) : [key]))
+  }
+  const allPicked = documents.length > 0 && selectedDocs.length === documents.length
   const todayIso = localIsoDate()
 
   // What the details drawer is open on: files being added to the folder's
   // record, or a stored file. The ref keeps it filled while it slides away.
-  const [adding, setAdding] = useState<{ files: File[]; target: NonNullable<Place['record']>; folderId: string | null } | null>(null)
+  const [adding, setAdding] = useState<{
+    files: File[]
+    target: NonNullable<Place['record']>
+    folderId: string | null
+    /** For a drop from the desktop: the folders each file sat in, to be made here. */
+    folders?: string[][]
+  } | null>(null)
   const [open, setOpen] = useState<RegisterDocument | null>(null)
   // The section the drawer opens on, for the ribbon's Version History and Approval.
   const [section, setSection] = useState<DocumentSection>('details')
@@ -222,7 +281,10 @@ export default function DocumentsRoute() {
   const update = useUpdateRegisterDocument()
   const remove = useRemoveRegisterDocument()
   const { submit } = useFileApprovalActions()
-  const maySubmit = !!selected && (selected.approvalState === 'none' || selected.approvalState === 'sent_back')
+  // Of the files picked, the ones that can go for approval now.
+  const submittable = selectedDocs.filter((d) => d.approvalState === 'none' || d.approvalState === 'sent_back')
+  const applyTemplate = useApplyFolderTemplate()
+  const [folderAccess, setFolderAccess] = useState(false)
   function changeStatus(doc: RegisterDocument, status: DocumentStatus) {
     // Refusals are reported in place by the hook.
     update.mutate({
@@ -235,15 +297,17 @@ export default function DocumentsRoute() {
         effectiveFrom: doc.effectiveFrom,
         effectiveTo: doc.effectiveTo,
         note: doc.note,
+        custom: doc.custom,
       },
     })
   }
   const uploadToClient = useUploadClientDocument()
   const uploadToEngagement = useUploadEngagementDocument()
   const [saving, setSaving] = useState(false)
-  const [removing, setRemoving] = useState<RegisterDocument | null>(null)
-  const lastRemoving = useRef<RegisterDocument | null>(null)
+  const [removing, setRemoving] = useState<RegisterDocument[] | null>(null)
+  const lastRemoving = useRef<RegisterDocument[]>([])
   if (removing) lastRemoving.current = removing
+  const removed = removing ?? lastRemoving.current
   const fileInput = useRef<HTMLInputElement | null>(null)
 
   // Folders: making one where the tree stands, renaming or deleting the one
@@ -251,15 +315,58 @@ export default function DocumentsRoute() {
   const folderActions = useFolderActions()
   const [naming, setNaming] = useState<'new' | 'rename' | null>(null)
   const [deletingFolder, setDeletingFolder] = useState(false)
-  const [moving, setMoving] = useState<RegisterDocument | null>(null)
-  const lastMoving = useRef<RegisterDocument | null>(null)
+  const [moving, setMoving] = useState<RegisterDocument[] | null>(null)
+  const lastMoving = useRef<RegisterDocument[]>([])
   if (moving) lastMoving.current = moving
-  const moved = moving ?? lastMoving.current
+  const movedAll = moving ?? lastMoving.current
+  // One after another, so a refusal stops the rest and says which. False when one was refused.
+  async function moveFiles(docs: RegisterDocument[], to: Place) {
+    if (!to.record) return false
+    try {
+      for (const doc of docs) {
+        await folderActions.move.mutateAsync({
+          record: doc.record,
+          documentId: doc.id,
+          folderId: to.folder?.id ?? null,
+          to: { record: to.record.kind, recordId: to.record.id },
+        })
+      }
+      setPickedKeys([])
+      return true
+    } catch {
+      // Reported in place by the hook.
+      return false
+    }
+  }
+  // Dragging a row to the tree moves it, and the rest of the rows picked when it is one of them.
+  const dragged = useRef<RegisterDocument[]>([])
+  const [dropping, setDropping] = useState<{ docs: RegisterDocument[]; to: Place } | null>(null)
+  const lastDropping = useRef<typeof dropping>(null)
+  if (dropping) lastDropping.current = dropping
+  const dropped = dropping ?? lastDropping.current
+  function dropOn(to: Place) {
+    if (!to.record) return
+    const docs = dragged.current.filter(
+      (d) => d.record !== to.record?.kind || d.recordId !== to.record.id || (d.folderId ?? null) !== (to.folder?.id ?? null),
+    )
+    if (docs.length === 0) return
+    // Leaving its client or engagement restarts a file's approval, so that is confirmed first.
+    if (docs.some((d) => d.record !== to.record?.kind || d.recordId !== to.record.id)) setDropping({ docs, to })
+    else void moveFiles(docs, to)
+  }
   // What sits one level down from the place on show, listed above its files
   // the way the tree has them. Left out while searching or filtering, which
   // only ever narrows files.
   const placeFolders = useDocumentFolders(place.record?.kind ?? null, place.record?.id ?? null, !!place.record)
-  const below: { name: string; place: Place }[] = !place.client
+  // A remembered folder that has since been deleted or closed to this person: back to its record.
+  const folderGone = !!place.folder && !!placeFolders.data && !placeFolders.data.some((f) => f.id === place.folder?.id)
+  useEffect(() => {
+    if (folderGone) setPlace((p) => ({ client: p.client, record: p.record }))
+  }, [folderGone, setPlace])
+  const below: { name: string; place: Place; restricted?: boolean }[] = place.shared
+    ? // What is shared comes from anywhere, so there is nothing to step down into.
+      []
+    : !place.client
     ? (mayReadClients
         ? (clients.data ?? []).filter((c) => !c.isArchived).map((c) => ({ id: c.id, name: c.clientName }))
         : (facets.data?.clients ?? [])
@@ -280,18 +387,128 @@ export default function DocumentsRoute() {
           .filter((f) => (f.parentId ?? null) === (place.folder?.id ?? null))
           .map((f) => ({
             name: f.name,
+            restricted: f.restricted,
             place: {
               ...place,
               folder: { id: f.id, name: f.name, trail: place.folder ? [...place.folder.trail, { id: place.folder.id, name: place.folder.name }] : [] },
             },
           }))
-  const moveFolders = useDocumentFolders(moved?.record ?? null, moved?.recordId ?? null, !!moving)
   const where = place.folder?.name ?? (place.record?.kind === 'client' ? tr('Client Documents') : place.record?.name) ?? ''
   // One step up from the folder on show.
   const above = (): Place => {
     const trail = place.folder?.trail ?? []
     const parent = trail[trail.length - 1]
     return { client: place.client, record: place.record, folder: parent && { ...parent, trail: trail.slice(0, -1) } }
+  }
+
+  // Files and whole folders dropped from the desktop go to the place on show.
+  const uploadRules = useUploadRules()
+  const [desktopOver, setDesktopOver] = useState(false)
+  const mayDropHere = !!place.record && mayChange(place.record.kind)
+  async function dropFromDesktop(items: DataTransferItemList) {
+    if (!place.record) return
+    const target = place.record
+    const folderId = place.folder?.id ?? null
+    const dropped = await readDropped(items)
+    const taken = dropped.filter((d) => uploadRefusal(d.file, uploadRules) === null)
+    // One line for the lot, not one for each file in a big folder.
+    if (taken.length < dropped.length) {
+      notifyError(`${dropped.length - taken.length} of ${dropped.length} files were left out. Files must be ${uploadHint(uploadRules)}`)
+    }
+    if (taken.length > MAX_DROP_FILES) return notifyError(`Up to ${MAX_DROP_FILES} files can be added at once, and this is ${taken.length}.`)
+    if (taken.length > 0) setAdding({ files: taken.map((d) => d.file), target, folderId, folders: taken.map((d) => d.folders) })
+  }
+  // Makes the dropped folders under the place, reusing any of the same name,
+  // and says which folder each file goes into.
+  async function makeFolders(target: NonNullable<Place['record']>, baseId: string | null, paths: string[][]) {
+    const keyOfFolder = (parentId: string | null, name: string) => `${parentId ?? ''}|${name.toLowerCase()}`
+    const ids = new Map<string, string | null>((placeFolders.data ?? []).map((f) => [keyOfFolder(f.parentId, f.name), f.id]))
+    const into: (string | null)[] = []
+    for (const path of paths) {
+      let parent = baseId
+      for (const name of path) {
+        const key = keyOfFolder(parent, name)
+        if (!ids.has(key)) {
+          try {
+            ids.set(key, (await folderActions.create.mutateAsync({ record: target.kind, recordId: target.id, parentId: parent, name })).id)
+          } catch {
+            // Reported by the hook, once: its files stay in the folder above.
+            ids.set(key, null)
+          }
+        }
+        const id = ids.get(key)
+        if (!id) break
+        parent = id
+      }
+      into.push(parent)
+    }
+    return into
+  }
+
+  // Everything under the place on show, or the files picked, as one zip.
+  const [zipping, setZipping] = useState<string | null>(null)
+  const canZip = selectedDocs.length > 0 || !!place.client || !!place.shared
+  async function downloadAsZip() {
+    try {
+      setZipping('Preparing')
+      const picked = selectedDocs.length > 0
+      let files: RegisterDocument[] = selectedDocs
+      if (!picked) {
+        files = []
+        // Every file of the place, whatever the list is filtered to.
+        for (;;) {
+          const page = await listDocumentRegister(
+            {
+              search: '',
+              ...NO_FILTERS,
+              clientIds: place.client ? [place.client.id] : [],
+              records: place.record ? [place.record.kind] : [],
+              recordIds: place.record ? [place.record.id] : [],
+              shared: !!place.shared,
+            },
+            files.length,
+            200,
+          )
+          files.push(...page.documents)
+          if (page.documents.length === 0 || files.length >= page.total || files.length > MAX_ZIP_FILES) break
+        }
+      }
+      const folders = await listAllDocumentFolders()
+      // A folder's zip takes in the folders inside it.
+      if (!picked && place.folder) {
+        const within = foldersUnder(folders, place.folder.id)
+        files = files.filter((f) => !!f.folderId && within.has(f.folderId))
+      }
+      const refusal = zipRefusal(files)
+      if (refusal) return notifyError(refusal)
+      const paths = zipPaths(files, folders, {
+        ownFilesLabel: tr('Client Documents'),
+        flat: picked,
+        // Leaves out the levels above the place, so the zip opens on what was asked for.
+        strip: place.folder ? 3 + place.folder.trail.length : place.record ? 2 : place.client ? 1 : 0,
+      })
+      const { downloadZip } = await import('client-zip')
+      async function* entries() {
+        for (const [i, file] of files.entries()) {
+          setZipping(`Zipping ${i + 1} of ${files.length}`)
+          const response = await fetch((await getRegisterDocumentUrl(file.record, file.id)).url)
+          if (!response.ok) throw new Error(`Could not download ${file.fileName}.`)
+          yield { name: paths[i].path, input: response, lastModified: new Date(file.createdAtUtc) }
+        }
+      }
+      const blob = await downloadZip(entries()).blob()
+      const name = place.folder?.name ?? (place.record?.kind === 'engagement' ? place.record.name : place.client?.name) ?? 'Documents'
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = `${name.replace(/[\\/:*?"<>|]/g, '_')}.zip`
+      a.click()
+      // After the click has been taken up.
+      setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
+    } catch (error) {
+      notifyError(error instanceof Error ? error.message : 'Unable to make the zip.')
+    } finally {
+      setZipping(null)
+    }
   }
 
   async function fetchUrl(doc: Pick<RegisterDocument, 'record' | 'id'>) {
@@ -330,6 +547,9 @@ export default function DocumentsRoute() {
   const kept = (doc: RegisterDocument) =>
     doc.onHold ? 'On hold' : doc.retainUntil && doc.retainUntil > todayIso ? `Kept until ${formatDate(doc.retainUntil)}` : null
 
+  // The first load is one wait: the tree, the list and its filters arrive together.
+  if (query.isLoading || facets.isLoading || clients.isLoading || engagements.isLoading) return <PageLoading />
+
   return (
     <div className="-m-6 h-svh">
       <div className="flex h-full flex-col">
@@ -354,41 +574,73 @@ export default function DocumentsRoute() {
               onClick={() => fileInput.current?.click()}
             />
           </RibbonGroup>
-          {/* What can be done with the file picked. */}
+          {/* What can be done with the files picked. Some need exactly one. */}
           <RibbonGroup label="File">
             <RibbonButton icon={ExternalLink} label="Open" disabled={!selected} onClick={() => selected && void openFile(selected)} />
-            <RibbonButton icon={Download} label="Download" disabled={!selected} onClick={() => selected && void downloadFile(selected)} />
-            <RibbonButton icon={Info} label="Properties" disabled={!selected} onClick={() => selected && openAt(selected, 'details')} />
             <RibbonButton
-              icon={History}
-              label="Version History"
-              disabled={!selected || selected.versionCount < 2}
-              onClick={() => selected && openAt(selected, 'versions')}
+              icon={Download}
+              label="Download"
+              disabled={selectedDocs.length === 0}
+              // One after another, so the browser saves each.
+              onClick={async () => {
+                for (const doc of selectedDocs) await downloadFile(doc)
+              }}
             />
-            {mayEdit && <RibbonButton icon={FolderInput} label="Move" disabled={!selected} onClick={() => selected && setMoving(selected)} />}
+            <RibbonButton
+              icon={FolderArchive}
+              label={zipping ?? 'Download as Zip'}
+              disabled={!canZip || !!zipping}
+              title={canZip ? undefined : tr('Pick files, or a client, an engagement or a folder, to download as one zip.')}
+              onClick={() => void downloadAsZip()}
+            />
+            {mayEdit && (
+              <RibbonButton
+                icon={FolderInput}
+                label="Move"
+                disabled={selectedDocs.length === 0}
+                onClick={() => setMoving(selectedDocs)}
+              />
+            )}
             <RibbonButton
               icon={Trash2}
               label="Delete"
-              disabled={!selected || !mayChange(selected.record)}
-              onClick={() => selected && setRemoving(selected)}
+              disabled={selectedDocs.length === 0 || !selectedDocs.every((d) => mayChange(d.record))}
+              onClick={() => setRemoving(selectedDocs)}
+            />
+            {/* Everything about the one file picked that opens its drawer. */}
+            <RibbonMenu
+              icon={Info}
+              label="Details"
+              items={[
+                { icon: Info, label: 'Properties', disabled: !selected, onSelect: () => selected && openAt(selected, 'details') },
+                { icon: ShieldCheck, label: 'Approval', disabled: !selected, onSelect: () => selected && openAt(selected, 'approval') },
+                {
+                  icon: History,
+                  label: 'Version History',
+                  disabled: !selected || selected.versionCount < 2,
+                  onSelect: () => selected && openAt(selected, 'versions'),
+                },
+                { icon: ScrollText, label: 'History', disabled: !selected, onSelect: () => selected && openAt(selected, 'history') },
+                { icon: EyeOff, label: 'Access', disabled: !selected, onSelect: () => selected && openAt(selected, 'access') },
+              ]}
             />
           </RibbonGroup>
           <RibbonGroup label="Workflow">
             <RibbonButton
               icon={Send}
               label="Send for Approval"
-              disabled={!maySubmit || submit.isPending}
-              onClick={() => selected && submit.mutate({ record: selected.record, documentId: selected.id })}
+              disabled={submittable.length === 0 || submit.isPending}
+              // Each on its own, so one refusal doesn't stop the rest; the hook reports it.
+              onClick={() => void Promise.allSettled(submittable.map((d) => submit.mutateAsync({ record: d.record, documentId: d.id })))}
             />
-            <RibbonButton icon={ShieldCheck} label="Approval" disabled={!selected} onClick={() => selected && openAt(selected, 'approval')} />
             {mayEdit && (
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
+                <DropdownMenuTrigger asChild disabled={!selected || update.isPending}>
                   <RibbonButton icon={Tag} label="Change Status" menu disabled={!selected || update.isPending} />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className={cn('w-40 p-1', OVERLAY_SURFACE)}>
+                <DropdownMenuContent align="start" sideOffset={RIBBON_MENU_OFFSET} className={cn(RIBBON_MENU, OVERLAY_SURFACE)}>
                   {DOCUMENT_STATUSES.filter((status) => status !== selected?.status).map((status) => (
-                    <DropdownMenuItem key={status} className="cursor-pointer text-label" onSelect={() => selected && changeStatus(selected, status)}>
+                    <DropdownMenuItem key={status} className={RIBBON_MENU_ITEM} onSelect={() => selected && changeStatus(selected, status)}>
                       {status}
                     </DropdownMenuItem>
                   ))}
@@ -399,8 +651,22 @@ export default function DocumentsRoute() {
           {/* The folder on show. */}
           {mayEdit && (
             <RibbonGroup label="Folder">
-              <RibbonButton icon={FolderPen} label="Rename Folder" disabled={!place.folder} onClick={() => setNaming('rename')} />
-              <RibbonButton icon={FolderX} label="Delete Folder" disabled={!place.folder} onClick={() => setDeletingFolder(true)} />
+              <RibbonMenu
+                icon={Folder}
+                label="Folder"
+                items={[
+                  { icon: FolderPen, label: 'Rename Folder', disabled: !place.folder, onSelect: () => setNaming('rename') },
+                  { icon: FolderX, label: 'Delete Folder', disabled: !place.folder, onSelect: () => setDeletingFolder(true) },
+                  { icon: EyeOff, label: 'Folder Access', disabled: !place.folder, onSelect: () => setFolderAccess(true) },
+                  {
+                    icon: FolderTree,
+                    // Adds the folders of its template that the client or engagement on show doesn't have.
+                    label: 'Apply Template',
+                    disabled: !place.record || applyTemplate.isPending,
+                    onSelect: () => place.record && applyTemplate.mutate({ record: place.record.kind, recordId: place.record.id }),
+                  },
+                ]}
+              />
             </RibbonGroup>
           )}
           <RibbonGroup label="Filter">
@@ -476,9 +742,9 @@ export default function DocumentsRoute() {
           type="file"
           multiple
           hidden
-          accept={ACCEPTED_DOCUMENT_TYPES.join(',')}
+          accept={uploadAccept(uploadRules.types)}
           onChange={(e) => {
-            const files = acceptDocuments(e.target.files)
+            const files = acceptDocuments(e.target.files, uploadRules)
             // Cleared so the same file can be picked again.
             e.target.value = ''
             if (files.length > 0 && place.record) setAdding({ files, target: place.record, folderId: place.folder?.id ?? null })
@@ -490,13 +756,35 @@ export default function DocumentsRoute() {
             place={place}
             onPlace={(next) => {
               setPlace(next)
-              setPicked(null)
+              setPickedKeys([])
             }}
             fallbackClients={facets.data?.clients ?? []}
             actions={treeActions}
+            onDropFiles={mayEdit ? dropOn : undefined}
+            sharedEntry
           />
 
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div
+            className={cn('flex min-w-0 flex-1 flex-col', desktopOver && 'outline-2 -outline-offset-2 outline-primary')}
+            // Only for files from the desktop; a row dragged to the tree carries its own type.
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes('Files')) return
+              e.preventDefault()
+              e.dataTransfer.dropEffect = mayDropHere ? 'copy' : 'none'
+              setDesktopOver(mayDropHere)
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDesktopOver(false)
+            }}
+            onDrop={(e) => {
+              if (!e.dataTransfer.types.includes('Files')) return
+              // Always taken, or the browser opens the file in place of the app.
+              e.preventDefault()
+              setDesktopOver(false)
+              if (mayDropHere) void dropFromDesktop(e.dataTransfer.items)
+              else notifyError(tr('Pick a client or an engagement you can add files to, then drop them there.'))
+            }}
+          >
 
             {query.isLoading ? (
               <div className="flex min-h-0 flex-1 items-center justify-center">
@@ -504,12 +792,33 @@ export default function DocumentsRoute() {
               </div>
             ) : query.isError && query.data === undefined ? (
               // A failed fetch is not an empty folder.
-              <EmptyState title="Could not load the documents." hint="Check your connection and try again." />
+              <EmptyState fill icon={CloudOff} title="Could not load the documents." hint="Check your connection and try again." />
             ) : documents.length === 0 && shownBelow.length === 0 && !(anyApplied || search) ? (
-              placeKey(place) === placeKey({}) ? (
-                <EmptyState title="No documents yet." hint={tr('Files added to engagements and clients appear here.')} />
+              place.shared ? (
+                <EmptyState fill icon={Share2} title="Nothing is shared with you." hint="Files and folders other people share with you appear here." />
+              ) : placeKey(place) === placeKey({}) ? (
+                <EmptyState fill icon={Files} title="No documents yet." hint={tr('Files added to engagements and clients appear here.')} />
+              ) : place.record && mayChange(place.record.kind) ? (
+                // Somewhere files can go, so the way to add one is right here.
+                <EmptyState
+                  fill
+                  icon={FolderOpen}
+                  title="Nothing is filed here yet."
+                  hint="Upload a file to start, or make folders to keep things in order."
+                  action={
+                    <Button type="button" size="sm" className={PANEL_BUTTON_PRIMARY} onClick={() => fileInput.current?.click()}>
+                      <Upload size={14} />
+                      Upload File
+                    </Button>
+                  }
+                />
               ) : (
-                <EmptyState title="Nothing is filed here yet." />
+                <EmptyState
+                  fill
+                  icon={FolderOpen}
+                  title="Nothing is filed here yet."
+                  hint={place.record ? undefined : tr('Pick one of its engagements, or its own documents, to add files.')}
+                />
               )
             ) : (
               <div ref={scrollRef} className="scrollbar-slim min-h-0 flex-1 overflow-auto">
@@ -517,9 +826,18 @@ export default function DocumentsRoute() {
                     <thead>
                       <tr>
                         <th className={cn(TABLE_TH, 'w-[27%]')}>
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <Checkbox
+                              aria-label="Select every file"
+                              checked={allPicked}
+                              onCheckedChange={(on) => setPickedKeys(on ? documents.map(keyOf) : [])}
+                            />
+                            <span className="min-w-0 flex-1">
                           <ColumnHeading label="Name">
                             <ColumnTextFilter label="Name" value={search} placeholder="Search Documents" onChange={setSearch} />
                           </ColumnHeading>
+                            </span>
+                          </span>
                         </th>
                         <th className={cn(TABLE_TH, 'w-[150px]')}>
                           <ColumnHeading label="Work Type">
@@ -574,16 +892,28 @@ export default function DocumentsRoute() {
                           key={placeKey(item.place)}
                           onClick={() => {
                             setPlace(item.place)
-                            setPicked(null)
+                            setPickedKeys([])
                           }}
                           className={cn(TABLE_TR, 'h-row cursor-pointer')}
                         >
                           <td className={TABLE_TD} colSpan={place.record ? 7 : 8}>
                             <span className="flex min-w-0 items-center gap-2.5">
-                              <Folder size={16} strokeWidth={1.5} className="shrink-0 text-muted-foreground" />
+                              {/* In line with the files' tick boxes. */}
+                              <span aria-hidden className="size-4 shrink-0" />
+                              {/* The same icon the tree gives it. */}
+                              {item.place.record?.kind === 'engagement' && !item.place.folder ? (
+                                <BriefcaseBusiness size={16} strokeWidth={1.5} className="shrink-0 text-muted-foreground" />
+                              ) : (
+                                <Folder size={16} strokeWidth={1.5} className="shrink-0 text-muted-foreground" />
+                              )}
                               <span className="min-w-0 flex-1 truncate" title={item.name}>
                                 {item.name}
                               </span>
+                              {item.restricted && (
+                                <span title="Restricted" className="shrink-0 text-muted-foreground">
+                                  <EyeOff size={14} strokeWidth={1.5} aria-label="Restricted" />
+                                </span>
+                              )}
                             </span>
                           </td>
                         </tr>
@@ -596,22 +926,40 @@ export default function DocumentsRoute() {
                         </tr>
                       )}
                       {documents.map((doc) => {
-                        const on = keyOf(doc) === picked
+                        const on = pickedKeys.includes(keyOf(doc))
                         const keptNote = kept(doc)
                         return (
                           <tr
                             key={keyOf(doc)}
                             aria-selected={on}
-                            onClick={() => setPicked(keyOf(doc))}
+                            draggable={mayEdit}
+                            onDragStart={(e) => {
+                              dragged.current = on ? selectedDocs : [doc]
+                              e.dataTransfer.setData(FILE_DRAG_TYPE, String(dragged.current.length))
+                              e.dataTransfer.effectAllowed = 'move'
+                            }}
+                            onClick={(e) => pick(doc, { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey })}
                             onDoubleClick={() => openAt(doc, 'details')}
                             className={cn(TABLE_TR, 'h-row cursor-pointer', on && 'bg-row-hover', doc.recordArchived && 'text-muted-foreground')}
                           >
                             <td className={TABLE_TD}>
                               <span className="flex min-w-0 items-center gap-2.5">
+                                <Checkbox
+                                  aria-label={`Select ${doc.fileName}`}
+                                  checked={on}
+                                  // The box adds or drops this one file, and never the row's own click.
+                                  onClick={(e) => e.stopPropagation()}
+                                  onCheckedChange={() => pick(doc, { toggle: true, range: false })}
+                                />
                                 <FileTypeIcon format={fileFormat(doc.contentType)} />
                                 <span className="min-w-0 flex-1 truncate" title={doc.fileName}>
                                   {doc.fileName}
                                 </span>
+                                {doc.restricted && (
+                                  <span title="Restricted" className="shrink-0 text-muted-foreground">
+                                    <EyeOff size={14} strokeWidth={1.5} aria-label="Restricted" />
+                                  </span>
+                                )}
                                 {keptNote && (
                                   <span title={keptNote} className="shrink-0 text-muted-foreground">
                                     <Lock size={14} strokeWidth={1.5} aria-label={keptNote} />
@@ -698,6 +1046,8 @@ export default function DocumentsRoute() {
         document={shown}
         readOnly={!!shown && !mayEdit}
         section={section}
+        history={shown ? <FileHistoryPanel record={shown.record} familyId={shown.familyId} /> : undefined}
+        access={shown ? <AccessPanel target={{ record: shown.record, documentId: shown.id }} open={!!open} kind="file" /> : undefined}
         context={
           shown && (
             <>
@@ -737,18 +1087,19 @@ export default function DocumentsRoute() {
           setSaving(true)
           try {
             if (adding) {
-              const { files, target, folderId } = adding
-              // allSettled so each upload finishes on its own and the hook reports each failure.
-              await Promise.allSettled(
-                files.map(async (file, i) => {
-                  const { id } =
-                    target.kind === 'client'
-                      ? await uploadToClient.mutateAsync({ clientId: target.id, file, metadata: metadata[i] })
-                      : await uploadToEngagement.mutateAsync({ engagementId: target.id, file, metadata: metadata[i] })
-                  // A file lands on its record; this puts it in the folder it was added from.
-                  if (folderId) await folderActions.move.mutateAsync({ record: target.kind, documentId: id, folderId })
-                }),
-              )
+              const { files, target, folderId, folders } = adding
+              // Dropped folders are made first, by someone who may keep folders; otherwise every file goes where the drop was.
+              const into =
+                folders && levelOf('Documents', 'write') === 2 ? await makeFolders(target, folderId, folders) : files.map(() => folderId)
+              // One at a time, so a big drop keeps inside the server's limit. Each failure is reported by the hook and the rest carry on.
+              for (const [i, file] of files.entries()) {
+                try {
+                  if (target.kind === 'client') await uploadToClient.mutateAsync({ clientId: target.id, file, metadata: metadata[i], folderId: into[i] })
+                  else await uploadToEngagement.mutateAsync({ engagementId: target.id, file, metadata: metadata[i], folderId: into[i] })
+                } catch {
+                  // Reported in place by the hook.
+                }
+              }
               setAdding(null)
             } else if (open) {
               await update.mutateAsync({ record: open.record, documentId: open.id, metadata: metadata[0] })
@@ -783,25 +1134,35 @@ export default function DocumentsRoute() {
         }}
       />
 
-      <MoveDocumentDrawer
+      <MoveDialog
         open={!!moving}
         onOpenChange={(next) => !next && setMoving(null)}
-        fileName={moved?.fileName ?? ''}
-        topLabel={moved ? (moved.record === 'client' ? tr('Client Documents') : moved.recordName) : ''}
-        folders={folderPaths(moveFolders.data ?? [])}
-        currentFolderId={moved?.folderId ?? null}
-        loading={moveFolders.isLoading}
+        files={movedAll}
         saving={folderActions.move.isPending}
-        onMove={async (folderId) => {
-          if (!moving) return
-          try {
-            await folderActions.move.mutateAsync({ record: moving.record, documentId: moving.id, folderId })
-            setMoving(null)
-          } catch {
-            // Reported in place by the hook.
-          }
+        onMove={async (to) => {
+          if (moving && (await moveFiles(moving, to))) setMoving(null)
         }}
       />
+
+      <ConfirmDialog
+        open={!!dropping}
+        onOpenChange={(next) => !next && setDropping(null)}
+        title={dropped && dropped.docs.length > 1 ? 'Move Documents' : 'Move Document'}
+        message={
+          (dropped && dropped.docs.length > 1
+            ? `Move these ${dropped.docs.length} documents to ${dropped.to.folder?.name ?? dropped.to.record?.name ?? ''}? `
+            : `Move "${dropped?.docs[0]?.fileName ?? ''}" to ${dropped?.to.folder?.name ?? dropped?.to.record?.name ?? ''}? `) +
+          tr('Approval starts again on a different client or engagement.')
+        }
+        confirmLabel="Move"
+        pending={folderActions.move.isPending}
+        onConfirm={async () => {
+          if (dropping) await moveFiles(dropping.docs, dropping.to)
+          setDropping(null)
+        }}
+      />
+
+      <FolderAccessDrawer open={folderAccess} onOpenChange={setFolderAccess} folder={place.folder ?? null} />
 
       <ConfirmDialog
         open={deletingFolder}
@@ -825,20 +1186,20 @@ export default function DocumentsRoute() {
       <ConfirmDialog
         open={!!removing}
         onOpenChange={(next) => !next && setRemoving(null)}
-        title="Delete Document"
-        message={`Delete "${(removing ?? lastRemoving.current)?.fileName ?? ''}"? It moves to Show Removed on its ${tr(
-          (removing ?? lastRemoving.current)?.record === 'client' ? 'client' : 'engagement',
-        )}, where it can be restored.`}
+        title={removed.length > 1 ? 'Delete Documents' : 'Delete Document'}
+        message={
+          removed.length > 1
+            ? `Delete these ${removed.length} documents? They move to the Recycle Bin, where they can be restored.`
+            : `Delete "${removed[0]?.fileName ?? ''}"? It moves to the Recycle Bin, where it can be restored.`
+        }
         confirmLabel="Delete"
         pending={remove.isPending}
         onConfirm={async () => {
           if (!removing) return
-          try {
-            await remove.mutateAsync({ record: removing.record, id: removing.id })
-            setRemoving(null)
-          } catch {
-            // Reported in place by the hook.
-          }
+          // Each on its own, so one refusal doesn't stop the rest; the hook reports it.
+          await Promise.allSettled(removing.map((doc) => remove.mutateAsync({ record: doc.record, id: doc.id })))
+          setRemoving(null)
+          setPickedKeys([])
         }}
       />
     </div>

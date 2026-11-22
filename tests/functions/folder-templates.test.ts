@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseTemplateFolders, pickTemplate, templateRows } from '../../supabase/functions/_shared/folder-templates.ts'
+import { existingFolderPaths, parseTemplateFolders, pickTemplate, templateRows } from '../../supabase/functions/_shared/folder-templates.ts'
 
 describe('parseTemplateFolders', () => {
   it('keeps parents before children and adds a parent that was only implied', () => {
@@ -51,5 +51,32 @@ describe('templateRows', () => {
       { id: 'id-2', parentId: 'id-1', name: 'Signed' },
       { id: 'id-3', parentId: null, name: 'Notes' },
     ])
+  })
+})
+
+describe('applying a template to a record that has folders', () => {
+  const existing = existingFolderPaths([
+    { id: 'c', parentId: null, name: 'Contracts' },
+    { id: 's', parentId: 'c', name: 'signed' },
+  ])
+
+  it('reads the folders it has as paths, without case', () => {
+    expect([...existing]).toEqual([
+      ['contracts', 'c'],
+      ['contracts/signed', 's'],
+    ])
+  })
+
+  it('makes only what is missing, hung from the folders already there', () => {
+    let n = 0
+    const rows = templateRows(['Contracts', 'Contracts/Signed', 'Contracts/Drafts', 'Notes'], () => `new-${++n}`, existing)
+    expect(rows).toEqual([
+      { id: 'new-1', parentId: 'c', name: 'Drafts' },
+      { id: 'new-2', parentId: null, name: 'Notes' },
+    ])
+  })
+
+  it('makes nothing when every folder is already there', () => {
+    expect(templateRows(['Contracts', 'Contracts/Signed'], () => 'x', existing)).toEqual([])
   })
 })

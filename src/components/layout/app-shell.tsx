@@ -1,7 +1,7 @@
-import { Suspense, useEffect, useRef, useState, type ComponentType, type MouseEvent, type ReactNode } from 'react'
+import { Suspense, useCallback, useEffect, useRef, useState, type ComponentType, type MouseEvent, type ReactNode } from 'react'
 import { notifyError } from '@/lib/notify'
 import { NavLink, Outlet, useLocation } from 'react-router'
-import { MessageSquareText, Settings, ChevronDown, ChevronRight, House, LockKeyhole, PanelRightClose, PanelRightOpen, Moon, Route, ShieldCheck, Sun, FolderOpen, Trash2, UsersRound } from 'lucide-react'
+import { CalendarClock, MessageSquareText, Settings, ChevronDown, ChevronRight, House, LockKeyhole, PanelRightClose, PanelRightOpen, Moon, Route, ShieldCheck, Sun, FolderOpen, Trash2, UsersRound } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/context/auth-context'
 import { startPreferenceSync, stopPreferenceSync } from '@/lib/preference-sync'
@@ -16,7 +16,7 @@ import { PrivacyDrawer } from '@/components/shared/privacy-drawer'
 import { consentDecided } from '@/lib/storage-consent'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { CrashProbe, ErrorBoundary } from '@/components/shared/error-boundary'
-import { PageLoading } from '@/components/shared/page-loading'
+import { PageLoading, PageWaitContext } from '@/components/shared/page-loading'
 import { useFeatureRequests } from '@/hooks/use-feature-requests'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useTeamsOverview } from '@/hooks/use-teams'
@@ -37,6 +37,8 @@ const NAV_SECTIONS = [
       { to: '/documents', label: 'Documents', icon: FolderOpen, entity: 'Documents' },
       // Only for those who may restore a removed file.
       { to: '/recycle-bin', label: 'Recycle Bin', icon: Trash2, entity: 'Documents', action: 'delete' },
+      // Only for those who manage every document: files past retention, and what was destroyed.
+      { to: '/retention', label: 'Retention', icon: CalendarClock, entity: 'Documents', action: 'delete', all: true },
       // Readable by everyone: each person sees the teams they are in.
       { to: '/users', label: 'Users and Teams', icon: UsersRound },
     ],
@@ -119,15 +121,31 @@ export function AppShell() {
   const { theme, setTheme } = useTheme()
   // Locks destinations and actions the user can't reach. Courtesy only:
   // the edge functions re-check every call.
-  const { can, isResolved: permissionsResolved } = usePermissions()
+  const { can, levelOf, isResolved: permissionsResolved } = usePermissions()
   // The Roadmap button only appears once something has been requested. Only
   // read while the button can exist, so a switched-off board costs nothing.
   const featureRequests = useFeatureRequests(undefined, ROADMAP_ON_RAIL && can('Feature Requests', 'read'))
   const hasFeatureRequests = (featureRequests.data?.length ?? 0) > 0
 
   // The same read the team switcher makes, so it costs nothing extra.
-  const teamsOverview = useTeamsOverview(permissionsResolved).data
+  const teams = useTeamsOverview(permissionsResolved)
+  const teamsOverview = teams.data
   const globalAdmin = teamsOverview?.isGlobalAdmin ?? false
+
+  // The rail waits for the first page, so the two arrive together rather than
+  // the rail sliding in beside a spinner. Each PageLoading on screen counts
+  // one; the first time none is left (and the rail has what it draws), it is
+  // let in for good.
+  const [waiting, setWaiting] = useState(0)
+  const wait = useCallback(() => {
+    setWaiting((n) => n + 1)
+    return () => setWaiting((n) => n - 1)
+  }, [])
+  // The page's spinners count themselves in effects, so the first render can't know yet.
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => setMounted(true), [])
+  const [railIn, setRailIn] = useState(false)
+  if (!railIn && mounted && waiting === 0 && permissionsResolved && !teams.isLoading) setRailIn(true)
 
   // Keys the route error boundary: navigating to another page resets a caught
   // crash, so one broken page never traps the session.
@@ -184,6 +202,7 @@ export function AppShell() {
       {/* The rail's permanent 60px column. The rail is fixed and expands over
           this and over the page, which stays where it is. */}
       <div className="w-[60px] shrink-0" />
+      {railIn && (
       <nav
         ref={navRef}
         className={cn(
@@ -194,9 +213,9 @@ export function AppShell() {
           // than taking layout width from it; z-40 keeps it under dialogs (z-50).
           'fixed top-0 left-0 z-40 h-svh',
           'flex flex-col justify-between overflow-hidden border-r border-sidebar-border bg-sidebar py-3 text-sidebar-foreground transition-[width] duration-150',
-          expanded ? 'w-[256px]' : 'w-[60px]',
+          expanded ? 'w-[269px]' : 'w-[60px]',
           // Slide in from the left on mount (after sign-in); slide back out on
-          // sign-out. -64 (16rem = 256px) clears the widest rail state (256px).
+          // sign-out. -64 (16rem = 256px) is all but the widest rail state (269px), and it mounts narrow.
           loggingOut
             ? 'animate-out slide-out-to-left-64 fill-mode-forwards duration-300 ease-in'
             : 'animate-in slide-in-from-left-64 duration-300 ease-out',
@@ -205,9 +224,15 @@ export function AppShell() {
         <div>
           <div className="flex flex-col gap-2 px-2">
             <RailToggle expanded={expanded} onToggle={() => setExpanded((v) => !v)} />
-            {/* The team switcher has its own row on the narrow rail. Open, it
-                moves up beside the collapse button, which keeps the right end. */}
-            <div className={cn('transition-[margin] duration-150', expanded && '-mt-[calc(var(--spacing-row)+0.5rem)] mr-11')}>
+            {/* The team switcher sits beside the collapse button, which keeps
+                the right end. The narrow rail has no room for it, so it only
+                shows open, and fades rather than moves. */}
+            <div
+              className={cn(
+                '-mt-[calc(var(--spacing-row)+0.5rem)] mr-11 transition-opacity',
+                expanded ? 'opacity-100 delay-100 duration-150' : 'invisible opacity-0 duration-75',
+              )}
+            >
               <TeamSwitcher
                 expanded={expanded}
                 rowClass={cn(ITEM_BASE, ITEM_HOVER)}
@@ -227,7 +252,12 @@ export function AppShell() {
               // Hide destinations the user can't read; a section with none left
               // drops its header too, so the rail shows only what they can
               // reach. A page you cannot open is not worth a locked row.
-              const items = section.items.filter((item) => !('entity' in item) || can(item.entity, 'action' in item ? item.action : 'read'))
+              const items = section.items.filter((item) => {
+                if (!('entity' in item)) return true
+                if (!can(item.entity, 'action' in item ? item.action : 'read')) return false
+                // Some pages need the grant over every record, not only your own.
+                return !('all' in item) || levelOf(item.entity, item.action) !== 1
+              })
               if (items.length === 0) return null
               const open = !collapsedSections.has(section.label)
               return (
@@ -312,6 +342,7 @@ export function AppShell() {
           </ul>
         </div>
       </nav>
+      )}
 
       <main
         className={cn(
@@ -328,9 +359,11 @@ export function AppShell() {
           <RenderProbe path={location.pathname} />
           {/* The page's own Suspense boundary. App.tsx's sits above Routes, so
               without this a loading page would replace the rail too. */}
-          <Suspense fallback={<PageLoading />}>
-            <Outlet />
-          </Suspense>
+          <PageWaitContext.Provider value={wait}>
+            <Suspense fallback={<PageLoading />}>
+              <Outlet />
+            </Suspense>
+          </PageWaitContext.Provider>
         </ErrorBoundary>
       </main>
 
@@ -472,9 +505,8 @@ function RailToggle({ expanded, onToggle }: { expanded: boolean; onToggle: () =>
   )
 }
 
-// A collapsible group header for the expanded rail. It stays mounted while
-// collapsed and animates to h-0, because unmounting it made the rows beneath
-// jump the instant the rail toggled.
+// A collapsible group header for the expanded rail. It keeps its height on the
+// narrow rail and only its text fades, so the icons beneath never move.
 function SectionHeader({
   label,
   open,
@@ -494,8 +526,8 @@ function SectionHeader({
       aria-expanded={open}
       tabIndex={expanded ? undefined : -1}
       className={cn(
-        'flex w-full items-center overflow-hidden rounded-md px-2 transition-[height,background-color] duration-150 hover:bg-sidebar-accent/60',
-        expanded ? 'h-8' : 'h-0',
+        'flex h-8 w-full items-center overflow-hidden rounded-md px-2 transition-colors hover:bg-sidebar-accent/60',
+        !expanded && 'pointer-events-none',
       )}
     >
       <span
@@ -526,15 +558,11 @@ function RailItem({
   badge?: number
 }) {
   return withTooltip(
-    // Expanded, destinations indent by pl-2 beneath their section header with
-    // the label at left-14: the indented slot ends at 52px + a 4px gap. No
-    // indent collapsed (the icon must stay centred on the rail); transition-all
-    // lets the padding animate with the rail's width so the icon slides rather
-    // than jumps.
+    // No indent when expanded: the icon stays on the same spot in both states.
     <NavLink
       to={to}
       onClick={blurOnMouseClick}
-      className={cn(ITEM_BASE, ITEM_ACTIVE, ITEM_HOVER, ITEM_DIM_TEXT, 'transition-all duration-150', expanded && 'pl-2')}
+      className={cn(ITEM_BASE, ITEM_ACTIVE, ITEM_HOVER, ITEM_DIM_TEXT)}
       // No `end`, so /clients/:id still highlights Client Management. Safe
       // because no destination is a segment prefix of another.
     >
@@ -573,15 +601,13 @@ function RailButton({
   onClick: () => void
 }) {
   return withTooltip(
-    // Same expanded geometry as RailItem: pl-2 indent, label at the default
-    // left-14, padding animating with the rail's width.
     <button
       type="button"
       onClick={(e) => {
         blurOnMouseClick(e)
         onClick()
       }}
-      className={cn(ITEM_BASE, ITEM_HOVER, 'w-full transition-all duration-150', expanded && 'pl-2')}
+      className={cn(ITEM_BASE, ITEM_HOVER, 'w-full')}
     >
       <span className={cn(ICON_SLOT, 'relative')}>
         <Icon size={20} strokeWidth={ICON_STROKE} className={ICON_CLASS} />

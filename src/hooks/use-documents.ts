@@ -1,7 +1,17 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import {
+  applyFolderTemplate,
   createDocumentFolder,
+  getDocumentAccess,
+  getDocumentHistory,
+  getMoveTargets,
+  setDocumentAccess,
+  type AccessTarget,
   deleteDocumentFolder,
+  disposeDocument,
+  extendRetention,
+  listDocumentDisposals,
+  listAllDocumentFolders,
   listDocumentFolders,
   moveDocument,
   renameDocumentFolder,
@@ -28,7 +38,7 @@ import { QK } from '@/lib/query-keys'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 
 // Every document change reaches the record's own list AND the Documents page.
-const REGISTER_KEYS = [[QK.documents], [QK.documentFacets], [QK.documentVersions]] as const
+const REGISTER_KEYS = [[QK.documents], [QK.documentFacets], [QK.documentVersions], [QK.documentHistory]] as const
 
 /**
  * A record's file actions beyond upload and remove. `listKey` is the record's
@@ -73,6 +83,37 @@ export function useDocumentVersions(record: RegisterRecord | null, familyId: str
     queryFn: () => getDocumentVersions(record as RegisterRecord, familyId as string),
     enabled: !!record && !!familyId,
   })
+}
+
+/** One file's history, asked for when its History section is on show. */
+export function useDocumentHistory(record: RegisterRecord | null, familyId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: [QK.documentHistory, record, familyId],
+    queryFn: () => getDocumentHistory(record as RegisterRecord, familyId as string),
+    enabled: enabled && !!record && !!familyId,
+  })
+}
+
+/** Who may see one folder or file. */
+export function useDocumentAccess(target: AccessTarget | null, enabled = true) {
+  return useQuery({
+    queryKey: [QK.documentAccess, target],
+    queryFn: () => getDocumentAccess(target as AccessTarget),
+    enabled: enabled && !!target,
+  })
+}
+
+// Restricting something changes what every list shows.
+export function useSetDocumentAccess() {
+  return useInvalidatingMutation(
+    [...REGISTER_KEYS, [QK.documentAccess], [QK.documentFolders], [QK.documentDashboard], [QK.engagementDocuments], [QK.clientDocuments]],
+    setDocumentAccess,
+    'Unable to save who can see this.',
+  )
+}
+
+export function useApplyFolderTemplate() {
+  return useInvalidatingMutation([[QK.documentFolders]], applyFolderTemplate, 'Unable to add the folders.')
 }
 
 export function useUpdateRegisterDocument() {
@@ -121,13 +162,28 @@ export function useDocumentFolders(record: RegisterRecord | null, recordId: stri
   })
 }
 
+/** Every folder on every record, asked for only while the tree is being searched. */
+export function useAllDocumentFolders(enabled: boolean) {
+  return useQuery({ queryKey: [QK.documentFolders, 'all'], queryFn: listAllDocumentFolders, enabled })
+}
+
 /** Keeping folders, and moving a file between them. */
 export function useFolderActions() {
   const create = useInvalidatingMutation([[QK.documentFolders]], createDocumentFolder, 'Unable to create the folder.')
   const rename = useInvalidatingMutation([[QK.documentFolders]], renameDocumentFolder, 'Unable to rename the folder.')
   const remove = useInvalidatingMutation([[QK.documentFolders]], deleteDocumentFolder, 'Unable to delete the folder.')
-  const move = useInvalidatingMutation([[QK.documents]], moveDocument, 'Unable to move the document.')
+  // A file that changes record leaves one list for another and loses its approval.
+  const move = useInvalidatingMutation(
+    [...REGISTER_KEYS, [QK.fileApproval], [QK.documentDashboard], [QK.engagementDocuments], [QK.clientDocuments]],
+    moveDocument,
+    'Unable to move the document.',
+  )
   return { create, rename, remove, move }
+}
+
+/** Where the caller may move a file to. Asked for each time the popup opens. */
+export function useMoveTargets(enabled: boolean) {
+  return useQuery({ queryKey: [QK.moveTargets], queryFn: getMoveTargets, enabled, staleTime: 0 })
 }
 
 export function useFileApproval(record: RegisterRecord, documentId: string) {
@@ -142,6 +198,28 @@ export function useFileApprovalActions() {
   const decide = useInvalidatingMutation(keys, decideFile, 'Unable to record the decision.')
   const hold = useInvalidatingMutation(keys, setFileHold, 'Unable to change the hold.')
   return { submit, decide, hold }
+}
+
+/** The disposal record's batches, fetched as the page scrolls. */
+export function useDocumentDisposals(search: string, batchSize: number) {
+  return useInfiniteQuery({
+    queryKey: [QK.documentDisposals, search, batchSize],
+    queryFn: ({ pageParam }) => listDocumentDisposals(search, pageParam, batchSize),
+    initialPageParam: 0,
+    placeholderData: keepPreviousData,
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((sum, p) => sum + p.disposals.length, 0)
+      return loaded < last.total && last.disposals.length > 0 ? loaded : undefined
+    },
+  })
+}
+
+/** What a review at the end of retention ends in: the file destroyed, or kept longer. */
+export function useRetentionActions() {
+  const keys = [...REGISTER_KEYS, [QK.documentDisposals], [QK.fileApproval], [QK.documentDashboard], [QK.engagementDocuments], [QK.clientDocuments]]
+  const dispose = useInvalidatingMutation(keys, disposeDocument, 'Unable to dispose of the document.')
+  const extend = useInvalidatingMutation(keys, extendRetention, 'Unable to extend the retention.')
+  return { dispose, extend }
 }
 
 export function useDocumentDashboard() {

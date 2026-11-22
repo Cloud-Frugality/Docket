@@ -1,38 +1,53 @@
-import { useState } from 'react'
-import { ChevronDown, ChevronRight, Ellipsis, Folder, FolderOpen, type LucideIcon } from 'lucide-react'
+import { useState, type DragEvent } from 'react'
+import {
+  BriefcaseBusiness,
+  Building2,
+  ChevronDown,
+  ChevronRight,
+  Ellipsis,
+  EyeOff,
+  Folder,
+  FolderOpen,
+  Search,
+  Share2,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { OVERLAY_SURFACE } from '@/components/shared/dialog-form'
+import { FIELD_INPUT, NO_AUTOFILL, OVERLAY_SURFACE } from '@/components/shared/dialog-form'
+import { EmptyState } from '@/components/shared/empty-state'
+// The same surface as the ribbon's menus, so the two can't drift apart.
+import { RIBBON_MENU } from '@/components/shared/ribbon'
 import { useClients } from '@/hooks/use-clients'
-import { useDocumentFolders } from '@/hooks/use-documents'
+import { useAllDocumentFolders, useDocumentFolders } from '@/hooks/use-documents'
 import { useAllEngagements } from '@/hooks/use-engagements'
 import { usePermissions } from '@/hooks/use-permissions'
-import type { DocumentFolder, RegisterRecord } from '@/lib/api/documents'
+import type { DocumentFolder, MoveTarget, RegisterRecord } from '@/lib/api/documents'
+import { searchTree } from '@/lib/document-tree-search'
 import { tr } from '@/lib/terms'
 
 /**
  * Where the Documents page is looking: everything, one client, one client's
- * own files or one engagement, and within those one folder.
+ * own files or one engagement, and within those one folder. Or, apart from
+ * all of that, what has been shared with the person.
  */
 export interface Place {
   client?: { id: string; name: string }
   record?: { kind: RegisterRecord; id: string; name: string }
   /** The folder, with the folders it sits inside, outermost first. */
   folder?: { id: string; name: string; trail: { id: string; name: string }[] }
+  /** Shared with Me: files from anywhere, so no client, record or folder. */
+  shared?: true
 }
 
-export const placeKey = (place: Place) => [place.client?.id, place.record?.kind, place.record?.id, place.folder?.id].join('|')
+export const placeKey = (place: Place) =>
+  [place.shared ? 'shared' : '', place.client?.id, place.record?.kind, place.record?.id, place.folder?.id].join('|')
 
-/** Each folder's full path ("Contracts / 2026"), for a picker. */
-export function folderPaths(folders: DocumentFolder[]) {
-  const byId = new Map(folders.map((f) => [f.id, f]))
-  const pathOf = (f: DocumentFolder): string => {
-    const parent = f.parentId ? byId.get(f.parentId) : undefined
-    return parent ? `${pathOf(parent)} / ${f.name}` : f.name
-  }
-  return folders.map((f) => ({ id: f.id, path: pathOf(f) })).sort((a, b) => a.path.localeCompare(b.path))
-}
+/** What a dragged row carries, so a tree row knows files are over it. */
+export const FILE_DRAG_TYPE = 'application/x-stencil-files'
 
 // One step in per level, to a limit. Classes rather than a computed style, so Tailwind sees them.
 const INDENT = ['pl-1', 'pl-5', 'pl-9', 'pl-13', 'pl-17', 'pl-21', 'pl-25']
@@ -47,7 +62,11 @@ export function TreeRow({
   onToggle,
   onSelect,
   menu,
+  restricted,
+  onDropFiles,
 }: {
+  /** Files dragged from the list can be dropped on this row. */
+  onDropFiles?: () => void
   depth: number
   label: string
   /** Instead of the folder, on a tree that isn't of folders. */
@@ -59,15 +78,34 @@ export function TreeRow({
   onSelect: () => void
   /** What this row offers under its three dots. */
   menu?: TreeAction[]
+  /** Only the people and teams named for it see it. */
+  restricted?: boolean
 }) {
   const Chevron = open ? ChevronDown : ChevronRight
   const Icon = icon ?? (open || (onToggle === undefined && selected) ? FolderOpen : Folder)
+  // Lit while files are held over it, so it is plain where they will land.
+  const [over, setOver] = useState(false)
+  const carriesFiles = (e: DragEvent) => !!onDropFiles && e.dataTransfer.types.includes(FILE_DRAG_TYPE)
   return (
     <div
+      onDragOver={(e) => {
+        if (!carriesFiles(e)) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'move'
+        setOver(true)
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        if (!carriesFiles(e)) return
+        e.preventDefault()
+        setOver(false)
+        onDropFiles?.()
+      }}
       className={cn(
         'group flex h-8 shrink-0 items-center rounded-badge pr-2 text-label transition-colors',
         indent(depth),
-        selected ? 'bg-surface-raised text-foreground' : 'text-muted-foreground hover:text-foreground',
+        selected || over ? 'bg-surface-raised text-foreground' : 'text-muted-foreground hover:text-foreground',
+        over && 'outline outline-1 outline-primary',
       )}
     >
       {onToggle ? (
@@ -92,6 +130,7 @@ export function TreeRow({
       >
         <Icon size={16} strokeWidth={1.5} className="shrink-0" />
         <span className="truncate">{label}</span>
+        {restricted && <EyeOff size={12} strokeWidth={1.5} aria-label="Restricted" className="shrink-0" />}
       </button>
       {menu && menu.length > 0 && (
         <DropdownMenu>
@@ -105,7 +144,7 @@ export function TreeRow({
               <Ellipsis size={16} strokeWidth={1.5} />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className={cn('w-52 p-2', OVERLAY_SURFACE)}>
+          <DropdownMenuContent align="start" className={cn(RIBBON_MENU, OVERLAY_SURFACE)}>
             {menu.map((item) => (
               <DropdownMenuItem key={item.label} className="cursor-pointer gap-3 px-3 py-2 text-label" onSelect={item.onSelect}>
                 <item.icon size={16} strokeWidth={1.5} className="shrink-0 text-primary" />
@@ -132,7 +171,13 @@ function Waiting({ depth }: { depth: number }) {
 /** One entry of a row's menu. */
 export type TreeAction = { icon: LucideIcon; label: string; onSelect: () => void }
 
-type Shared = { place: Place; onPlace: (place: Place) => void; actions?: (at: Place) => TreeAction[] }
+type Shared = {
+  place: Place
+  onPlace: (place: Place) => void
+  actions?: (at: Place) => TreeAction[]
+  /** Files dragged from the list were dropped on a client's files, an engagement or a folder. */
+  onDropFiles?: (at: Place) => void
+}
 
 /** One folder and, once opened, the folders inside it. */
 function FolderNode({
@@ -143,6 +188,7 @@ function FolderNode({
   depth,
   place,
   onPlace,
+  onDropFiles,
 }: {
   folder: DocumentFolder
   /** Every folder of the record. */
@@ -163,6 +209,7 @@ function FolderNode({
       <TreeRow
         depth={depth}
         label={folder.name}
+        restricted={folder.restricted}
         selected={placeKey(place) === placeKey(here)}
         open={children.length > 0 ? shownOpen : undefined}
         onToggle={children.length > 0 ? () => setOpen(!shownOpen) : undefined}
@@ -170,6 +217,7 @@ function FolderNode({
           setOpen(true)
           onPlace(here)
         }}
+        onDropFiles={onDropFiles && (() => onDropFiles(here))}
       />
       {shownOpen &&
         children.map((child) => (
@@ -182,6 +230,7 @@ function FolderNode({
             depth={depth + 1}
             place={place}
             onPlace={onPlace}
+            onDropFiles={onDropFiles}
           />
         ))}
     </>
@@ -189,7 +238,7 @@ function FolderNode({
 }
 
 /** A client's own files or an engagement, and under it that record's folders. */
-function RecordNode({ label, base, depth, place, onPlace, actions }: { label: string; base: Place; depth: number } & Shared) {
+function RecordNode({ label, base, depth, place, onPlace, actions, onDropFiles }: { label: string; base: Place; depth: number } & Shared) {
   const [open, setOpen] = useState(false)
   // Opened by hand, or because the place on show is on this record.
   const shownOpen = open || (place.record?.kind === base.record!.kind && place.record.id === base.record!.id)
@@ -202,6 +251,8 @@ function RecordNode({ label, base, depth, place, onPlace, actions }: { label: st
       <TreeRow
         depth={depth}
         label={label}
+        // An engagement is not a folder, so it doesn't look like one.
+        icon={base.record!.kind === 'engagement' ? BriefcaseBusiness : undefined}
         selected={placeKey(place) === placeKey(base)}
         menu={actions?.(base)}
         open={top.length > 0 ? shownOpen : undefined}
@@ -210,9 +261,22 @@ function RecordNode({ label, base, depth, place, onPlace, actions }: { label: st
           setOpen(true)
           onPlace(base)
         }}
+        onDropFiles={onDropFiles && (() => onDropFiles(base))}
       />
       {shownOpen &&
-        top.map((f) => <FolderNode key={f.id} folder={f} folders={all} trail={[]} base={base} depth={depth + 1} place={place} onPlace={onPlace} />)}
+        top.map((f) => (
+          <FolderNode
+            key={f.id}
+            folder={f}
+            folders={all}
+            trail={[]}
+            base={base}
+            depth={depth + 1}
+            place={place}
+            onPlace={onPlace}
+            onDropFiles={onDropFiles}
+          />
+        ))}
     </>
   )
 }
@@ -221,17 +285,26 @@ function RecordNode({ label, base, depth, place, onPlace, actions }: { label: st
 function ClientNode({
   client,
   engagements,
+  ownFiles,
+  depth,
   place,
   onPlace,
   actions,
-}: { client: { id: string; name: string }; engagements: { id: string; engagementName: string }[] } & Shared) {
+  onDropFiles,
+}: {
+  client: { id: string; name: string }
+  depth: number
+  engagements: { id: string; engagementName: string }[]
+  /** Whether the client's own files are offered. */
+  ownFiles: boolean
+} & Shared) {
   const [open, setOpen] = useState(false)
   const shownOpen = open || place.client?.id === client.id
   const here: Place = { client }
   return (
     <>
       <TreeRow
-        depth={1}
+        depth={depth}
         label={client.name}
         selected={placeKey(place) === placeKey(here)}
         menu={actions?.(here)}
@@ -244,29 +317,41 @@ function ClientNode({
       />
       {shownOpen && (
         <>
-          <RecordNode
-            label={tr('Client Documents')}
-            base={{ client, record: { kind: 'client', id: client.id, name: client.name } }}
-            depth={2}
-            place={place}
-            onPlace={onPlace}
-            actions={actions}
-          />
+          {ownFiles && (
+            <RecordNode
+              label={tr('Client Documents')}
+              base={{ client, record: { kind: 'client', id: client.id, name: client.name } }}
+              depth={depth + 1}
+              place={place}
+              onPlace={onPlace}
+              actions={actions}
+              onDropFiles={onDropFiles}
+            />
+          )}
           {engagements.map((e) => (
             <RecordNode
               key={e.id}
               label={e.engagementName}
               base={{ client, record: { kind: 'engagement', id: e.id, name: e.engagementName } }}
-              depth={2}
+              depth={depth + 1}
               place={place}
               onPlace={onPlace}
               actions={actions}
+              onDropFiles={onDropFiles}
             />
           ))}
         </>
       )}
     </>
   )
+}
+
+/** True until the tree has what it draws, so a page can wait and show both at once. */
+export function useTreeLoading() {
+  const { can } = usePermissions()
+  const clients = useClients(can('Clients', 'read'))
+  const engagements = useAllEngagements(can('Engagements', 'read'))
+  return clients.isLoading || engagements.isLoading
 }
 
 /**
@@ -278,47 +363,146 @@ export function DocumentTree({
   onPlace,
   actions,
   fallbackClients,
+  targets,
+  className,
+  onDropFiles,
+  sharedEntry,
 }: {
+  /** Offers Shared with Me above the clients, on a page whose list can show it. */
+  sharedEntry?: boolean
   /** The clients that have files, for someone who can't read the client list. */
   fallbackClients: { id: string; name: string }[]
+  /** Shows only these places instead: where a file may be moved to. */
+  targets?: MoveTarget[]
+  /** Its size and edges, when it isn't the page's left pane. */
+  className?: string
 } & Shared) {
   const { can } = usePermissions()
   const mayReadClients = can('Clients', 'read')
-  const listed = useClients(mayReadClients)
+  const listed = useClients(mayReadClients && !targets)
   // Every engagement in one go, so opening a client has nothing to wait for.
-  const engagements = useAllEngagements(can('Engagements', 'read'))
+  const engagements = useAllEngagements(can('Engagements', 'read') && !targets)
   const [open, setOpen] = useState(true)
-  const clients = mayReadClients
-    ? (listed.data ?? []).filter((c) => !c.isArchived).map((c) => ({ id: c.id, name: c.clientName }))
-    : fallbackClients
+  const clients =
+    targets ??
+    (mayReadClients ? (listed.data ?? []).filter((c) => !c.isArchived).map((c) => ({ id: c.id, name: c.clientName })) : fallbackClients)
   const sorted = [...clients].sort((a, b) => a.name.localeCompare(b.name))
+  const target = (id: string) => targets?.find((t) => t.id === id)
+
+  // Typing in the search box swaps the tree for what was found. Folders are
+  // only fetched once someone searches.
+  const [search, setSearch] = useState('')
+  const searching = search.trim().length > 0
+  const allFolders = useAllDocumentFolders(searching && !targets)
+  const matches = searching ? searchTree(search, sorted, engagements.data ?? [], allFolders.data ?? [], tr('Client Documents')) : []
 
   return (
-    <nav aria-label="Document folders" className="scrollbar-slim flex w-[300px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border p-2">
-      <TreeRow
-        depth={0}
-        label={tr('All Clients')}
-        selected={placeKey(place) === placeKey({})}
-        menu={actions?.({})}
-        open={open}
-        onToggle={() => setOpen((v) => !v)}
-        onSelect={() => {
-          setOpen(true)
-          onPlace({})
-        }}
-      />
-      {open && mayReadClients && listed.isLoading && <Waiting depth={1} />}
-      {open &&
-        sorted.map((c) => (
-          <ClientNode
-            key={c.id}
-            client={c}
-            engagements={(engagements.data ?? []).filter((e) => e.clientId === c.id)}
-            place={place}
-            onPlace={onPlace}
-            actions={actions}
+    <nav aria-label="Document folders" className={cn('flex flex-col', className ?? 'w-[300px] shrink-0 border-r border-border')}>
+      {!targets && (
+        <div className="shrink-0 px-2 pt-2">
+          <div className="relative">
+          <Search size={14} strokeWidth={1.5} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={search}
+            placeholder="Search Folders"
+            aria-label="Search Folders"
+            autoComplete={NO_AUTOFILL}
+            spellCheck={false}
+            maxLength={100}
+            className={cn(FIELD_INPUT, 'h-row px-9')}
+            onChange={(e) => setSearch(e.target.value)}
           />
-        ))}
+          {search && (
+            <button
+              type="button"
+              aria-label="Clear Search"
+              onClick={() => setSearch('')}
+              className="absolute top-1/2 right-2 flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-badge text-muted-foreground transition-colors hover:bg-surface-raised hover:text-foreground"
+            >
+              <X size={14} strokeWidth={1.5} />
+            </button>
+          )}
+          </div>
+        </div>
+      )}
+
+      {searching && (
+        <div className="scrollbar-slim flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
+          {matches.map((match) => {
+            const Icon = match.kind === 'client' ? Building2 : match.kind === 'engagement' ? BriefcaseBusiness : Folder
+            return (
+              <button
+                key={placeKey(match.place)}
+                type="button"
+                title={match.where ? `${match.where} / ${match.name}` : match.name}
+                // Going there closes the search, so the tree opens on the place picked.
+                onClick={() => {
+                  onPlace(match.place)
+                  setSearch('')
+                }}
+                className="flex shrink-0 cursor-pointer items-center gap-2 rounded-badge px-2 py-1.5 text-left text-label text-muted-foreground transition-colors hover:bg-surface-raised hover:text-foreground"
+              >
+                <Icon size={16} strokeWidth={1.5} className="shrink-0" />
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate text-foreground">{match.name}</span>
+                  {match.where && <span className="truncate text-helper">{match.where}</span>}
+                </span>
+              </button>
+            )
+          })}
+          {matches.length === 0 &&
+            (allFolders.isLoading ? <Waiting depth={0} /> : <EmptyState title="Nothing matches." hint="Try part of a name." />)}
+        </div>
+      )}
+
+      {/* Hidden rather than taken away while searching, so the branches opened by hand stay open. */}
+      <div className={cn('scrollbar-slim flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2', searching && 'hidden')}>
+        {/* A picker starts at the clients: neither of these is somewhere to put a file. */}
+        {!targets && (
+          <>
+            {sharedEntry && (
+              <TreeRow
+                depth={0}
+                label="Shared with Me"
+                icon={Share2}
+                selected={!!place.shared}
+                onSelect={() => onPlace({ shared: true })}
+              />
+            )}
+            <TreeRow
+              depth={0}
+              label={tr('All Clients')}
+              selected={placeKey(place) === placeKey({})}
+              menu={actions?.({})}
+              open={open}
+              onToggle={() => setOpen((v) => !v)}
+              onSelect={() => {
+                setOpen(true)
+                onPlace({})
+              }}
+            />
+          </>
+        )}
+        {open && !targets && mayReadClients && listed.isLoading && <Waiting depth={1} />}
+        {(open || targets) &&
+          sorted.map((c) => (
+            <ClientNode
+              key={c.id}
+              client={c}
+              depth={targets ? 0 : 1}
+              engagements={
+                targets
+                  ? (target(c.id)?.engagements ?? []).map((e) => ({ id: e.id, engagementName: e.name }))
+                  : (engagements.data ?? []).filter((e) => e.clientId === c.id)
+              }
+              ownFiles={target(c.id)?.canFile ?? true}
+              place={place}
+              onPlace={onPlace}
+              actions={actions}
+              onDropFiles={onDropFiles}
+            />
+          ))}
+      </div>
     </nav>
   )
 }

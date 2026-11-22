@@ -6,20 +6,12 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { TABLE_TD, TABLE_TH, TABLE_TR } from '@/components/shared/table-chrome'
 import { DocumentStatusChip } from '@/components/shared/document-status-chip'
+import { useUploadRules } from '@/hooks/use-upload-rules'
 import { formatInstantDate } from '@/lib/format'
+import { uploadAccept, uploadHint, uploadRefusal, type UploadRules } from '@/lib/upload-rules'
 import type { DocumentMetadata } from '@/lib/document-types'
 import type { StoredDocument } from '@/types/entities'
 
-// Mirrors supabase/functions/_shared/documents.ts, which is the one that
-// counts. This copy just saves a round trip to be told no.
-export const ACCEPTED_DOCUMENT_TYPES = [
-  'application/pdf',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-]
-export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
 
 /** Strips the `data:<type>;base64,` prefix, since the edge functions want the payload only. */
 export function readAsBase64(file: File): Promise<string> {
@@ -35,22 +27,16 @@ export function readAsBase64(file: File): Promise<string> {
 }
 
 /**
- * Keeps the files that are allowed and reports why the others were refused.
- * Exported so a caller with its own picker refuses the same things.
+ * Keeps the files the organisation allows and reports why the others were
+ * refused. Exported so a caller with its own picker refuses the same things.
  */
-export function acceptDocuments(candidates: FileList | null): File[] {
+export function acceptDocuments(candidates: FileList | null, rules: UploadRules): File[] {
   if (!candidates) return []
   const taken: File[] = []
   for (const file of Array.from(candidates)) {
-    if (!ACCEPTED_DOCUMENT_TYPES.includes(file.type)) {
-      notifyError(`${file.name} is not a supported file type.`)
-      continue
-    }
-    if (file.size > MAX_DOCUMENT_BYTES) {
-      notifyError(`${file.name} is over the 20MB limit.`)
-      continue
-    }
-    taken.push(file)
+    const refusal = uploadRefusal(file, rules)
+    if (refusal) notifyError(refusal)
+    else taken.push(file)
   }
   return taken
 }
@@ -104,6 +90,8 @@ export function DocumentsField({
 }) {
   const [downloading, setDownloading] = useState<string | null>(null)
   const [showRemoved, setShowRemoved] = useState(false)
+  const rules = useUploadRules()
+  const acceptList = uploadAccept(rules.types)
   // One hidden picker for every row's New Version, aimed at the row clicked.
   const versionInput = useRef<HTMLInputElement>(null)
   const versionTarget = useRef<StoredDocument | null>(null)
@@ -124,7 +112,7 @@ export function DocumentsField({
   }, [documents])
 
   function accept(candidates: FileList | null) {
-    const taken = acceptDocuments(candidates)
+    const taken = acceptDocuments(candidates, rules)
     if (taken.length > 0) onFilesChosen(taken)
   }
 
@@ -167,8 +155,8 @@ export function DocumentsField({
       {!readOnly && (
         <DropZone
           title="Add a file"
-          hint="Click to choose a file, or drag files here. PDF, Word or Excel, up to 20MB each."
-          accept={ACCEPTED_DOCUMENT_TYPES.join(',')}
+          hint={`Click to choose a file, or drag files here. ${uploadHint(rules)}`}
+          accept={acceptList}
           multiple
           busy={uploading}
           onFiles={accept}
@@ -177,10 +165,10 @@ export function DocumentsField({
       <input
         ref={versionInput}
         type="file"
-        accept={ACCEPTED_DOCUMENT_TYPES.join(',')}
+        accept={acceptList}
         className="hidden"
         onChange={(e) => {
-          const [file] = acceptDocuments(e.target.files)
+          const [file] = acceptDocuments(e.target.files, rules)
           const target = versionTarget.current
           e.target.value = ''
           if (file && target) onNewVersionChosen?.(target, file)

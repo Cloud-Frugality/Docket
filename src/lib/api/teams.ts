@@ -1,4 +1,5 @@
 import { invokeMutation, invokeQuery } from '@/lib/api/invoke'
+import type { CategoryField } from '@/lib/document-types'
 import type { TeamRole } from '@/lib/constants'
 import type { LegalEntity, LegalEntityInput } from '@/types/entities'
 import type { Terms } from '@/lib/terms'
@@ -26,6 +27,10 @@ export interface Organisation {
   allowSelfApproval: boolean
   /** Days a removed file stays in the recycle bin; null keeps it until deleted by hand. */
   binRetentionDays: number | null
+  /** The kinds of file that may be uploaded: keys of UPLOAD_FILE_TYPES. */
+  uploadTypes: string[]
+  /** The largest one file may be, in MB. */
+  uploadMaxMb: number
   /** What it calls a client and an engagement. */
   terms: Terms
 }
@@ -42,6 +47,8 @@ export interface OrganisationInput {
   engagementsEnabled: boolean
   allowSelfApproval: boolean
   binRetentionDays: number | null
+  uploadTypes: string[]
+  uploadMaxMb: number
   terms: Terms
 }
 
@@ -294,6 +301,8 @@ export interface DocumentCategory {
   /** Who it's offered to; an empty list is everyone. */
   engagementTypeIds: string[]
   businessUnitIds: string[]
+  /** The fields its files answer. */
+  fields: CategoryField[]
 }
 
 export function listDocumentCategories() {
@@ -310,6 +319,8 @@ export function saveDocumentCategory(input: {
   isBinding?: boolean
   engagementTypeIds: string[]
   businessUnitIds: string[]
+  /** Not sent leaves its fields as they are. */
+  fields?: CategoryField[]
 }) {
   return invokeMutation<{ message: string; id?: string }>(FN, 'save_document_category', input)
 }
@@ -322,6 +333,8 @@ export function deleteDocumentCategory(categoryId: string) {
 export interface DocumentTypeOption {
   name: string
   binding: boolean
+  /** The fields a file of this type answers. */
+  fields: CategoryField[]
 }
 
 /** The categories offered to one client or engagement; every active one when it isn't saved yet. */

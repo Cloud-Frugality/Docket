@@ -2,6 +2,7 @@ import { FunctionsFetchError, FunctionsHttpError, FunctionsRelayError } from '@s
 import type { DocumentMetadata } from '@/lib/document-types'
 import { supabase } from '@/lib/supabase'
 import { tr } from '@/lib/terms'
+import { uploadKindOf } from '@/lib/upload-rules'
 
 // Every Edge Function reads with a GET and query params, and mutates with a POST
 // naming an action.
@@ -36,7 +37,8 @@ async function withFunctionMessage(error: unknown): Promise<unknown> {
   try {
     const body = await error.context.json()
     // The functions write "client" and "engagement"; the organisation may not.
-    if (typeof body?.error === 'string') return new Error(tr(body.error))
+    // The status rides along, so an upload can tell "slow down" from a refusal.
+    if (typeof body?.error === 'string') return Object.assign(new Error(tr(body.error)), { status: error.context?.status })
   } catch {
     // fall through: no readable body
   }
@@ -75,6 +77,19 @@ export async function invokeMutation<T>(fn: FunctionName, action: string, body: 
   return data as T
 }
 
+// Uploading many files at once outruns the per-person limit. An upload waits
+// and goes again rather than fail halfway through a folder.
+async function invokeUploadStep<T>(fn: FunctionName, action: string, body: object): Promise<T> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await invokeMutation<T>(fn, action, body)
+    } catch (error) {
+      if ((error as { status?: number }).status !== 429 || tries >= 20) throw error
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+    }
+  }
+}
+
 /** A file's bytes into a bucket over a URL the server signed. */
 export async function uploadToSignedUrl(bucket: string, path: string, token: string, file: File) {
   const { error } = await supabase.storage.from(bucket).uploadToSignedUrl(path, token, file, { contentType: file.type })
@@ -96,16 +111,18 @@ export async function uploadDocument(
   /** What the file is, and the file it is a new version of. */
   extra: DocumentUploadExtra = {},
 ) {
-  const fileFacts = { fileName: file.name, contentType: file.type, sizeBytes: file.size }
-  const { path, token } = await invokeMutation<{ path: string; token: string }>(fn, 'document_upload_url', {
+  // The type comes from the file's name: browsers report none for some kinds, and differ on others.
+  const contentType = uploadKindOf(file.name)?.contentType ?? file.type
+  const fileFacts = { fileName: file.name, contentType, sizeBytes: file.size }
+  const { path, token } = await invokeUploadStep<{ path: string; token: string }>(fn, 'document_upload_url', {
     [idField]: id,
     ...fileFacts,
   })
   const { error } = await supabase.storage
     .from(bucket)
-    .uploadToSignedUrl(path, token, file, { contentType: file.type })
+    .uploadToSignedUrl(path, token, file, { contentType })
   if (error) throw new Error('The upload did not complete. Try again.')
-  return invokeMutation<{ message: string; id: string }>(fn, 'register_document', {
+  return invokeUploadStep<{ message: string; id: string }>(fn, 'register_document', {
     [idField]: id,
     path,
     ...fileFacts,
@@ -116,4 +133,6 @@ export async function uploadDocument(
 export interface DocumentUploadExtra {
   metadata?: DocumentMetadata
   versionOf?: string
+  /** The folder of its record a new file goes straight into. */
+  folderId?: string | null
 }

@@ -30,6 +30,7 @@ import { isOffered } from '@/lib/list-links'
 import { MAX_RETENTION_YEARS } from '@/lib/document-types'
 import { useOrgModules } from '@/hooks/use-org-locale'
 import { PANEL_BUTTON_PRIMARY } from '@/lib/ui-classes'
+import { CategoryFieldsEditor } from '@/components/settings/category-fields-editor'
 import { PanelHeading } from '@/components/settings/panel-heading'
 import { PanelSpinner } from '@/components/settings/panel-spinner'
 import { tr } from '@/lib/terms'
@@ -80,7 +81,16 @@ export function ListsPanel({ open }: { open: boolean }) {
           </button>
         ))}
       </span>
-      {list === 'units' ? <BusinessUnits open={open} /> : list === 'types' ? <EngagementTypes open={open} /> : <DocumentCategories open={open} />}
+      {list === 'units' ? (
+        <BusinessUnits open={open} />
+      ) : list === 'types' ? (
+        <EngagementTypes open={open} />
+      ) : (
+        <>
+          <DocumentCategories open={open} />
+          <CategoryFieldsEditor open={open} />
+        </>
+      )}
     </div>
   )
 }

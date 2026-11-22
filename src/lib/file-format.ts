@@ -1,4 +1,4 @@
-/** PDF, Word or Excel, from the stored content type (the only three allowed). */
+/** PDF, Word or Excel, from the stored content type; any other kind reads as a plain file. */
 export function fileFormat(contentType: string) {
   if (contentType.includes('pdf')) return 'PDF'
   if (contentType.includes('word')) return 'Word'

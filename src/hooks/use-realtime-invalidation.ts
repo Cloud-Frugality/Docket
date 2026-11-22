@@ -21,6 +21,12 @@ const INVALIDATE: Record<string, string[]> = {
   engagement_documents: [QK.engagementDocuments, QK.documents, QK.documentFacets, QK.documentVersions, QK.fileApproval, QK.documentDashboard],
   client_documents: [QK.clientDocuments, QK.documents, QK.documentFacets, QK.documentVersions, QK.fileApproval, QK.documentDashboard],
   document_folders: [QK.documentFolders],
+  document_events: [QK.documentHistory],
+  document_disposals: [QK.documentDisposals],
+  // Who may see what changes every list of files and folders.
+  document_access: [QK.documentAccess, QK.documentFolders, QK.documents, QK.documentFacets, QK.documentVersions, QK.documentDashboard, QK.engagementDocuments, QK.clientDocuments],
+  // A share changes what the person it names sees.
+  document_shares: [QK.documentAccess, QK.documents, QK.documentFacets, QK.documentVersions, QK.documentDashboard],
   document_categories: [QK.documentCategories, QK.documentTypes],
   document_category_engagement_types: [QK.documentCategories, QK.documentTypes],
   document_category_business_units: [QK.documentCategories, QK.documentTypes],

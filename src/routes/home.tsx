@@ -11,6 +11,7 @@ import { formatInstantDate } from '@/lib/format'
 import { PANEL_BUTTON, PANEL_PADDING } from '@/lib/ui-classes'
 import { tr } from '@/lib/terms'
 import { EmptyState } from '@/components/shared/empty-state'
+import { PageLoading } from '@/components/shared/page-loading'
 import { PanelBreadcrumb } from '@/components/shared/panel-breadcrumb'
 import { DocumentDetailsDrawer } from '@/components/shared/document-details-drawer'
 import { FormSection, ReadOnlyValue } from '@/components/shared/dialog-form'
@@ -60,6 +61,9 @@ function Dashboard() {
   const shown = open ?? lastOpen
 
   const stateData = APPROVAL_STATES.map((s) => ({ label: APPROVAL_STATE_LABELS[s], value: data?.byState[s] ?? 0 })).filter((d) => d.value > 0)
+
+  // One wait for the whole dashboard, rather than a spinner a card.
+  if (loading) return <PageLoading />
 
   return (
     <div className="-m-6 h-svh">

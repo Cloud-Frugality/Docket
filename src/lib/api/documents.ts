@@ -1,4 +1,5 @@
 import { invokeMutation, invokeQuery, type FunctionName } from '@/lib/api/invoke'
+import type { DocumentEvent } from '@/lib/document-types'
 import type { ApprovalState, DocumentMetadata } from '@/lib/document-types'
 
 // Two halves: the file actions every document-carrying function shares (they
@@ -59,6 +60,10 @@ export interface RegisterDocument {
   retainUntil: string | null
   /** The folder it is in; null when it sits directly on its record. */
   folderId: string | null
+  /** Its answers to its category's own fields, by field key. */
+  custom: Record<string, string>
+  /** Only the people and teams named for it see it. */
+  restricted: boolean
 }
 
 /** One file's approval, hold and retention, and what the caller may do about them. */
@@ -127,6 +132,10 @@ export interface RegisterFilters {
   kept: boolean
   /** The recycle bin: removed files, not the live ones. */
   removed?: boolean
+  /** Only what someone shared with the caller. */
+  shared?: boolean
+  /** Only files whose retention has run out and that nothing holds. */
+  due?: boolean
 }
 
 export function listDocumentRegister(filters: RegisterFilters, offset: number, limit: number) {
@@ -145,6 +154,8 @@ export function listDocumentRegister(filters: RegisterFilters, offset: number, l
     approvalStates: filters.approvalStates.join(',') || undefined,
     kept: filters.kept ? 'true' : undefined,
     removed: filters.removed ? 'true' : undefined,
+    shared: filters.shared ? 'true' : undefined,
+    due: filters.due ? 'true' : undefined,
     offset: String(offset),
     limit: String(limit),
   })
@@ -191,15 +202,107 @@ export function setFileHold(input: { record: RegisterRecord; documentId: string;
   return invokeMutation<{ message: string }>(FN, 'set_hold', input)
 }
 
+/** One line of the disposal record: a file destroyed at the end of its retention. */
+export interface DocumentDisposal {
+  id: string
+  record: RegisterRecord
+  fileName: string
+  documentType: string
+  clientName: string
+  recordName: string
+  /** How many versions went with it. */
+  versions: number
+  retainedUntil: string
+  reason: string
+  disposedByDisplayName: string
+  disposedAtUtc: string
+}
+
+export function listDocumentDisposals(search: string, offset: number, limit: number) {
+  return invokeQuery<{ disposals: DocumentDisposal[]; total: number }>(FN, {
+    action: 'disposals',
+    search: search || undefined,
+    offset: String(offset),
+    limit: String(limit),
+  })
+}
+
+/** Destroys a file past its retention, every version with it. The reason is kept for good. */
+export function disposeDocument(input: { record: RegisterRecord; documentId: string; reason: string }) {
+  return invokeMutation<{ message: string }>(FN, 'dispose', input)
+}
+
+/** Keeps a file until a later day than its category said. */
+export function extendRetention(input: { record: RegisterRecord; documentId: string; retainUntil: string }) {
+  return invokeMutation<{ message: string }>(FN, 'extend_retention', input)
+}
+
 /** A folder on a client or an engagement. The page nests them by parent. */
 export interface DocumentFolder {
   id: string
   parentId: string | null
   name: string
+  /** Only the people and teams named for it see it, and what is inside. */
+  restricted: boolean
 }
 
 export function listDocumentFolders(record: RegisterRecord, recordId: string) {
   return invokeQuery<{ folders: DocumentFolder[] }>(FN, { action: 'folders', record, recordId }).then((r) => r.folders)
+}
+
+/** A folder with the client or engagement it is on, for the tree's search. */
+export interface PlacedFolder extends DocumentFolder {
+  record: RegisterRecord
+  recordId: string
+}
+
+/** Every folder the caller may enter, on every record. */
+export function listAllDocumentFolders() {
+  return invokeQuery<{ folders: PlacedFolder[] }>(FN, { action: 'all_folders' }).then((r) => r.folders)
+}
+
+/** One line of a file's history. */
+export interface DocumentHistoryEvent {
+  id: string
+  action: DocumentEvent
+  /** Null when the nightly clean-up did it. */
+  actorDisplayName: string | null
+  detail: string | null
+  atUtc: string
+}
+
+export function getDocumentHistory(record: RegisterRecord, familyId: string) {
+  return invokeQuery<{ events: DocumentHistoryEvent[] }>(FN, { action: 'history', record, familyId }).then((r) => r.events)
+}
+
+/** A folder, or a file, whose access is being read or set. */
+export type AccessTarget = { folderId: string } | { record: RegisterRecord; documentId: string }
+
+/** Who may see a folder or a file. Not restricted means everyone who can see its record. */
+export interface DocumentAccess {
+  restricted: boolean
+  people: { id: string; name: string }[]
+  teams: { id: string; name: string }[]
+  /** Who it is shared with: people who would otherwise only see their own files. */
+  sharedPeople: { id: string; name: string }[]
+  sharedTeams: { id: string; name: string }[]
+  canEdit: boolean
+}
+
+export function getDocumentAccess(target: AccessTarget) {
+  return invokeQuery<{ access: DocumentAccess }>(FN, { action: 'access', ...target }).then((r) => r.access)
+}
+
+/** The restriction and the sharing save apart: a part left out is unchanged. */
+export function setDocumentAccess(
+  input: AccessTarget & { restricted?: boolean; personIds?: string[]; teamIds?: string[]; shared?: { personIds: string[]; teamIds: string[] } },
+) {
+  return invokeMutation<{ message: string }>(FN, 'set_access', input)
+}
+
+/** Gives a client or engagement the folders of its template, leaving the ones it has. */
+export function applyFolderTemplate(input: { record: RegisterRecord; recordId: string }) {
+  return invokeMutation<{ message: string; created: number }>(FN, 'apply_folder_template', input)
 }
 
 export function createDocumentFolder(input: { record: RegisterRecord; recordId: string; parentId: string | null; name: string }) {
@@ -214,9 +317,30 @@ export function deleteDocumentFolder(folderId: string) {
   return invokeMutation<{ message: string }>(FN, 'delete_folder', { folderId })
 }
 
-/** Into a folder of the file's own record, or with null back onto the record. */
-export function moveDocument(input: { record: RegisterRecord; documentId: string; folderId: string | null }) {
+/**
+ * Into a folder, or with null onto the record itself. `to` names another
+ * client or engagement to move it to; without it the file stays on its own.
+ */
+export function moveDocument(input: {
+  record: RegisterRecord
+  documentId: string
+  folderId: string | null
+  to?: { record: RegisterRecord; recordId: string }
+}) {
   return invokeMutation<{ message: string }>(FN, 'move_document', input)
+}
+
+/** A client the caller may move files to, with its engagements they may add to. */
+export interface MoveTarget {
+  id: string
+  name: string
+  /** Whether a file can go on the client itself, not only on its engagements. */
+  canFile: boolean
+  engagements: { id: string; name: string }[]
+}
+
+export function getMoveTargets() {
+  return invokeQuery<{ targets: MoveTarget[] }>(FN, { action: 'move_targets' }).then((r) => r.targets)
 }
 
 export function getDocumentDashboard() {

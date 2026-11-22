@@ -27,6 +27,7 @@ export function uploadEngagementDocument(input: { engagementId: string; file: Fi
   return uploadDocument(FN, 'engagement-documents', 'engagementId', input.engagementId, input.file, {
     metadata: input.metadata,
     versionOf: input.versionOf,
+    folderId: input.folderId,
   })
 }
 
