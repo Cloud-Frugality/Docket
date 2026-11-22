@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
-import { Building, FolderTree, NotebookText, Scale, ShieldCogCorner, UserCheck } from 'lucide-react'
+import { Building, FolderTree, NotebookText, Scale, ShieldCheck, ShieldCogCorner, UserCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { SheetFooter } from '@/components/ui/sheet'
 import { AppSheet } from '@/components/shared/app-sheet'
@@ -13,8 +13,9 @@ import { FolderTemplatesPanel } from '@/components/settings/folder-templates-pan
 import { ListsPanel } from '@/components/settings/lists-panel'
 import { OrganisationPanel } from '@/components/settings/organisation-panel'
 import type { PanelActions } from '@/components/settings/panel'
+import { UploadSecurityPanel } from '@/components/settings/upload-security-panel'
 
-type Section = 'organisation' | 'entities' | 'lists' | 'groups' | 'folders' | 'roles'
+type Section = 'organisation' | 'security' | 'entities' | 'lists' | 'groups' | 'folders' | 'roles'
 
 /**
  * Settings: one drawer, its sections named down the left and the chosen one
@@ -38,6 +39,7 @@ export function SettingsDrawer({
     ...(globalAdmin
       ? ([
           { key: 'organisation', label: 'Organisation', icon: Building },
+          { key: 'security', label: 'Upload Security', icon: ShieldCheck },
           { key: 'entities', label: 'Legal Entities', icon: Scale },
           { key: 'lists', label: 'Lists', icon: NotebookText },
           { key: 'groups', label: 'Approver Groups', icon: UserCheck },
@@ -57,19 +59,21 @@ export function SettingsDrawer({
   const markOrganisation = useCallback((dirty: boolean, saving: boolean) => setStates((prev) => ({ ...prev, organisation: { dirty, saving } })), [])
   const markEntities = useCallback((dirty: boolean, saving: boolean) => setStates((prev) => ({ ...prev, entities: { dirty, saving } })), [])
   const organisationActions = useRef<PanelActions | null>(null)
+  const markSecurity = useCallback((dirty: boolean, saving: boolean) => setStates((prev) => ({ ...prev, security: { dirty, saving } })), [])
+  const securityActions = useRef<PanelActions | null>(null)
   const markRoles = useCallback((dirty: boolean, saving: boolean) => setStates((prev) => ({ ...prev, roles: { dirty, saving } })), [])
   const rolesActions = useRef<PanelActions | null>(null)
   const entitiesActions = useRef<PanelActions | null>(null)
   // The footer works on the section on show.
   const shown = states[section]
-  const actions = { organisation: organisationActions, entities: entitiesActions, roles: rolesActions, lists: null, groups: null, folders: null }[section]
+  const actions = { organisation: organisationActions, security: securityActions, entities: entitiesActions, roles: rolesActions, lists: null, groups: null, folders: null }[section]
 
   return (
     <AppSheet
       open={open}
       onOpenChange={onOpenChange}
       // Unsaved work in any section, so closing asks first.
-      unsavedValue={!!states.organisation?.dirty}
+      unsavedValue={!!states.organisation?.dirty || !!states.security?.dirty}
       title="Settings"
       subtitle="Everything that configures the app, in one place."
       width={820}
@@ -103,6 +107,9 @@ export function SettingsDrawer({
             <>
               <div hidden={section !== 'organisation'}>
                 <OrganisationPanel open={open} onStateChange={markOrganisation} actionsRef={organisationActions} />
+              </div>
+              <div hidden={section !== 'security'}>
+                <UploadSecurityPanel open={open} onStateChange={markSecurity} actionsRef={securityActions} />
               </div>
               <div hidden={section !== 'entities'}>
                 <EntitiesPanel open={open} onStateChange={markEntities} actionsRef={entitiesActions} />

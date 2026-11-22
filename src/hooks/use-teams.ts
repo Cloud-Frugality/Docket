@@ -33,6 +33,7 @@ import {
   saveTeamSettings,
   updateBusinessUnit,
   updateEngagementType,
+  saveUploadChecks,
   updateOrganisation,
   updatePersonTeams,
   getLocaleDrift,
@@ -117,6 +118,14 @@ export function useUpdateOrganisation() {
   return useMutation({
     mutationFn: (input: OrganisationInput) => updateOrganisation(input),
     onSuccess: () => queryClient.invalidateQueries(),
+  })
+}
+
+export function useSaveUploadChecks() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: saveUploadChecks,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [QK.teams] }),
   })
 }
 

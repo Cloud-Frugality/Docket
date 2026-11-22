@@ -24,11 +24,20 @@ describe('withPendingRule', () => {
 })
 
 describe('fileFormat and fileSize', () => {
-  it('names the three formats a file can be', () => {
+  it('names the kind of file a content type is', () => {
     expect(fileFormat('application/pdf')).toBe('PDF')
+    expect(fileFormat('application/msword')).toBe('Word')
     expect(fileFormat('application/vnd.openxmlformats-officedocument.wordprocessingml.document')).toBe('Word')
     expect(fileFormat('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')).toBe('Excel')
-    expect(fileFormat('text/plain')).toBe('File')
+    expect(fileFormat('application/vnd.ms-visio.drawing')).toBe('Visio')
+    expect(fileFormat('application/vnd.jgraph.mxfile')).toBe('Draw.io')
+    expect(fileFormat('message/rfc822')).toBe('Email')
+    expect(fileFormat('text/plain')).toBe('Text and CSV')
+  })
+
+  it('calls anything it does not know a plain file', () => {
+    expect(fileFormat('application/zip')).toBe('File')
+    expect(fileFormat('')).toBe('File')
   })
 
   it('never shows a file as 0 KB, and switches to MB at one', () => {

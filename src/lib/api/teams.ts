@@ -31,6 +31,8 @@ export interface Organisation {
   uploadTypes: string[]
   /** The largest one file may be, in MB. */
   uploadMaxMb: number
+  /** The checks on an uploaded file that are switched off: keys of UPLOAD_CHECKS. */
+  uploadChecksOff: string[]
   /** What it calls a client and an engagement. */
   terms: Terms
 }
@@ -178,6 +180,11 @@ export function saveTeamMembers(teamId: string, members: { personId: string; rol
 /** Adds one person to teams the caller runs, as a member, and takes them out of others. */
 export function updatePersonTeams(personId: string, addTeamIds: string[], removeTeamIds: string[]) {
   return invokeMutation<{ message: string }>(FN, 'update_person_teams', { personId, addTeamIds, removeTeamIds })
+}
+
+/** Which of the checks on an uploaded file are switched off. The whole list, each time. */
+export function saveUploadChecks(off: string[]) {
+  return invokeMutation<{ message: string }>(FN, 'save_upload_checks', { off })
 }
 
 export function updateOrganisation(input: OrganisationInput) {

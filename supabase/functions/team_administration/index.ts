@@ -14,6 +14,7 @@ import { idList } from "../_shared/list-links.ts";
 import { parseTemplateFolders } from "../_shared/folder-templates.ts";
 import { parseBinDays } from "../_shared/document-rules.ts";
 import { parseUploadRules, storedUploadRules, uploadMimeTypes } from "../_shared/upload-rules.ts";
+import { parseChecksOff, UPLOAD_CHECKS } from "../_shared/file-inspection.ts";
 import { parseCategoryFields, storedFields } from "../_shared/document-fields.ts";
 import { allowedDocumentTypes } from "../_shared/document-categories.ts";
 import { draftRuleRight, parseGroupName, parseRetentionYears, RULE_SCOPES, type RuleScope } from "../_shared/file-approval.ts";
@@ -51,7 +52,7 @@ async function roleInTeam(serviceClient: ServiceClient, teamId: string, userId: 
 async function theOrganisation(serviceClient: ServiceClient) {
   return await serviceClient
     .from("organisations")
-    .select("id, name, default_country_code, lock_country, default_currency, lock_currency, time_zone, date_format, clients_enabled, engagements_enabled, allow_self_approval, bin_retention_days, upload_types, upload_max_mb, client_term, clients_term, engagement_term, engagements_term")
+    .select("id, name, default_country_code, lock_country, default_currency, lock_currency, time_zone, date_format, clients_enabled, engagements_enabled, allow_self_approval, bin_retention_days, upload_types, upload_max_mb, upload_checks_off, client_term, clients_term, engagement_term, engagements_term")
     .order("created_at")
     .limit(1)
     .single();
@@ -476,6 +477,8 @@ Deno.serve((request) =>
         // The kinds of file that may be uploaded, and how big one may be.
         uploadTypes: storedUploadRules(org.upload_types, org.upload_max_mb).types,
         uploadMaxMb: storedUploadRules(org.upload_types, org.upload_max_mb).maxMb,
+        // The checks on an uploaded file that are switched off.
+        uploadChecksOff: parseChecksOff(org.upload_checks_off) ?? [],
         // What the organisation calls a client and an engagement.
         terms: { client: org.client_term, clients: org.clients_term, engagement: org.engagement_term, engagements: org.engagements_term },
       },
@@ -762,6 +765,23 @@ Deno.serve((request) =>
     });
     if (error) return internalError(request, error, "organisation locale");
     return jsonResponse({ message: "Organisation updated." }, request);
+  };
+
+  // POST { off }: which of the checks on an uploaded file are switched off. The whole list, each time.
+  const saveUploadChecks = async (): Promise<Response> => {
+    if (!globalAdmin) return jsonResponse({ error: GLOBAL_ONLY }, request, 403);
+    const off = parseChecksOff(payload.off);
+    if (!off || !Array.isArray(payload.off) || off.length !== new Set(payload.off).size) {
+      return jsonResponse({ error: `The checks switched off must be a list of: ${UPLOAD_CHECKS.join(", ")}.` }, request, 400);
+    }
+    const { data: org, error: orgErr } = await theOrganisation(serviceClient);
+    if (orgErr) return internalError(request, orgErr, "organisation");
+    const { error } = await serviceClient
+      .from("organisations")
+      .update({ upload_checks_off: off, updated_at: new Date().toISOString(), updated_by: callerId })
+      .eq("id", org.id);
+    if (error) return internalError(request, error, "upload checks");
+    return jsonResponse({ message: "Upload security saved." }, request);
   };
 
   // Engagement types: global admins keep the list. A type in use is switched off
@@ -1173,6 +1193,7 @@ Deno.serve((request) =>
     save_members: saveMembers,
     update_person_teams: updatePersonTeams,
     update_organisation: updateOrganisation,
+    save_upload_checks: saveUploadChecks,
     create_business_unit: createBusinessUnit,
     update_business_unit: updateBusinessUnit,
     delete_business_unit: deleteBusinessUnit,

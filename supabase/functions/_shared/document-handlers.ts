@@ -11,6 +11,7 @@ import { internalError, jsonResponse } from "./http.ts";
 import { isUuid } from "./validation.ts";
 import { documentStoragePath, validateDocument } from "./documents.ts";
 import { storedUploadRules, type UploadRules } from "./upload-rules.ts";
+import { inspectFile, parseChecksOff } from "./file-inspection.ts";
 import { buildDisplayNameMap } from "./display-names.ts";
 import { callerLevel, callerTeams, LEVEL_ALL, LEVEL_OWN } from "./permissions.ts";
 import { legacyMetadata, parseDocumentMetadata, removalRefusal, type DocumentRecord } from "./document-rules.ts";
@@ -241,12 +242,16 @@ export async function handleDocumentUrl(
   return jsonResponse({ url: signed.signedUrl, fileName: doc.file_name }, request);
 }
 
-/** The kinds of file and the size the organisation allows. Read on each upload, so a change takes hold at once. */
-async function uploadRules(serviceClient: ServiceClient): Promise<UploadRules> {
+/**
+ * The kinds of file and the size the organisation allows, and the checks on
+ * an upload it has switched off. Read on each upload, so a change takes hold
+ * at once.
+ */
+async function uploadRules(serviceClient: ServiceClient): Promise<UploadRules & { checksOff: string[] }> {
   const { data, error } = await serviceClient
-    .from("organisations").select("upload_types, upload_max_mb").order("created_at").limit(1).maybeSingle();
+    .from("organisations").select("upload_types, upload_max_mb, upload_checks_off").order("created_at").limit(1).maybeSingle();
   if (error) throw error;
-  return storedUploadRules(data?.upload_types, data?.upload_max_mb);
+  return { ...storedUploadRules(data?.upload_types, data?.upload_max_mb), checksOff: parseChecksOff(data?.upload_checks_off) ?? [] };
 }
 
 /** POST { entityId, fileName, contentType, sizeBytes }: validates, then mints
@@ -315,7 +320,8 @@ export async function handleRegisterDocument(
     return jsonResponse({ error: "Invalid versionOf." }, request, 400);
   }
 
-  const invalid = validateDocument({ fileName, contentType, sizeBytes: claimedSize }, await uploadRules(serviceClient));
+  const rules = await uploadRules(serviceClient);
+  const invalid = validateDocument({ fileName, contentType, sizeBytes: claimedSize }, rules);
   if (invalid) return jsonResponse({ error: invalid }, request, 400);
 
   // No details sent: file it as Other / Final so older callers still upload.
@@ -379,6 +385,18 @@ export async function handleRegisterDocument(
   if (!object) {
     return jsonResponse({ error: "That file has not finished uploading. Try again." }, request, 400);
   }
+  // What actually arrived is opened and checked before it is filed: it has to
+  // be the kind its name says, with nothing in it that runs. The organisation
+  // can switch each check off.
+  const { data: stored, error: readError } = await serviceClient.storage.from(cfg.bucket).download(path);
+  if (readError || !stored) return internalError(request, readError, `read ${cfg.entityLabel} document`);
+  const refusal = await inspectFile(new Uint8Array(await stored.arrayBuffer()), fileName, rules.checksOff);
+  if (refusal) {
+    await serviceClient.storage.from(cfg.bucket).remove([path]);
+    console.warn("upload refused on inspection", cfg.record, entityId, callerId, refusal);
+    return jsonResponse({ error: refusal }, request, 400);
+  }
+
   const storedSize = Number(
     (object as { metadata?: { size?: unknown; contentLength?: unknown } }).metadata?.size ??
       (object as { metadata?: { size?: unknown; contentLength?: unknown } }).metadata?.contentLength ??
