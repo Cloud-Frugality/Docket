@@ -25,7 +25,7 @@ import { useClients } from '@/hooks/use-clients'
 import { useAllDocumentFolders, useDocumentFolders } from '@/hooks/use-documents'
 import { useAllEngagements } from '@/hooks/use-engagements'
 import { usePermissions } from '@/hooks/use-permissions'
-import type { DocumentFolder, MoveTarget, RegisterRecord } from '@/lib/api/documents'
+import type { DocumentFolder, FileCounts, MoveTarget, RegisterRecord } from '@/lib/api/documents'
 import { searchTree } from '@/lib/document-tree-search'
 import { tr } from '@/lib/terms'
 
@@ -64,9 +64,12 @@ export function TreeRow({
   menu,
   restricted,
   onDropFiles,
+  count,
 }: {
   /** Files dragged from the list can be dropped on this row. */
   onDropFiles?: () => void
+  /** How many files are here, shown at the end of the row. */
+  count?: number
   depth: number
   label: string
   /** Instead of the folder, on a tree that isn't of folders. */
@@ -130,6 +133,11 @@ export function TreeRow({
       >
         <Icon size={16} strokeWidth={1.5} className="shrink-0" />
         <span className="truncate">{label}</span>
+        {count !== undefined && (
+          <span aria-label={`${count} ${count === 1 ? 'document' : 'documents'}`} className="shrink-0">
+            ({count})
+          </span>
+        )}
         {restricted && <EyeOff size={12} strokeWidth={1.5} aria-label="Restricted" className="shrink-0" />}
       </button>
       {menu && menu.length > 0 && (
@@ -177,6 +185,8 @@ type Shared = {
   actions?: (at: Place) => TreeAction[]
   /** Files dragged from the list were dropped on a client's files, an engagement or a folder. */
   onDropFiles?: (at: Place) => void
+  /** Given, every client, record and folder shows how many files it holds. */
+  counts?: FileCounts
 }
 
 /** One folder and, once opened, the folders inside it. */
@@ -189,6 +199,7 @@ function FolderNode({
   place,
   onPlace,
   onDropFiles,
+  counts,
 }: {
   folder: DocumentFolder
   /** Every folder of the record. */
@@ -218,6 +229,7 @@ function FolderNode({
           onPlace(here)
         }}
         onDropFiles={onDropFiles && (() => onDropFiles(here))}
+        count={counts && (counts.folders ? (counts.folders[folder.id] ?? 0) : folder.files)}
       />
       {shownOpen &&
         children.map((child) => (
@@ -231,20 +243,32 @@ function FolderNode({
             place={place}
             onPlace={onPlace}
             onDropFiles={onDropFiles}
+            counts={counts}
           />
         ))}
     </>
   )
 }
 
+// With folder counts given, only the folders that hold something and the ones above them.
+export function holding<F extends { id: string; parentId: string | null }>(folders: F[], counts?: Record<string, number>) {
+  if (!counts) return folders
+  const keep = new Set<string>()
+  for (const folder of folders) {
+    if (!counts[folder.id]) continue
+    for (let at: F | undefined = folder; at && !keep.has(at.id); at = folders.find((f) => f.id === at?.parentId)) keep.add(at.id)
+  }
+  return folders.filter((f) => keep.has(f.id))
+}
+
 /** A client's own files or an engagement, and under it that record's folders. */
-function RecordNode({ label, base, depth, place, onPlace, actions, onDropFiles }: { label: string; base: Place; depth: number } & Shared) {
+function RecordNode({ label, base, depth, place, onPlace, actions, onDropFiles, counts }: { label: string; base: Place; depth: number } & Shared) {
   const [open, setOpen] = useState(false)
   // Opened by hand, or because the place on show is on this record.
   const shownOpen = open || (place.record?.kind === base.record!.kind && place.record.id === base.record!.id)
   // Asked for as soon as the row shows, so it only gets an arrow when it has folders.
   const folders = useDocumentFolders(base.record!.kind, base.record!.id)
-  const all = folders.data ?? []
+  const all = holding(folders.data ?? [], counts?.folders)
   const top = all.filter((f) => !f.parentId)
   return (
     <>
@@ -262,6 +286,8 @@ function RecordNode({ label, base, depth, place, onPlace, actions, onDropFiles }
           onPlace(base)
         }}
         onDropFiles={onDropFiles && (() => onDropFiles(base))}
+        // A record lists every file on it, so that is what it counts.
+        count={counts && (counts.records[`${base.record!.kind}:${base.record!.id}`] ?? 0)}
       />
       {shownOpen &&
         top.map((f) => (
@@ -275,6 +301,7 @@ function RecordNode({ label, base, depth, place, onPlace, actions, onDropFiles }
             place={place}
             onPlace={onPlace}
             onDropFiles={onDropFiles}
+            counts={counts}
           />
         ))}
     </>
@@ -291,6 +318,7 @@ function ClientNode({
   onPlace,
   actions,
   onDropFiles,
+  counts,
 }: {
   client: { id: string; name: string }
   depth: number
@@ -308,6 +336,8 @@ function ClientNode({
         label={client.name}
         selected={placeKey(place) === placeKey(here)}
         menu={actions?.(here)}
+        // Its own files and every engagement's, as its list shows them.
+        count={counts && (counts.clients[client.id] ?? 0)}
         open={shownOpen}
         onToggle={() => setOpen(!shownOpen)}
         onSelect={() => {
@@ -326,6 +356,7 @@ function ClientNode({
               onPlace={onPlace}
               actions={actions}
               onDropFiles={onDropFiles}
+              counts={counts}
             />
           )}
           {engagements.map((e) => (
@@ -338,20 +369,13 @@ function ClientNode({
               onPlace={onPlace}
               actions={actions}
               onDropFiles={onDropFiles}
+              counts={counts}
             />
           ))}
         </>
       )}
     </>
   )
-}
-
-/** True until the tree has what it draws, so a page can wait and show both at once. */
-export function useTreeLoading() {
-  const { can } = usePermissions()
-  const clients = useClients(can('Clients', 'read'))
-  const engagements = useAllEngagements(can('Engagements', 'read'))
-  return clients.isLoading || engagements.isLoading
 }
 
 /**
@@ -367,6 +391,8 @@ export function DocumentTree({
   className,
   onDropFiles,
   sharedEntry,
+  counts,
+  allRow,
 }: {
   /** Offers Shared with Me above the clients, on a page whose list can show it. */
   sharedEntry?: boolean
@@ -374,6 +400,8 @@ export function DocumentTree({
   fallbackClients: { id: string; name: string }[]
   /** Shows only these places instead: where a file may be moved to. */
   targets?: MoveTarget[]
+  /** Keeps the All Clients row above `targets`, on a page that browses them. */
+  allRow?: boolean
   /** Its size and edges, when it isn't the page's left pane. */
   className?: string
 } & Shared) {
@@ -388,17 +416,25 @@ export function DocumentTree({
     (mayReadClients ? (listed.data ?? []).filter((c) => !c.isArchived).map((c) => ({ id: c.id, name: c.clientName })) : fallbackClients)
   const sorted = [...clients].sort((a, b) => a.name.localeCompare(b.name))
   const target = (id: string) => targets?.find((t) => t.id === id)
+  // A picker starts at the clients, with nothing above them.
+  const picker = !!targets && !allRow
 
   // Typing in the search box swaps the tree for what was found. Folders are
   // only fetched once someone searches.
   const [search, setSearch] = useState('')
   const searching = search.trim().length > 0
-  const allFolders = useAllDocumentFolders(searching && !targets)
-  const matches = searching ? searchTree(search, sorted, engagements.data ?? [], allFolders.data ?? [], tr('Client Documents')) : []
+  const allFolders = useAllDocumentFolders(searching && !picker)
+  // Given places search only those, and only the folders that hold something.
+  const searched = targets
+    ? targets.flatMap((t) => t.engagements.map((e) => ({ id: e.id, engagementName: e.name, clientId: t.id })))
+    : (engagements.data ?? [])
+  const matches = searching
+    ? searchTree(search, sorted, searched, holding(allFolders.data ?? [], counts?.folders), tr('Client Documents'))
+    : []
 
   return (
     <nav aria-label="Document folders" className={cn('flex flex-col', className ?? 'w-[300px] shrink-0 border-r border-border')}>
-      {!targets && (
+      {!picker && (
         <div className="shrink-0 px-2 pt-2">
           <div className="relative">
           <Search size={14} strokeWidth={1.5} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" />
@@ -457,8 +493,8 @@ export function DocumentTree({
 
       {/* Hidden rather than taken away while searching, so the branches opened by hand stay open. */}
       <div className={cn('scrollbar-slim flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2', searching && 'hidden')}>
-        {/* A picker starts at the clients: neither of these is somewhere to put a file. */}
-        {!targets && (
+        {/* Neither of these is somewhere to put a file. */}
+        {!picker && (
           <>
             {sharedEntry && (
               <TreeRow
@@ -474,6 +510,7 @@ export function DocumentTree({
               label={tr('All Clients')}
               selected={placeKey(place) === placeKey({})}
               menu={actions?.({})}
+              count={counts && Object.values(counts.clients).reduce((sum, n) => sum + n, 0)}
               open={open}
               onToggle={() => setOpen((v) => !v)}
               onSelect={() => {
@@ -484,12 +521,12 @@ export function DocumentTree({
           </>
         )}
         {open && !targets && mayReadClients && listed.isLoading && <Waiting depth={1} />}
-        {(open || targets) &&
+        {(open || picker) &&
           sorted.map((c) => (
             <ClientNode
               key={c.id}
               client={c}
-              depth={targets ? 0 : 1}
+              depth={picker ? 0 : 1}
               engagements={
                 targets
                   ? (target(c.id)?.engagements ?? []).map((e) => ({ id: e.id, engagementName: e.name }))
@@ -500,6 +537,7 @@ export function DocumentTree({
               onPlace={onPlace}
               actions={actions}
               onDropFiles={onDropFiles}
+              counts={counts}
             />
           ))}
       </div>

@@ -2,11 +2,12 @@ import { useId, type ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Switch } from '@/components/ui/switch'
+import { SWITCHED_OFF } from '@/lib/ui-classes'
 
 /**
  * One switchable setting, label on the left and switch on the right. The label
- * is paired with the switch so clicking the words toggles it too. The switch
- * alone shows the state.
+ * is paired with the switch so clicking the words toggles it too. Switched
+ * off, the whole row sits back a little.
  */
 export function ToggleRow({
   icon: Icon,
@@ -36,12 +37,13 @@ export function ToggleRow({
       className={cn(
         'flex items-start justify-between rounded-card border border-border bg-surface-raised px-4 py-3',
         // The whole row answers the cursor, since the whole row is clickable.
-        'transition-colors hover:border-input-hover',
+        'transition-[color,border-color,opacity] hover:border-input-hover',
+        !checked && SWITCHED_OFF,
         LeadingIcon ? 'gap-3 py-3.5' : 'gap-4',
         className,
       )}
     >
-      {LeadingIcon && <LeadingIcon size={16} strokeWidth={1.5} className="shrink-0 self-center text-primary" />}
+      {LeadingIcon && <LeadingIcon size={18} strokeWidth={1.5} className="shrink-0 self-center text-primary" />}
       <span className="flex min-w-0 flex-1 items-start gap-2.5">
         {Icon && <Icon size={14} strokeWidth={1.5} className="mt-1 shrink-0 text-muted-foreground" />}
         {/* pb-2 spacing to match the Privacy and Storage cards. */}

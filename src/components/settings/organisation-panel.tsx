@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { format } from 'date-fns'
-import { BriefcaseBusiness, Building2, Coins, GlobeLock, UserCheck } from 'lucide-react'
+import { BanknoteArrowDown, BriefcaseBusiness, Building2, GlobeLock, UserCheck } from 'lucide-react'
 import { notifyError } from '@/lib/notify'
 import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
@@ -18,6 +18,7 @@ import { countryName } from '@/lib/format'
 import { DEFAULT_TERMS, MAX_TERM, type Terms } from '@/lib/terms'
 import { DEFAULT_UPLOAD_MAX_MB, DEFAULT_UPLOAD_TYPES, UPLOAD_FILE_TYPES, UPLOAD_MAX_MB_CEILING, UPLOAD_MAX_MB_CHOICES } from '@/lib/upload-rules'
 import { FilterMultiSelect } from '@/components/reports/chart-scaffolding'
+import { RoleChips } from '@/components/access-roles/role-chips'
 import { TAG } from '@/lib/ui-classes'
 import type { LocaleDrift, ModuleDrift } from '@/lib/api/teams'
 import { useGlobalAdmins, useLocaleDriftCheck, useModuleDriftCheck, useTeamsOverview, useUpdateOrganisation } from '@/hooks/use-teams'
@@ -39,6 +40,8 @@ const BIN_OPTIONS = [
   { value: BIN_NEVER, label: 'Never (Until Deleted by Hand)' },
   ...[30, 60, 90, 180, 365].map((days) => ({ value: String(days), label: `${days} Days` })),
 ]
+// The same pill the other pickers in Settings show their picks as.
+const PILL = 'h-row bg-pill py-0 transition-colors hover:border-input-hover'
 const UPLOAD_TYPE_OPTIONS = UPLOAD_FILE_TYPES.map((t) => ({ value: t.key, label: t.label }))
 const TIME_ZONE_OPTIONS = TIME_ZONES.map((z) => ({ value: z, label: z.replace(/_/g, ' ') }))
 // Each format shown as the date it would print.
@@ -237,7 +240,7 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
         />
         <ToggleRow
           className="col-span-2"
-          leadingIcon={Coins}
+          leadingIcon={BanknoteArrowDown}
           label="Lock Currency"
           description="Teams use the default currency alone."
           checked={lockCurrency}
@@ -280,6 +283,7 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
           options={UPLOAD_TYPE_OPTIONS}
           allLabel="Select File Types"
           invalid={attempted && uploadTypes.length === 0}
+          keepPlaceholder
         />
         <SelectField
           label="Largest File"
@@ -290,6 +294,17 @@ export function OrganisationPanel({ open, onStateChange, actionsRef }: PanelProp
           )}
           onChange={(v) => setUploadMaxMb(Number(v))}
         />
+        {/* What is picked shows as pills, in the list's own order, each with its own cross. */}
+        {uploadTypes.length > 0 && (
+          <div className="col-span-2">
+            <RoleChips
+              values={UPLOAD_TYPE_OPTIONS.map((o) => o.value as string).filter((key) => uploadTypes.includes(key))}
+              options={UPLOAD_TYPE_OPTIONS}
+              onChange={setUploadTypes}
+              chipClassName={PILL}
+            />
+          </div>
+        )}
         <p className="col-span-2 text-helper text-muted-foreground">
           {`What anyone may upload, to a client, an engagement or a feature request. ${UPLOAD_MAX_MB_CEILING}MB is the most a file can ever be. Files already stored stay.`}
         </p>

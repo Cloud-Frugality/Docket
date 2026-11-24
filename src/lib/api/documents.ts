@@ -123,9 +123,13 @@ export interface RegisterFilters {
   recordIds?: string[]
   /** Only the files in this folder. */
   folderId?: string
+  /** Only the files in no folder, directly on their record. */
+  direct?: boolean
   workTypes: string[]
   /** Only files these people uploaded. */
   uploaderIds?: string[]
+  /** Only files these people removed. */
+  removedByIds?: string[]
   effective: EffectiveFilter
   approvalStates: string[]
   /** On hold, or still inside its retention period. */
@@ -148,8 +152,10 @@ export function listDocumentRegister(filters: RegisterFilters, offset: number, l
     clientIds: filters.clientIds.join(',') || undefined,
     recordIds: filters.recordIds?.join(',') || undefined,
     folderId: filters.folderId || undefined,
+    direct: filters.direct ? 'true' : undefined,
     workTypes: filters.workTypes.join(',') || undefined,
     uploaderIds: filters.uploaderIds?.join(',') || undefined,
+    removedByIds: filters.removedByIds?.join(',') || undefined,
     effective: filters.effective || undefined,
     approvalStates: filters.approvalStates.join(',') || undefined,
     kept: filters.kept ? 'true' : undefined,
@@ -161,12 +167,22 @@ export function listDocumentRegister(filters: RegisterFilters, offset: number, l
   })
 }
 
+/** How many files the caller may see: on each client in all, and on each
+ *  client's own files or engagement (keyed `kind:id`). Nothing means none. */
+export interface FileCounts {
+  clients: Record<string, number>
+  records: Record<string, number>
+  /** By folder id. Given, the tree shows only these folders and the ones above them. */
+  folders?: Record<string, number>
+}
+
 export function getDocumentFacets() {
   return invokeQuery<{
     clients: { id: string; name: string }[]
     types: string[]
     workTypes: string[]
     uploaders: { id: string; name: string }[]
+    counts: FileCounts
   }>(FN, {
     action: 'facets',
   })
@@ -244,6 +260,8 @@ export interface DocumentFolder {
   name: string
   /** Only the people and teams named for it see it, and what is inside. */
   restricted: boolean
+  /** The files directly in it that the caller may see. */
+  files: number
 }
 
 export function listDocumentFolders(record: RegisterRecord, recordId: string) {
@@ -251,7 +269,7 @@ export function listDocumentFolders(record: RegisterRecord, recordId: string) {
 }
 
 /** A folder with the client or engagement it is on, for the tree's search. */
-export interface PlacedFolder extends DocumentFolder {
+export interface PlacedFolder extends Omit<DocumentFolder, 'files'> {
   record: RegisterRecord
   recordId: string
 }
@@ -337,6 +355,17 @@ export interface MoveTarget {
   /** Whether a file can go on the client itself, not only on its engagements. */
   canFile: boolean
   engagements: { id: string; name: string }[]
+}
+
+/** Where the recycle bin's files were filed, and how many are in each place. */
+export function getBinTree() {
+  return invokeQuery<{
+    clients: MoveTarget[]
+    counts: FileCounts
+    /** The categories and the people a removed file has, for the list's filters. */
+    types: string[]
+    removers: { id: string; name: string }[]
+  }>(FN, { action: 'bin_tree' })
 }
 
 export function getMoveTargets() {

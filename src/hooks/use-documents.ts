@@ -10,6 +10,7 @@ import {
   deleteDocumentFolder,
   disposeDocument,
   extendRetention,
+  getBinTree,
   listDocumentDisposals,
   listAllDocumentFolders,
   listDocumentFolders,
@@ -38,7 +39,8 @@ import { QK } from '@/lib/query-keys'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 
 // Every document change reaches the record's own list AND the Documents page.
-const REGISTER_KEYS = [[QK.documents], [QK.documentFacets], [QK.documentVersions], [QK.documentHistory]] as const
+// The folders too, since the tree counts the files in each.
+const REGISTER_KEYS = [[QK.documents], [QK.documentFacets], [QK.documentVersions], [QK.documentHistory], [QK.documentFolders]] as const
 
 /**
  * A record's file actions beyond upload and remove. `listKey` is the record's
@@ -58,8 +60,9 @@ export function useRecordDocumentActions(fn: FunctionName, listKey: readonly unk
 
 /** The Documents page's batches, filtered at the server and fetched as the
  *  page scrolls. */
-export function useDocumentRegister(filters: RegisterFilters, batchSize: number) {
+export function useDocumentRegister(filters: RegisterFilters, batchSize: number, enabled = true) {
   return useInfiniteQuery({
+    enabled,
     queryKey: [QK.documents, filters, batchSize],
     queryFn: ({ pageParam }) => listDocumentRegister(filters, pageParam, batchSize),
     initialPageParam: 0,
@@ -179,6 +182,11 @@ export function useFolderActions() {
     'Unable to move the document.',
   )
   return { create, rename, remove, move }
+}
+
+/** The recycle bin's tree. Under the documents key, so it follows every change to a file. */
+export function useBinTree() {
+  return useQuery({ queryKey: [QK.documents, 'bin-tree'], queryFn: getBinTree })
 }
 
 /** Where the caller may move a file to. Asked for each time the popup opens. */

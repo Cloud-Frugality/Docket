@@ -5,6 +5,7 @@ import {
   CloudOff,
   Download,
   ExternalLink,
+  File,
   Files,
   EyeOff,
   Folder,
@@ -17,6 +18,8 @@ import {
   FolderX,
   History,
   Info,
+  LayoutGrid,
+  List,
   Lock,
   Plus,
   RotateCcw,
@@ -129,6 +132,10 @@ function statusTone(doc: RegisterDocument) {
 
 const keyOf = (doc: Pick<RegisterDocument, 'record' | 'id'>) => `${doc.record}-${doc.id}`
 
+// One tile of the icon view: a client, an engagement, a folder or a file.
+const TILE =
+  'relative flex cursor-pointer flex-col items-center gap-1.5 rounded-card border border-transparent p-2 text-center text-helper transition-colors hover:bg-row-hover'
+
 /**
  * Every engagement and client file, browsed by where it is filed: clients
  * down the left, then each one's own files and engagements and the folders
@@ -203,6 +210,17 @@ export default function DocumentsRoute() {
     approvalStates: filters.approvalStates ?? [],
     kept: !!filters.kept,
   }
+  const anyApplied = Object.values(applied).some((v) => (Array.isArray(v) ? v.length > 0 : !!v))
+  // Lists only what sits directly in the place on show, not everything under
+  // it. Searching and filtering still reach everything, or they would find
+  // nothing from a client.
+  const [hereOnly, setHereOnly] = usePreferenceState('stencil-documents-here-only', false)
+  const direct = hereOnly && !place.shared && !search && !anyApplied
+  // Rows with every column, or tiles to browse by.
+  const [view, setView] = usePreferenceState<'list' | 'icons'>('stencil-documents-view', 'list')
+  const icons = view === 'icons'
+  // No file sits directly on All Clients or on a client.
+  const noFiles = direct && !place.record
   const query = useDocumentRegister(
     {
       search,
@@ -211,16 +229,19 @@ export default function DocumentsRoute() {
       records: place.record ? [place.record.kind] : [],
       recordIds: place.record ? [place.record.id] : [],
       folderId: place.folder?.id,
+      direct,
       shared: !!place.shared,
     },
     BATCH,
+    !noFiles,
   )
-  const documents = (query.data?.pages ?? []).flatMap((p) => p.documents)
+  const documents = noFiles ? [] : (query.data?.pages ?? []).flatMap((p) => p.documents)
 
   // The next batch is asked for as the scroll nears the end.
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const sentinelRef = useRef<HTMLDivElement | null>(null)
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = query
+  const { isFetchingNextPage, fetchNextPage } = query
+  const hasNextPage = query.hasNextPage && !noFiles
   useEffect(() => {
     const sentinel = sentinelRef.current
     const root = scrollRef.current
@@ -363,7 +384,8 @@ export default function DocumentsRoute() {
   useEffect(() => {
     if (folderGone) setPlace((p) => ({ client: p.client, record: p.record }))
   }, [folderGone, setPlace])
-  const below: { name: string; place: Place; restricted?: boolean }[] = place.shared
+  const counts = facets.data?.counts
+  const below: { name: string; place: Place; restricted?: boolean; count: number }[] = place.shared
     ? // What is shared comes from anywhere, so there is nothing to step down into.
       []
     : !place.client
@@ -371,15 +393,20 @@ export default function DocumentsRoute() {
         ? (clients.data ?? []).filter((c) => !c.isArchived).map((c) => ({ id: c.id, name: c.clientName }))
         : (facets.data?.clients ?? [])
       )
-        .map((c) => ({ name: c.name, place: { client: c } }))
+        .map((c) => ({ name: c.name, place: { client: c }, count: counts?.clients[c.id] ?? 0 }))
         .sort((a, b) => a.name.localeCompare(b.name))
     : !place.record
       ? [
-          { name: tr('Client Documents'), place: { client: place.client, record: { kind: 'client' as const, id: place.client.id, name: place.client.name } } },
+          {
+            name: tr('Client Documents'),
+            count: counts?.records[`client:${place.client.id}`] ?? 0,
+            place: { client: place.client, record: { kind: 'client' as const, id: place.client.id, name: place.client.name } },
+          },
           ...(engagements.data ?? [])
             .filter((e) => e.clientId === place.client?.id)
             .map((e) => ({
             name: e.engagementName,
+            count: counts?.records[`engagement:${e.id}`] ?? 0,
             place: { client: place.client, record: { kind: 'engagement' as const, id: e.id, name: e.engagementName } },
           })),
         ]
@@ -387,6 +414,7 @@ export default function DocumentsRoute() {
           .filter((f) => (f.parentId ?? null) === (place.folder?.id ?? null))
           .map((f) => ({
             name: f.name,
+            count: f.files,
             restricted: f.restricted,
             place: {
               ...place,
@@ -535,7 +563,6 @@ export default function DocumentsRoute() {
     a.click()
   }
 
-  const anyApplied = Object.values(applied).some((v) => (Array.isArray(v) ? v.length > 0 : !!v))
   const anyDraft = Object.values(draft).some((v) => (Array.isArray(v) ? v.length > 0 : !!v))
   function clearFilters() {
     setSearch('')
@@ -588,7 +615,7 @@ export default function DocumentsRoute() {
             />
             <RibbonButton
               icon={FolderArchive}
-              label={zipping ?? 'Download as Zip'}
+              label={zipping ?? (selectedDocs.length > 0 ? 'Download as Zip' : 'Download Folder')}
               disabled={!canZip || !!zipping}
               title={canZip ? undefined : tr('Pick files, or a client, an engagement or a folder, to download as one zip.')}
               onClick={() => void downloadAsZip()}
@@ -669,6 +696,24 @@ export default function DocumentsRoute() {
               />
             </RibbonGroup>
           )}
+          {/* How the place on show is drawn. Each is named for what a click gives, so it reads as the way back as well. */}
+          <RibbonGroup label="View">
+            <RibbonButton
+              icon={icons ? List : LayoutGrid}
+              label={icons ? 'List View' : 'Icon View'}
+              onClick={() => setView(icons ? 'list' : 'icons')}
+            />
+            <RibbonButton
+              icon={hereOnly ? Files : File}
+              label={hereOnly ? 'All Levels' : 'This Level Only'}
+              disabled={!!place.shared}
+              title={hereOnly ? 'List every file under the place on show.' : 'List only the files directly in the place on show.'}
+              onClick={() => {
+                setHereOnly(!hereOnly)
+                setPickedKeys([])
+              }}
+            />
+          </RibbonGroup>
           <RibbonGroup label="Filter">
             <CardFilterDrawer
               search={search}
@@ -762,6 +807,7 @@ export default function DocumentsRoute() {
             actions={treeActions}
             onDropFiles={mayEdit ? dropOn : undefined}
             sharedEntry
+            counts={counts}
           />
 
           <div
@@ -822,7 +868,72 @@ export default function DocumentsRoute() {
               )
             ) : (
               <div ref={scrollRef} className="scrollbar-slim min-h-0 flex-1 overflow-auto">
-                <table className="w-full min-w-[1060px] table-fixed border-separate border-spacing-0 text-left [&_tbody_tr:last-child>td]:border-b">
+                {icons ? (
+                  <div
+                    className={cn(
+                      'grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] content-start gap-1 p-3 transition-opacity',
+                      query.isPlaceholderData && !noFiles && 'opacity-50',
+                    )}
+                  >
+                    {shownBelow.map((item) => (
+                      <button
+                        key={placeKey(item.place)}
+                        type="button"
+                        title={item.name}
+                        onClick={() => {
+                          setPlace(item.place)
+                          setPickedKeys([])
+                        }}
+                        className={cn(TILE, 'text-muted-foreground hover:text-foreground')}
+                      >
+                        {item.restricted && <EyeOff size={12} strokeWidth={1.5} aria-label="Restricted" className="absolute top-1.5 right-1.5" />}
+                        {/* The same icon the tree gives it. */}
+                        {item.place.record?.kind === 'engagement' && !item.place.folder ? (
+                          <BriefcaseBusiness size={28} strokeWidth={1.25} className="shrink-0" />
+                        ) : (
+                          <Folder size={28} strokeWidth={1.25} className="shrink-0" />
+                        )}
+                        <span className="line-clamp-2 w-full break-words">
+                          {item.name} ({item.count})
+                        </span>
+                      </button>
+                    ))}
+                    {documents.map((doc) => {
+                      const on = pickedKeys.includes(keyOf(doc))
+                      const keptNote = kept(doc)
+                      return (
+                        <div
+                          key={keyOf(doc)}
+                          aria-selected={on}
+                          title={doc.fileName}
+                          draggable={mayEdit}
+                          onDragStart={(e) => {
+                            dragged.current = on ? selectedDocs : [doc]
+                            e.dataTransfer.setData(FILE_DRAG_TYPE, String(dragged.current.length))
+                            e.dataTransfer.effectAllowed = 'move'
+                          }}
+                          onClick={(e) => pick(doc, { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey })}
+                          onDoubleClick={() => openAt(doc, 'details')}
+                          className={cn(TILE, on && 'border-border bg-row-hover', doc.recordArchived && 'text-muted-foreground')}
+                        >
+                          <span className="absolute top-1.5 right-1.5 flex gap-1 text-muted-foreground">
+                            {doc.restricted && <EyeOff size={12} strokeWidth={1.5} aria-label="Restricted" />}
+                            {keptNote && <Lock size={12} strokeWidth={1.5} aria-label={keptNote} />}
+                          </span>
+                          <FileTypeIcon format={fileFormat(doc.contentType)} className="size-7" />
+                          <span className="line-clamp-2 w-full break-words">{doc.fileName}</span>
+                          <span className="w-full truncate text-helper text-muted-foreground">{doc.documentType}</span>
+                        </div>
+                      )
+                    })}
+                    {documents.length === 0 && shownBelow.length === 0 && (
+                      <p className="col-span-full py-8 text-label text-muted-foreground">No documents match your filters.</p>
+                    )}
+                  </div>
+                ) : (
+                <>
+                {/* The lines between rows and columns sit back, so the list reads before its grid. */}
+                <table className="w-full min-w-[1060px] table-fixed border-separate border-spacing-0 text-left [&_tbody_tr:last-child>td]:border-b [&_td]:border-border/50 [&_th]:border-l-border/50">
                     <thead>
                       <tr>
                         <th className={cn(TABLE_TH, 'w-[27%]')}>
@@ -886,7 +997,7 @@ export default function DocumentsRoute() {
                       </tr>
                     </thead>
                     {/* Dimmed while it still shows the last place or filter. */}
-                    <tbody className={cn('transition-opacity', query.isPlaceholderData && 'opacity-50')}>
+                    <tbody className={cn('transition-opacity', query.isPlaceholderData && !noFiles && 'opacity-50')}>
                       {shownBelow.map((item) => (
                         <tr
                           key={placeKey(item.place)}
@@ -894,7 +1005,8 @@ export default function DocumentsRoute() {
                             setPlace(item.place)
                             setPickedKeys([])
                           }}
-                          className={cn(TABLE_TR, 'h-row cursor-pointer')}
+                          // Lights up under the pointer the way a tree row does.
+                          className={cn(TABLE_TR, 'h-row cursor-pointer text-muted-foreground hover:text-foreground')}
                         >
                           <td className={TABLE_TD} colSpan={place.record ? 7 : 8}>
                             <span className="flex min-w-0 items-center gap-2.5">
@@ -902,12 +1014,12 @@ export default function DocumentsRoute() {
                               <span aria-hidden className="size-4 shrink-0" />
                               {/* The same icon the tree gives it. */}
                               {item.place.record?.kind === 'engagement' && !item.place.folder ? (
-                                <BriefcaseBusiness size={16} strokeWidth={1.5} className="shrink-0 text-muted-foreground" />
+                                <BriefcaseBusiness size={16} strokeWidth={1.5} className="shrink-0" />
                               ) : (
-                                <Folder size={16} strokeWidth={1.5} className="shrink-0 text-muted-foreground" />
+                                <Folder size={16} strokeWidth={1.5} className="shrink-0" />
                               )}
                               <span className="min-w-0 flex-1 truncate" title={item.name}>
-                                {item.name}
+                                {item.name} ({item.count})
                               </span>
                               {item.restricted && (
                                 <span title="Restricted" className="shrink-0 text-muted-foreground">
@@ -1004,6 +1116,8 @@ export default function DocumentsRoute() {
                       })}
                     </tbody>
                 </table>
+                </>
+                )}
 
                 {hasNextPage && <div ref={sentinelRef} aria-hidden className="h-px shrink-0" />}
                 {isFetchingNextPage && (

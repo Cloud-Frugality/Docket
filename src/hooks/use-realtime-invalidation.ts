@@ -18,8 +18,8 @@ const INVALIDATE: Record<string, string[]> = {
   legal_entities: [QK.ourEntities, QK.clientEntities, QK.teams, QK.engagements],
   profiles: [QK.people],
   // The two record tables the Documents page lists.
-  engagement_documents: [QK.engagementDocuments, QK.documents, QK.documentFacets, QK.documentVersions, QK.fileApproval, QK.documentDashboard],
-  client_documents: [QK.clientDocuments, QK.documents, QK.documentFacets, QK.documentVersions, QK.fileApproval, QK.documentDashboard],
+  engagement_documents: [QK.engagementDocuments, QK.documents, QK.documentFacets, QK.documentVersions, QK.fileApproval, QK.documentDashboard, QK.documentFolders],
+  client_documents: [QK.clientDocuments, QK.documents, QK.documentFacets, QK.documentVersions, QK.fileApproval, QK.documentDashboard, QK.documentFolders],
   document_folders: [QK.documentFolders],
   document_events: [QK.documentHistory],
   document_disposals: [QK.documentDisposals],

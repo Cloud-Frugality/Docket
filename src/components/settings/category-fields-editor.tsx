@@ -17,7 +17,7 @@ import {
   type CategoryField,
   type FieldType,
 } from '@/lib/document-types'
-import { PANEL_BUTTON, PANEL_BUTTON_PRIMARY } from '@/lib/ui-classes'
+import { PANEL_BUTTON, PANEL_BUTTON_PRIMARY, SWITCHED_OFF } from '@/lib/ui-classes'
 
 const TILE = 'rounded-card border border-border bg-surface-raised px-4'
 const TYPE_OPTIONS = FIELD_TYPES.map((t) => ({ value: t, label: FIELD_TYPE_LABELS[t] }))
@@ -125,7 +125,7 @@ export function CategoryFieldsEditor({ open }: { open: boolean }) {
                   <span className="text-helper text-muted-foreground">Separate each choice with a comma.</span>
                 </FilterField>
               )}
-              <label className="flex cursor-pointer items-center justify-between gap-4">
+              <label className={cn('flex cursor-pointer items-center justify-between gap-4 transition-opacity', !draft.required && SWITCHED_OFF)}>
                 <span className="text-body text-foreground">Required</span>
                 <Switch checked={draft.required} onCheckedChange={(required) => change(draft.key, { required })} />
               </label>

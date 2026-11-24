@@ -84,3 +84,7 @@ export const TAG = 'inline-flex items-center gap-1.5 rounded-badge border border
  */
 export const COUNT_PILL =
   'rounded-pill bg-surface-raised px-2 py-0.5 text-helper text-muted-foreground tabular-nums'
+
+// A setting that is switched off sits back a little, so what is on stands
+// out. Lighter than a disabled control, since it can still be switched on.
+export const SWITCHED_OFF = 'opacity-70'

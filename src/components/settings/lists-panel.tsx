@@ -29,7 +29,7 @@ import {
 import { isOffered } from '@/lib/list-links'
 import { MAX_RETENTION_YEARS } from '@/lib/document-types'
 import { useOrgModules } from '@/hooks/use-org-locale'
-import { PANEL_BUTTON_PRIMARY } from '@/lib/ui-classes'
+import { PANEL_BUTTON_PRIMARY, SWITCHED_OFF } from '@/lib/ui-classes'
 import { CategoryFieldsEditor } from '@/components/settings/category-fields-editor'
 import { PanelHeading } from '@/components/settings/panel-heading'
 import { PanelSpinner } from '@/components/settings/panel-spinner'
@@ -472,7 +472,7 @@ function InlineList({
         const kept = row.years && `Kept ${row.years} ${row.years === '1' ? 'year' : 'years'}`
         const detail = [row.extra, `${row.count} ${row.count === 1 ? noun.replace(/s$/, '') : noun}`, kept, ...limits(row)].filter(Boolean).join(', ')
         return (
-          <div key={row.id} className={cn(TILE, ROW, 'group py-3 transition-colors hover:border-input-hover hover:bg-row-hover', !row.isActive && 'opacity-50')}>
+          <div key={row.id} className={cn(TILE, ROW, 'group py-3 transition-colors hover:border-input-hover hover:bg-row-hover', !row.isActive && SWITCHED_OFF)}>
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="truncate text-body text-foreground" title={row.name}>
                 {row.name}

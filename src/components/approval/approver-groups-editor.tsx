@@ -16,7 +16,7 @@ import { usePeople } from '@/hooks/use-people'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useApproverGroups, useDeleteApproverGroup, useSaveApproverGroup } from '@/hooks/use-teams'
 import type { ApproverGroup } from '@/lib/api/teams'
-import { PANEL_BUTTON_PRIMARY } from '@/lib/ui-classes'
+import { PANEL_BUTTON_PRIMARY, SWITCHED_OFF } from '@/lib/ui-classes'
 
 const MAX_NAME = 100
 const TILE = 'rounded-card border border-border px-4'
@@ -177,7 +177,7 @@ export function ApproverGroupsEditor({ teamId, open }: { teamId: string | null; 
                   <RoleChips values={mine.memberIds} options={options} onChange={pick} chipClassName={PILL} />
                 </div>
               )}
-              <label className="flex cursor-pointer items-start justify-between gap-4">
+              <label className={cn('flex cursor-pointer items-start justify-between gap-4 transition-opacity', !mine.requiresAll && SWITCHED_OFF)}>
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="text-body text-foreground">Everyone Must Approve</span>
                   <span className="text-helper text-muted-foreground">
