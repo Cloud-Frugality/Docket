@@ -1,26 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
-  DOCUMENT_STATUSES,
   FEATURE_REQUEST_DOCUMENT_TYPES,
   MAX_DOCUMENT_NOTE,
-  MAX_DOCUMENT_REFERENCE,
   OWN_REMOVE_WINDOW_HOURS,
   parseDocumentMetadata,
   removalRefusal,
 } from '../../supabase/functions/_shared/document-rules'
-import * as client from '@/lib/document-types'
 
 // The server file is import-free, so these exercise the real rules the
 // functions run.
-
-describe('document vocabularies stay in step with the client copy', () => {
-  it('has the same feature request types, statuses and caps', () => {
-    expect(client.FEATURE_REQUEST_DOCUMENT_TYPES).toEqual(FEATURE_REQUEST_DOCUMENT_TYPES)
-    expect(client.DOCUMENT_STATUSES).toEqual(DOCUMENT_STATUSES)
-    expect(client.MAX_DOCUMENT_NOTE).toBe(MAX_DOCUMENT_NOTE)
-    expect(client.MAX_DOCUMENT_REFERENCE).toBe(MAX_DOCUMENT_REFERENCE)
-  })
-})
 
 // What two records might allow: a client's or engagement's categories, and a
 // feature request's own list.

@@ -1,19 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { categoryOfferError, idList, isOffered } from '../../supabase/functions/_shared/list-links.ts'
-import * as client from '../../src/lib/list-links'
 
 const A = '11111111-1111-4111-8111-111111111111'
 const B = '22222222-2222-4222-8222-222222222222'
 
 describe('isOffered', () => {
   it('offers to everyone when nothing is listed, else only to the listed', () => {
-    for (const offered of [isOffered, client.isOffered]) {
-      expect(offered([], A)).toBe(true)
-      expect(offered([], null)).toBe(true)
-      expect(offered([A], A)).toBe(true)
-      expect(offered([A], B)).toBe(false)
-      expect(offered([A], null)).toBe(false)
-    }
+    expect(isOffered([], A)).toBe(true)
+    expect(isOffered([], null)).toBe(true)
+    expect(isOffered([A], A)).toBe(true)
+    expect(isOffered([A], B)).toBe(false)
+    expect(isOffered([A], null)).toBe(false)
   })
 })
 

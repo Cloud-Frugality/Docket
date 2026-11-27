@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 // The REAL server module, not a pinned copy: _shared/permissions.ts has no
 // imports of its own, so the edge functions and this suite exercise the exact
 // same gate. See tests/functions/validation.test.ts for the pattern.
-import { ACCESS_NO_OWN_ENTITIES as NO_OWN } from '../../src/lib/constants'
+import { ACCESS_NO_OWN_ENTITIES as NO_OWN } from '../../supabase/functions/_shared/vocabularies.ts'
 import {
   callerLevel,
   callerTeams,
@@ -123,11 +123,9 @@ describe('the level travelling with the verdict', () => {
 })
 
 describe('the entities Own cannot scope', () => {
-  // Mirrors ACCESS_NO_OWN_ENTITIES in src/lib/constants.ts and NO_OWN_ENTITIES
-  // in access_role_administration. Pinned here so adding an entity to one
-  // without the other fails rather than silently granting a scope no code
-  // honours.
-  it('is the list both sides agree on', () => {
+  // Pinned so adding an entity here without access_role_administration's own
+  // list fails, rather than silently granting a scope no code honours.
+  it('is the pinned list', () => {
     expect([...NO_OWN]).toEqual(['Bug Reports', 'Users & Access Roles'])
   })
 

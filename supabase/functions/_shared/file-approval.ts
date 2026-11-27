@@ -2,7 +2,7 @@
 // approvers approve it or send it back, and an approved file is kept for as
 // long as its type says. A rule can send a category to an approver group;
 // without one the file goes to the team's default approvers. Import-free, so the tests run this file;
-// the client mirrors the states in src/lib/document-types.ts (drift-tested).
+// the client mirrors the states in the Windows app.
 
 export const APPROVAL_STATES = ["none", "pending", "approved", "sent_back"] as const;
 export type ApprovalState = (typeof APPROVAL_STATES)[number];

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  APPROVAL_STATES,
   approvalRight,
   approverPool,
   groupPool,
@@ -15,7 +14,6 @@ import {
   submitRefusal,
   type ApprovalRule,
 } from '../../supabase/functions/_shared/file-approval.ts'
-import { APPROVAL_STATES as CLIENT_STATES } from '../../src/lib/document-types'
 
 const base = { callerId: 'me', uploaderId: 'author', callerIsGlobalAdmin: false, pool: [] as string[], delegatorIds: [] as string[] }
 
@@ -84,12 +82,6 @@ describe('retention', () => {
     expect(parseRetentionYears(0)).toMatchObject({ ok: false })
     expect(parseRetentionYears(1.5)).toMatchObject({ ok: false })
     expect(parseRetentionYears(101)).toMatchObject({ ok: false })
-  })
-})
-
-describe('the client mirror', () => {
-  it('has the same approval states', () => {
-    expect([...CLIENT_STATES]).toEqual([...APPROVAL_STATES])
   })
 })
 

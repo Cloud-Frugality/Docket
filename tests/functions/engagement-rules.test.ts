@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 // The REAL server rulebook: every path that writes an engagement or a client
 // goes through these rules, team checks included.
 import {
-  ENGAGEMENT_STATUSES,
   clientDeleteError,
   clientDetailsError,
   entityDeactivateError,
@@ -14,13 +13,6 @@ import {
   engagementWriteError,
   normalizeEngagementStatus,
 } from '../../supabase/functions/_shared/engagement-rules.ts'
-import { ENGAGEMENT_STATUSES as CLIENT_ENGAGEMENT_STATUSES } from '../../src/lib/constants'
-
-describe('ENGAGEMENT_STATUSES drift guard', () => {
-  it('matches the client vocabulary', () => {
-    expect([...ENGAGEMENT_STATUSES]).toEqual([...CLIENT_ENGAGEMENT_STATUSES])
-  })
-})
 
 describe('normalizeEngagementStatus', () => {
   it('canonicalises case-insensitively', () => {

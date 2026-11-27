@@ -1,6 +1,6 @@
 // What a document is, and who may remove it. Import-free so the tests run this
-// file; the client mirrors the vocabularies in src/lib/document-types.ts
-// (drift-tested). The types themselves are rows (document_categories). A Signed file is never removed, only superseded by a new
+// file; the client mirrors the vocabularies in the Windows app
+//. The types themselves are rows (document_categories). A Signed file is never removed, only superseded by a new
 // version.
 
 import { parseCustomValues, type CategoryField } from "./document-fields.ts";

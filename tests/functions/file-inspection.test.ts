@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { UPLOAD_CHECKS as CLIENT_CHECKS } from '../../src/lib/upload-checks'
 import { inspectFile, parseChecksOff, REFUSED, UPLOAD_CHECKS } from '../../supabase/functions/_shared/file-inspection.ts'
 
 const text = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0))
@@ -212,9 +211,5 @@ describe('switching checks off', () => {
     expect(parseChecksOff('locked')).toBeNull()
     expect(parseChecksOff([])).toEqual([])
     expect(new Set(UPLOAD_CHECKS).size).toBe(UPLOAD_CHECKS.length)
-  })
-
-  it('is described in the setting, check for check', () => {
-    expect(CLIENT_CHECKS.map((check) => check.key)).toEqual([...UPLOAD_CHECKS])
   })
 })
