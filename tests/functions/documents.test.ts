@@ -91,6 +91,13 @@ describe('validateDocument', () => {
     expect(validateDocument({ ...ok, fileName: 'a.png', contentType: 'image/png' })).toMatch(/PDF, Word or Excel/)
   })
 
+  it('refuses a name that is a path, or has a character Windows cannot save', () => {
+    for (const fileName of ['..\\..\\x.pdf', '../x.pdf', 'C:\\Users\\x.pdf', 'a:b.pdf', 'a?.pdf', 'a\u0007.pdf']) {
+      expect(validateDocument({ ...ok, fileName })).toMatch(/cannot be used/)
+    }
+    expect(validateDocument({ ...ok, fileName: 'Scope (v2) & notes.pdf' })).toBeNull()
+  })
+
   it('refuses an empty or missing name', () => {
     expect(validateDocument({ ...ok, fileName: '' })).toMatch(/file name is required/)
     expect(validateDocument({ ...ok, fileName: '   ' })).toMatch(/file name is required/)
