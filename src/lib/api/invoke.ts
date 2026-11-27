@@ -15,7 +15,7 @@ export type FunctionName =
   | 'people_administration'
   // The in-product bug log.
   | 'bug_administration'
-  // Feature requests and their one-vote-per-user board.
+  // Feature requests and their attachments.
   | 'feature_request_administration'
   // Access roles, their permissions and who holds them.
   | 'access_role_administration'

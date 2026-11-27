@@ -29,7 +29,7 @@ export const DEFECT_TYPES = [
 export const BUG_SEVERITIES = ['Low', 'Medium', 'High', 'Critical'] as const
 export const BROWSERS = ['Chrome', 'Edge', 'Firefox', 'Safari', 'Other'] as const
 
-// --- Feature requests (the rail's Request a Feature form + voting board) -----
+// --- Feature requests (the Feedback drawer's Request a Feature form) ---------
 // feature_request_administration rejects anything outside these, so change both
 // together. Areas reuse BUG_LOCATIONS so they read the same on both boards.
 export const FEATURE_TYPES = [
@@ -42,9 +42,8 @@ export const FEATURE_TYPES = [
   'Other',
 ] as const
 // How much the requester thinks it would help. Deliberately not a priority,
-// since everyone rates their own request critical; votes do that job.
+// since everyone rates their own request critical.
 export const FEATURE_IMPACTS = ['Nice to have', 'Would save time', 'Blocking me', 'Crucial'] as const
-export const FEATURE_STATUSES = ['Open', 'Under Review', 'Planned', 'In Progress', 'Shipped', 'Declined'] as const
 
 // The access-role matrix's rows (entities) and columns (actions). Must stay in
 // step with the server's copy in access_role_administration.

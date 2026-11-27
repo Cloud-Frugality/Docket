@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 // The REAL server module, not a pinned copy: _shared/vocabularies.ts has no
 // imports of its own, so the edge functions and this suite hold the same list.
 import {
-  DASHBOARD_LAYOUT_PREFIXES as SERVER_DASHBOARD_LAYOUT_PREFIXES,
   SYNCED_PREFERENCE_PREFIXES as SERVER_SYNCED_PREFERENCE_PREFIXES,
   ACCESS_ENTITIES as SERVER_ACCESS_ENTITIES,
   ACCESS_NO_OWN_ENTITIES as SERVER_ACCESS_NO_OWN_ENTITIES,
@@ -12,7 +11,6 @@ import {
   BUG_SEVERITIES as SERVER_BUG_SEVERITIES,
   DEFECT_TYPES as SERVER_DEFECT_TYPES,
   FEATURE_IMPACTS as SERVER_FEATURE_IMPACTS,
-  FEATURE_STATUSES as SERVER_FEATURE_STATUSES,
   FEATURE_TYPES as SERVER_FEATURE_TYPES,
   INDUSTRIES as SERVER_INDUSTRIES,
   LANDING_ENTITY as SERVER_LANDING_ENTITY,
@@ -25,7 +23,7 @@ import {
   inVocabulary,
   vocabularyError,
 } from '../../supabase/functions/_shared/vocabularies.ts'
-import { DASHBOARD_LAYOUT_PREFIXES, SYNCED_PREFERENCE_PREFIXES } from '../../src/lib/preference-keys'
+import { SYNCED_PREFERENCE_PREFIXES } from '../../src/lib/preference-keys'
 import {
   ACCESS_ENTITIES,
   ACCESS_NO_OWN_ENTITIES,
@@ -35,7 +33,6 @@ import {
   BUG_SEVERITIES,
   DEFECT_TYPES,
   FEATURE_IMPACTS,
-  FEATURE_STATUSES,
   FEATURE_TYPES,
   INDUSTRIES,
   LANDING_PAGES,
@@ -52,10 +49,8 @@ import {
 // let an illegitimate one through. This is the guard that catches it.
 describe('server vocabularies match the client', () => {
   it.each([
-    // Which preferences may follow the user, and which can be published as
-    // the default layout.
+    // Which preferences may follow the user.
     ['SYNCED_PREFERENCE_PREFIXES', SERVER_SYNCED_PREFERENCE_PREFIXES, SYNCED_PREFERENCE_PREFIXES],
-    ['DASHBOARD_LAYOUT_PREFIXES', SERVER_DASHBOARD_LAYOUT_PREFIXES, DASHBOARD_LAYOUT_PREFIXES],
     ['INDUSTRIES', SERVER_INDUSTRIES, INDUSTRIES],
     ['BUG_LOCATIONS', SERVER_BUG_LOCATIONS, BUG_LOCATIONS],
     ['DEFECT_TYPES', SERVER_DEFECT_TYPES, DEFECT_TYPES],
@@ -63,7 +58,6 @@ describe('server vocabularies match the client', () => {
     ['BROWSERS', SERVER_BROWSERS, BROWSERS],
     ['FEATURE_TYPES', SERVER_FEATURE_TYPES, FEATURE_TYPES],
     ['FEATURE_IMPACTS', SERVER_FEATURE_IMPACTS, FEATURE_IMPACTS],
-    ['FEATURE_STATUSES', SERVER_FEATURE_STATUSES, FEATURE_STATUSES],
     ['ACCESS_ENTITIES', SERVER_ACCESS_ENTITIES, ACCESS_ENTITIES],
     ['ACCESS_READONLY_ENTITIES', SERVER_ACCESS_READONLY_ENTITIES, ACCESS_READONLY_ENTITIES],
     ['ACCESS_NO_OWN_ENTITIES', SERVER_ACCESS_NO_OWN_ENTITIES, ACCESS_NO_OWN_ENTITIES],

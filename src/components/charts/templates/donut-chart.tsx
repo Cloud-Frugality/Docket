@@ -11,13 +11,13 @@ import type { ChartFrameProps } from './frame'
  * ramp has eight hues, so past `maxSlices` the smallest fold into "Other",
  * which is muted because it is an aggregate, not an identity.
  */
-export function DonutChartTemplate<F = unknown>({
+export function DonutChartTemplate({
   data,
   valueLabel,
   centerLabel,
   maxSlices = 8,
   ...frame
-}: ChartFrameProps<F> & {
+}: ChartFrameProps & {
   data: { label: string; value: number }[]
   /** Names the value in the tooltip ("Clients"). */
   valueLabel: string
@@ -35,7 +35,7 @@ export function DonutChartTemplate<F = unknown>({
   } satisfies ChartConfig
 
   return (
-    <ChartCard {...frame} filter={frame.filter ?? null} shape="pie" entrance="none" empty={slices.length === 0}>
+    <ChartCard {...frame} shape="pie" empty={slices.length === 0}>
       {/* Explicit h + w-full: inside the card's flex column, mx-auto/aspect-square
           collapsed the box to zero width and the donut never rendered. */}
       <ChartContainer config={config} className="h-full w-full">

@@ -1,6 +1,6 @@
 # Retained components (step 1, 2026-10-31)
 
-What the cleaned shell keeps, and where it lives, so later steps reuse rather than rebuild. Every field, card and chart below renders with sample data on the dev-only `/dev/showcase` page ([src/routes/dev-showcase.tsx](../src/routes/dev-showcase.tsx)).
+What the cleaned shell keeps, and where it lives, so later steps reuse rather than rebuild.
 
 ## App shell and layout
 | Piece | File |
@@ -35,32 +35,26 @@ What the cleaned shell keeps, and where it lives, so later steps reuse rather th
 | Date field, date range field, range calendar | [src/components/shared/date-fields.tsx](../src/components/shared/date-fields.tsx) |
 | Phone (E.164) | [src/components/shared/phone-field.tsx](../src/components/shared/phone-field.tsx) |
 | Toggle row, tick select, required mark | [toggle-row.tsx](../src/components/shared/toggle-row.tsx), [tick-select.tsx](../src/components/shared/tick-select.tsx), [required-mark.tsx](../src/components/shared/required-mark.tsx) |
-| Seamless grid inputs (editable table cells) | [src/components/shared/pricing-grid.tsx](../src/components/shared/pricing-grid.tsx) |
 | File drop, attachments list, document details, status chip | [documents-field.tsx](../src/components/shared/documents-field.tsx), [record-documents.tsx](../src/components/shared/record-documents.tsx), [document-details-drawer.tsx](../src/components/shared/document-details-drawer.tsx), [document-status-chip.tsx](../src/components/shared/document-status-chip.tsx) |
 | Validation | `react-hook-form` + `zod` (sign-in, bug and feature forms); inline invalid states via `FIELD_INVALID_*` |
 
 ## Cards and lists
 | Piece | File |
 |---|---|
-| Card frame, header buttons, confirm helper | [src/components/shared/entity-card.tsx](../src/components/shared/entity-card.tsx) |
-| Metrics band, stat bar (status bands), status dot, field row | [metrics-band.tsx](../src/components/shared/metrics-band.tsx), [stat-bar.tsx](../src/components/shared/stat-bar.tsx), [status-dot.tsx](../src/components/shared/status-dot.tsx), [field-row.tsx](../src/components/shared/field-row.tsx) |
-| Skeletons and the add-card slot | [src/components/shared/card-skeletons.tsx](../src/components/shared/card-skeletons.tsx) |
-| Fold all, hide inactive | [fold-all-button.tsx](../src/components/shared/fold-all-button.tsx), [hide-inactive-button.tsx](../src/components/shared/hide-inactive-button.tsx) |
-| Infinite card grid, grid capacity, card folds, card removal | [use-infinite-list.ts](../src/hooks/use-infinite-list.ts), [use-grid-capacity.ts](../src/hooks/use-grid-capacity.ts), [use-card-density.ts](../src/hooks/use-card-density.ts), [use-card-removal.ts](../src/hooks/use-card-removal.ts) |
-| Table recipe (read-only and editable grids), pager | [table-chrome.ts](../src/components/shared/table-chrome.ts), [pager.tsx](../src/components/shared/pager.tsx) |
+| Card header buttons (`CardHeaderButton`) | [src/components/shared/entity-card.tsx](../src/components/shared/entity-card.tsx) |
+| Status dot | [status-dot.tsx](../src/components/shared/status-dot.tsx) |
+| Table recipe (read-only and editable grids) | [table-chrome.ts](../src/components/shared/table-chrome.ts) |
 | Empty state, alert banner, confirm dialog | [empty-state.tsx](../src/components/shared/empty-state.tsx), [alert-banner.tsx](../src/components/shared/alert-banner.tsx), [confirm-dialog.tsx](../src/components/shared/confirm-dialog.tsx) |
 | Domain cards and panels kept for later steps | `components/clients/*`, `components/engagements/*`, `components/people/*`, `components/documents/document-card.tsx` |
 
 ## Charts
 | Piece | File |
 |---|---|
-| Chart card, frame, expand, card filter popover | [src/components/reports/chart-scaffolding.tsx](../src/components/reports/chart-scaffolding.tsx) |
-| Click-to-pin plumbing | [src/components/shared/chart-panels.tsx](../src/components/shared/chart-panels.tsx) |
-| Templates (props-driven, the original look): line, line with reference lines, area, stacked area, horizontal bar, stacked bar, funnel, donut, timeline | [src/components/charts/templates/](../src/components/charts/templates/) |
-| Real-data example (clients by industry) | [src/components/reports/charts/clients-by-industry-chart.tsx](../src/components/reports/charts/clients-by-industry-chart.tsx) |
-| Palette (identity series and status hues) | [src/lib/chart-palette.ts](../src/lib/chart-palette.ts) |
-| Chart math and filters | [chart-math.ts](../src/lib/chart-math.ts), [chart-filters.ts](../src/lib/chart-filters.ts), [saved-filters.ts](../src/lib/saved-filters.ts) |
-| Dashboard grid and its layout persistence (for the Step 10 dashboard) | [dashboard-grid.tsx](../src/components/shared/dashboard-grid.tsx), [use-dashboard-layout.ts](../src/hooks/use-dashboard-layout.ts) |
+| Chart card, expand, empty chart | [src/components/reports/chart-scaffolding.tsx](../src/components/reports/chart-scaffolding.tsx) |
+| Tooltip panel | [src/components/shared/chart-panels.tsx](../src/components/shared/chart-panels.tsx) |
+| Donut template (Home) | [src/components/charts/templates/donut-chart.tsx](../src/components/charts/templates/donut-chart.tsx) |
+| Palette (identity series) | [src/lib/chart-palette.ts](../src/lib/chart-palette.ts) |
+| Chart math | [chart-math.ts](../src/lib/chart-math.ts) |
 
 ## Data and utilities
 | Piece | File |

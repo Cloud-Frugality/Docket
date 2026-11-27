@@ -22,7 +22,6 @@ import {
   SelectField,
   useResetOnOpen,
 } from '@/components/shared/dialog-form'
-import { CAL_END, CAL_START } from '@/components/shared/pricing-grid'
 import { FilterField } from '@/components/shared/filter-drawer'
 import { EngagementDocuments } from '@/components/engagements/engagement-documents'
 import { ApprovalRulesEditor, type PendingRule } from '@/components/approval/approval-rules-editor'
@@ -54,6 +53,11 @@ interface EngagementForm {
   ourEntityId: string
   clientEntityId: string
 }
+
+// The calendar's year list spans ten years either way.
+const YEAR_NOW = new Date().getFullYear()
+const CAL_START = new Date(YEAR_NOW - 10, 0, 1)
+const CAL_END = new Date(YEAR_NOW + 10, 11, 31)
 
 // The select's "Default" choice; a select option cannot be the empty string,
 // so the form holds this and the save sends ''.

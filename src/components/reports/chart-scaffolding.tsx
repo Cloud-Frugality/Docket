@@ -1,5 +1,5 @@
-import { createContext, Fragment, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronUp, Grip, Maximize2, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, ChevronUp, Maximize2 } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import {
   DropdownMenu,
@@ -9,157 +9,19 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Button } from '@/components/ui/button'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Spinner } from '@/components/ui/spinner'
-import {
-  FIELD_INVALID_SELECT,
-  FIELD_SELECT,
-  OVERLAY_SURFACE,
-  POPOVER_PANEL,
-} from '@/components/shared/dialog-form'
-import { DateRangeField } from '@/components/shared/date-fields'
-import { FilterField, FilterSections } from '@/components/shared/filter-drawer'
+import { FIELD_INVALID_SELECT, FIELD_SELECT, OVERLAY_SURFACE } from '@/components/shared/dialog-form'
+import { FilterField } from '@/components/shared/filter-drawer'
 import { cn } from '@/lib/utils'
-import { useClients } from '@/hooks/use-clients'
-import { INDUSTRIES } from '@/lib/constants'
-import {
-  buildCardFilter,
-  NO_FILTERS,
-  REPORT_DIM_FIELDS,
-  type CardFilter,
-  type ChartFilter,
-  type FilterDim,
-  type ReportFilters,
-} from '@/lib/chart-filters'
-import { tr } from '@/lib/terms'
-// Re-exported so imports of the filter math from here keep working.
-export {
-  ALL_DIMS,
-  buildCardFilter,
-  clearFilterDims,
-  clientMatches,
-  dimActive,
-  filterRange,
-  NO_FILTERS,
-  REPORT_DIM_FIELDS,
-  type CardFilter,
-  type ChartFilter,
-  type FilterDim,
-  type ReportFilters,
-} from '@/lib/chart-filters'
 
-// The chart card and filter pieces, kept apart from the chart components so
+// The chart card and the multi-select, kept apart from the chart components so
 // surfaces that only need these don't pull Recharts into their chunk.
 
-// Adapts a ChartFilter plus the dims its data responds to into the card
-// contract. Selections supersede the page filter for this chart only.
-export function reportCardFilter(filter: ChartFilter, dims: FilterDim[]): CardFilter<ReportFilters> {
-  return buildCardFilter({
-    active: filter.active,
-    value: filter.filters,
-    dims,
-    dimFields: REPORT_DIM_FIELDS,
-    empty: NO_FILTERS,
-    render: (draft, setDraft) => (
-      <ReportFilterControls filters={draft} onChange={(patch) => setDraft({ ...draft, ...patch })} dims={dims} />
-    ),
-    onApply: (draft) => filter.onChange(draft),
-    onReset: filter.onReset,
-  })
-}
-
-/**
- * A chart's own filter, in a popover so the chart stays visible while it is
- * narrowed. With a filter on, the button is a lit reset instead. Edits go into
- * a draft and reach the chart on Apply, so a half-made combination never
- * redraws it. Not a `.chart-drag-handle`, so clicking it never starts a drag.
- */
-function ChartFilterButton<T>({ filter }: { filter: NonNullable<CardFilter<T>> }) {
-  const [open, setOpen] = useState(false)
-  const [draft, setDraft] = useState<T>(filter.value)
-
-  return (
-    <>
-      {filter.active && filter.onReset && !open ? (
-        <button
-          type="button"
-          title="Reset this chart's filters"
-          onClick={filter.onReset}
-          className="cursor-pointer rounded-badge p-1 text-primary hover:text-primary"
-        >
-          <RotateCcw size={16} strokeWidth={1.5} />
-        </button>
-      ) : (
-        <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              title="Filter this chart"
-              onClick={() => setDraft(filter.value)}
-              className="cursor-pointer rounded-badge p-1 text-foreground/70 hover:text-foreground"
-            >
-              <SlidersHorizontal size={16} strokeWidth={1.5} />
-            </button>
-          </PopoverTrigger>
-          {/* align="end" so it hangs under the button rather than off the
-              card's edge. */}
-          <PopoverContent align="end" className={cn(POPOVER_PANEL, 'w-[320px]')}>
-            <div className="scrollbar-slim flex max-h-[70vh] flex-col gap-4 overflow-y-auto p-4">
-              {/* Plural, matching the page toolbar's "Filter Charts" button. */}
-              <p className="text-label text-foreground">Filter Charts</p>
-              {/* 38px field height, scoped to the controls so the buttons below
-                  aren't inflated too. */}
-              <div className="flex flex-col gap-4 [&_button]:h-row! [&_input]:h-row!">
-                {filter.render(draft, setDraft)}
-              </div>
-              {/* Equal width, at the compact 32px: a popover is compact. */}
-              <div className="flex items-center gap-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-8 flex-1 text-button font-normal"
-                  disabled={!filter.isFiltered(draft)}
-                  onClick={() => setDraft(filter.clear(draft))}
-                >
-                  Clear Filter
-                </Button>
-                <Button
-                  type="button"
-                  className="h-8 flex-1 text-button font-normal"
-                  onClick={() => {
-                    filter.onApply(draft)
-                    setOpen(false)
-                  }}
-                >
-                  Apply
-                </Button>
-              </div>
-            </div>
-          </PopoverContent>
-        </Popover>
-      )}
-    </>
-  )
-}
-
-// True once the dashboard grid has laid its cards out at their final size.
-// Chart bodies wait for this so Recharts measures the right size and its
-// entrance animation doesn't race the layout. Defaults true outside the
-// dashboard.
-export const ChartsReadyContext = createContext(true)
-
-// Dashboard card. `chart-card` is targeted by index.css to swap the border
-// for the dashed separator style while its grid item is dragged/resized. The
-// grip (top-right) is the drag handle — react-grid-layout only initiates
-// drags from `.chart-drag-handle`.
-export function ChartCard<T>({
+// A chart's card: heading, the body, and Expand.
+export function ChartCard({
   title,
   subtitle,
   className,
-  filter,
-  actions,
-  entrance = 'draw',
   loading = false,
   empty = false,
   emptyMessage,
@@ -169,13 +31,6 @@ export function ChartCard<T>({
   title: string
   subtitle: string
   className?: string
-  filter: CardFilter<T>
-  /** Extra header icon-buttons, rendered just left of the filter icon (and in
-   *  the expanded dialog's header too). */
-  actions?: ReactNode
-  /** How the expanded chart builds in: 'draw' wipes left to right (lines),
-   *  'rise' bottom up (bars), 'none' where a wipe reads wrong (pies, tables). */
-  entrance?: 'draw' | 'rise' | 'none'
   /** Body states, so a chart writes its body once instead of the loading/empty
    *  ternary: `loading` shows the centred spinner, then `empty` the EmptyChart
    *  copy (`emptyMessage` overrides its default), otherwise children render. */
@@ -186,13 +41,10 @@ export function ChartCard<T>({
   shape?: ChartShape
   children: ReactNode
 }) {
-  const chartsReady = useContext(ChartsReadyContext)
-  // Fullscreen view. The card can't grow in place because react-grid-layout
-  // positions items with transforms, which strand position:fixed, so Expand
-  // renders the chart body again in a portal dialog.
+  // Fullscreen view: Expand renders the chart body again in a portal dialog.
   const [expanded, setExpanded] = useState(false)
   // The dialog zooms open empty and the chart mounts once that settles, so
-  // Recharts' entrance isn't swallowed by the zoom. 620ms is the 600ms open
+  // Recharts' own entrance isn't swallowed by the zoom. 620ms is the 600ms open
   // animation plus a settle frame.
   const [expandedReady, setExpandedReady] = useState(false)
   useEffect(() => {
@@ -210,15 +62,13 @@ export function ChartCard<T>({
       ? <EmptyChart shape={shape}>{emptyMessage}</EmptyChart>
       : children
   return (
-    <section className={cn('chart-card flex h-full flex-col gap-4 overflow-visible rounded-card border border-border bg-card p-4 text-foreground', className)}>
+    <section className={cn('flex h-full flex-col gap-4 overflow-visible rounded-card border border-border bg-card p-4 text-foreground', className)}>
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 className="text-dialog-heading font-normal">{title}</h3>
           <p className="chart-subtitle text-helper text-muted-foreground">{subtitle}</p>
         </div>
         <div className="-m-1 flex shrink-0 items-center gap-0.5">
-          {actions}
-          {filter && <ChartFilterButton filter={filter} />}
           <button
             type="button"
             title="Expand"
@@ -227,17 +77,9 @@ export function ChartCard<T>({
           >
             <Maximize2 size={16} strokeWidth={1.5} />
           </button>
-          <span
-            className="chart-drag-handle cursor-grab rounded-badge p-1 text-foreground/70 hover:text-foreground active:cursor-grabbing"
-            title="Drag to move"
-          >
-            <Grip size={16} strokeWidth={1.5} />
-          </span>
         </div>
       </div>
-      {/* Gate the body (not the card) so the cards appear immediately and only
-          the charts animate in once the grid is settled. */}
-      <div className="min-h-0 flex-1">{chartsReady ? body : null}</div>
+      <div className="min-h-0 flex-1">{body}</div>
 
       {/* The expanded view. The body mounts only while open, so a closed
           card runs one chart instance, not two. */}
@@ -254,99 +96,14 @@ export function ChartCard<T>({
         >
           {/* Same header as the card. pr-10 keeps the row clear of the
               dialog's own close button. */}
-          <div className="flex items-start justify-between gap-3 pr-10">
-            <div>
-              <DialogTitle className="text-dialog-heading leading-tight font-normal">{title}</DialogTitle>
-              <DialogDescription className="text-helper text-muted-foreground">{subtitle}</DialogDescription>
-            </div>
-            <div className="-m-1 flex shrink-0 items-center gap-0.5">
-              {actions}
-              {filter && <ChartFilterButton filter={filter} />}
-            </div>
+          <div className="pr-10">
+            <DialogTitle className="text-dialog-heading leading-tight font-normal">{title}</DialogTitle>
+            <DialogDescription className="text-helper text-muted-foreground">{subtitle}</DialogDescription>
           </div>
-          {/* The reveal class lands together with the body, so the wipe starts
-              the moment the chart appears — not while the box is still empty. */}
-          <div
-            className={cn(
-              'min-h-0 flex-1',
-              expandedReady && entrance === 'draw' && 'chart-reveal-draw',
-              expandedReady && entrance === 'rise' && 'chart-reveal-rise',
-            )}
-          >
-            {expandedReady ? body : null}
-          </div>
+          <div className="min-h-0 flex-1">{expandedReady ? body : null}</div>
         </DialogContent>
       </Dialog>
     </section>
-  )
-}
-
-// The advanced-filter control stack (Client · Industry · Date Range) shared by
-// the page filter bar and every per-chart filter popover.
-export function ReportFilterControls({
-  filters,
-  onChange,
-  dims,
-}: {
-  filters: ReportFilters
-  onChange: (patch: Partial<ReportFilters>) => void
-  // Which controls to render — a chart passes only the dimensions its data
-  // actually filters on; the page bar passes ALL_DIMS.
-  dims: FilterDim[]
-}) {
-  const clients = useClients()
-  // Unique per instance so the date range's inputs don't collide across the
-  // page bar and the chart popovers.
-  const rangeId = useId()
-
-  // Two captioned groups, in order: the client-side "what", then time.
-  return (
-    <FilterSections
-      groups={[
-        [
-          dims.includes('client') && {
-            name: tr('Client'),
-            node: (
-              <FilterMultiSelect
-                label={tr('Client')}
-                values={filters.clientIds}
-                onChange={(next) => onChange({ clientIds: next })}
-                options={(clients.data ?? []).map((c) => ({ value: c.id, label: c.clientName }))}
-                allLabel={tr('All Clients')}
-              />
-            ),
-          },
-          dims.includes('industry') && {
-            name: 'Industry',
-            node: (
-              <FilterMultiSelect
-                label="Industry"
-                values={filters.industries}
-                onChange={(next) => onChange({ industries: next })}
-                options={INDUSTRIES.map((industry) => ({ value: industry, label: industry }))}
-                allLabel="All Industries"
-              />
-            ),
-          },
-        ],
-        [
-          dims.includes('date') && {
-            name: 'Date Range',
-            node: (
-              <FilterField label="Date Range">
-                <DateRangeField
-                  id={rangeId}
-                  placeholder="Filter Date Range"
-                  from={filters.from}
-                  to={filters.to}
-                  onChange={(nextFrom, nextTo) => onChange({ from: nextFrom, to: nextTo })}
-                />
-              </FilterField>
-            ),
-          },
-        ],
-      ]}
-    />
   )
 }
 
@@ -540,46 +297,17 @@ export function FilterMultiSelect({
   )
 }
 
-// The plot margin the timeline/bar charts share: a nudge off the card's left
-// edge and clearance on the right. Spread it to add a top margin
-// (`{{ ...CHART_MARGIN, top: 6 }}`).
-export const CHART_MARGIN = { left: 4, right: 12 }
-
-// One label/value line of a chart tooltip: muted label left, tabular figure
-// right. Rows needing a tone, border or richer spans stay hand-written.
-export function Row({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="flex items-baseline justify-between gap-6">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="tabular-nums">{value}</span>
-    </div>
-  )
-}
-
 /**
- * What an empty chart draws in place of its reading, one shape per chart type.
+ * What an empty chart draws in place of its reading: a list's rows or a donut's ring.
  * Filled regions take --chart-ghost and outlines --chart-ghost-edge; both sit
  * under the card so a placeholder never reads as data. Pick the shape from
  * what the chart draws, not what its file is called.
  */
-export type ChartShape = 'bars' | 'rows' | 'line' | 'area' | 'pie' | 'timeline'
+export type ChartShape = 'rows' | 'pie'
 
 // Fixed rather than random, so a card does not redraw itself differently on
 // every render, and uneven so each reads as data rather than as a loading bar.
-const BAR_HEIGHTS = [42, 68, 34, 82, 56, 74, 48]
 const ROW_WIDTHS = [86, 64, 78, 45, 58, 32]
-// A polyline across a 100x100 box, drawn as an SVG so the line is a line rather
-// than a row of blocks pretending to be one.
-const LINE_POINTS = '0,72 18,44 36,58 54,22 72,38 90,14 100,26'
-// A gantt's rows start and stop at different points, which is the whole
-// difference between one and a bar chart.
-const TIMELINE_BARS = [
-  { left: 4, width: 38 },
-  { left: 26, width: 46 },
-  { left: 12, width: 30 },
-  { left: 48, width: 44 },
-  { left: 34, width: 28 },
-]
 
 /** A ghost bar: its own fill and edge rather than --muted, because a recessed
  *  shape reads as where a reading would go, and a raised one as the reading. */
@@ -598,57 +326,10 @@ function ChartSilhouette({ shape }: { shape: ChartShape }) {
     )
   }
 
-  if (shape === 'rows') {
-    return (
-      <div aria-hidden className="flex h-full min-h-32 flex-col justify-center gap-2 border-l border-border py-4 pr-4 pl-2">
-        {ROW_WIDTHS.map((width, i) => (
-          <div key={i} style={{ width: `${width}%` }} className="h-3">
-            <div className={GHOST_BAR} />
-          </div>
-        ))}
-      </div>
-    )
-  }
-
-  if (shape === 'timeline') {
-    return (
-      <div aria-hidden className="flex h-full min-h-32 flex-col justify-center gap-2 border-l border-border py-4 pr-4 pl-2">
-        {TIMELINE_BARS.map((bar, i) => (
-          <div key={i} style={{ marginLeft: `${bar.left}%`, width: `${bar.width}%` }} className="h-3">
-            <div className={cn(GHOST_BAR, 'rounded-pill')} />
-          </div>
-        ))}
-      </div>
-    )
-  }
-
-  if (shape === 'line' || shape === 'area') {
-    return (
-      <div aria-hidden className="h-full min-h-32 border-b border-border px-4 pt-6 pb-0">
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-full w-full">
-          {/* Filled for a line chart too: a bare stroke in the edge colour
-              vanishes against the card, because the edge is meant to sit on
-              a ghost fill. */}
-          <polygon points={`${LINE_POINTS} 100,100 0,100`} className="fill-chart-ghost" />
-          <polyline
-            points={LINE_POINTS}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.5}
-            vectorEffect="non-scaling-stroke"
-            className="text-chart-ghost-edge"
-          />
-        </svg>
-      </div>
-    )
-  }
-
   return (
-    <div aria-hidden className="flex h-full min-h-32 items-end gap-2 border-b border-border px-4 pt-6 pb-0">
-      {BAR_HEIGHTS.map((height, i) => (
-        // A percentage height is the datum this shape is drawn from, not a
-        // hardcoded size.
-        <div key={i} style={{ height: `${height}%` }} className="min-w-0 flex-1">
+    <div aria-hidden className="flex h-full min-h-32 flex-col justify-center gap-2 border-l border-border py-4 pr-4 pl-2">
+      {ROW_WIDTHS.map((width, i) => (
+        <div key={i} style={{ width: `${width}%` }} className="h-3">
           <div className={GHOST_BAR} />
         </div>
       ))}
@@ -661,7 +342,7 @@ function ChartSilhouette({ shape }: { shape: ChartShape }) {
 // data" with the feed still out. `children` overrides the default copy.
 export function EmptyChart({
   loading = false,
-  shape = 'bars',
+  shape = 'rows',
   children,
 }: {
   loading?: boolean

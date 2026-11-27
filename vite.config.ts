@@ -38,11 +38,7 @@ function appVersion(): string {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), strictCspOnBuild()],
-  // react-draggable's browser bundle reads process.env.DRAGGABLE_DEBUG inside
-  // its drag handlers; `process` doesn't exist in the browser, so without this
-  // replacement every grid drag/resize dies on a ReferenceError.
   define: {
-    'process.env.DRAGGABLE_DEBUG': 'false',
     // Shown at the foot of Settings so a bug report can say which build it was.
     __APP_VERSION__: JSON.stringify(appVersion()),
   },
@@ -57,7 +53,7 @@ export default defineConfig({
     },
   },
   // Code splitting comes from the React.lazy boundaries in App.tsx, which keep
-  // Recharts and react-grid-layout off the sign-in path. Don't group the viz
+  // Recharts off the sign-in path. Don't group the viz
   // libraries by hand: the chunker then parks helpers the eager graph shares
   // (react-is, lodash, fast-equals) inside that group and drags the whole chunk
   // back onto the sign-in path. Check dist/index.html's modulepreload list if

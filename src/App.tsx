@@ -73,8 +73,6 @@ const RecycleBinRoute = lazyRoute(() => import('@/routes/recycle-bin'))
 const RetentionRoute = lazyRoute(() => import('@/routes/retention'))
 const PeopleRoute = lazyRoute(() => import('@/routes/people'))
 const HomeRoute = lazyRoute(() => import('@/routes/home'))
-// Dev builds only: the constant folds away and the chunk never ships.
-const DevShowcaseRoute = import.meta.env.DEV ? lazyRoute(() => import('@/routes/dev-showcase')) : null
 
 export default function App() {
   return (
@@ -96,7 +94,6 @@ export default function App() {
           <Route element={<AppShell />}>
             <Route index element={<LandingRedirect />} />
             <Route path="/home" element={<HomeRoute />} />
-            {DevShowcaseRoute && <Route path="/dev/showcase" element={<DevShowcaseRoute />} />}
             {/* Each page sits behind its entity's Read, so a direct link a user
                 lacks bounces home rather than rendering a wall of 403s. */}
             <Route element={<RequirePermission entity="Documents" />}>

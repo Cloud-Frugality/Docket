@@ -41,7 +41,6 @@ export const QK = {
   teamMembers: 'team-members',
   personTeams: 'person-teams',
   globalAdmins: 'global-admins',
-  featureRequests: 'feature-requests',
   accessRoles: 'access-roles',
   accessRoleUsers: 'access-role-users',
   myAccess: 'my-access',

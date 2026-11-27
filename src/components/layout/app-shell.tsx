@@ -1,14 +1,13 @@
 import { Suspense, useCallback, useEffect, useRef, useState, type ComponentType, type MouseEvent, type ReactNode } from 'react'
 import { notifyError } from '@/lib/notify'
 import { NavLink, Outlet, useLocation } from 'react-router'
-import { CalendarClock, MessageSquareText, Settings, ChevronDown, ChevronRight, House, LockKeyhole, PanelRightClose, PanelRightOpen, Moon, Route, ShieldCheck, Sun, FolderOpen, Trash2, UsersRound } from 'lucide-react'
+import { CalendarClock, MessageSquareText, Settings, ChevronDown, ChevronRight, House, LockKeyhole, PanelRightClose, PanelRightOpen, Moon, ShieldCheck, Sun, FolderOpen, Trash2, UsersRound } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/context/auth-context'
 import { startPreferenceSync, stopPreferenceSync } from '@/lib/preference-sync'
 import { useTheme } from '@/context/theme-context'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { FeedbackDrawer } from '@/components/feedback/feedback-drawer'
-import { RoadmapDrawer } from '@/components/features/roadmap-drawer'
 import { TeamSwitcher } from '@/components/layout/team-switcher'
 import { TeamProvider } from '@/context/team-context'
 import { SettingsDrawer } from '@/components/layout/settings-drawer'
@@ -17,7 +16,6 @@ import { consentDecided } from '@/lib/storage-consent'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { CrashProbe, ErrorBoundary } from '@/components/shared/error-boundary'
 import { PageLoading, PageWaitContext } from '@/components/shared/page-loading'
-import { useFeatureRequests } from '@/hooks/use-feature-requests'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useTeamsOverview } from '@/hooks/use-teams'
 import { useRealtimeInvalidation } from '@/hooks/use-realtime-invalidation'
@@ -87,10 +85,6 @@ const ICON_SLOT = 'flex h-row w-11 shrink-0 items-center justify-center'
 const ICON_STROKE = 1.25
 const ICON_CLASS = 'shrink-0 text-sidebar-foreground'
 
-// Whether the Feature Roadmap shows on the rail. Hidden for now; flip this to
-// bring it back.
-const ROADMAP_ON_RAIL = false
-
 export function AppShell() {
   const [expanded, setExpanded] = useState(false)
   const navRef = useRef<HTMLElement>(null)
@@ -102,7 +96,6 @@ export function AppShell() {
   // would drop the session — confirm first, like the card actions do.
   const [confirmSignOut, setConfirmSignOut] = useState(false)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
-  const [roadmapOpen, setRoadmapOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [privacyOpen, setPrivacyOpen] = useState(false)
   // The opening ask, once per browser. Read at mount rather than watched: a
@@ -122,11 +115,6 @@ export function AppShell() {
   // Locks destinations and actions the user can't reach. Courtesy only:
   // the edge functions re-check every call.
   const { can, levelOf, isResolved: permissionsResolved } = usePermissions()
-  // The Roadmap button only appears once something has been requested. Only
-  // read while the button can exist, so a switched-off board costs nothing.
-  const featureRequests = useFeatureRequests(undefined, ROADMAP_ON_RAIL && can('Feature Requests', 'read'))
-  const hasFeatureRequests = (featureRequests.data?.length ?? 0) > 0
-
   // The same read the team switcher makes, so it costs nothing extra.
   const teams = useTeamsOverview(permissionsResolved)
   const teamsOverview = teams.data
@@ -320,14 +308,6 @@ export function AppShell() {
                 <RailButton icon={MessageSquareText} label="Feedback" expanded={expanded} onClick={() => setFeedbackOpen(true)} />
               </li>
             )}
-            {/* The roadmap opens in a drawer, so it's a button rather than a
-                NavLink. Hidden until something has been requested, and off
-                the rail for now (ROADMAP_ON_RAIL). */}
-            {ROADMAP_ON_RAIL && hasFeatureRequests && can('Feature Requests', 'read') && (
-              <li>
-                <RailButton icon={Route} label="Feature Roadmap" expanded={expanded} onClick={() => setRoadmapOpen(true)} />
-              </li>
-            )}
           </ul>
           <div className="mx-2 my-3 border-t border-border" />
           <ul className="flex flex-col gap-2 px-2">
@@ -373,7 +353,6 @@ export function AppShell() {
         canLogBug={can('Bug Reports', 'write')}
         canRequestFeature={can('Feature Requests', 'write')}
       />
-      <RoadmapDrawer open={roadmapOpen} onOpenChange={setRoadmapOpen} />
       <SettingsDrawer
         open={settingsOpen}
         onOpenChange={setSettingsOpen}

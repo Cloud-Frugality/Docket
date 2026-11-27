@@ -173,7 +173,7 @@ function DocumentList({
   onOpen: (doc: RegisterDocument) => void
 }) {
   return (
-    <ChartCard title={title} subtitle={subtitle} filter={null} shape="rows" entrance="none" loading={loading} empty={documents.length === 0} emptyMessage={emptyMessage}>
+    <ChartCard title={title} subtitle={subtitle} shape="rows" loading={loading} empty={documents.length === 0} emptyMessage={emptyMessage}>
       <div className="scrollbar-slim flex h-full flex-col divide-y divide-border overflow-y-auto">
         {documents.map((d) => (
           <button

@@ -1,9 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-/* Imported here (not in reports.tsx) so the dashboard overrides further down
-   this file come later in the cascade and win specificity ties. */
-@import "react-grid-layout/css/styles.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -492,116 +489,6 @@
   }
 }
 
-/*
-  Dashboard grid: while a chart card is dragged or resized, its border turns
-  dashed like the pane separators. The drop placeholder's !important is there
-  because Vite may order the library stylesheet after this file.
-*/
-.react-grid-item.resizing .chart-card,
-.react-grid-item.react-draggable-dragging .chart-card,
-.react-grid-item:has(> .react-resizable-handle:hover) .chart-card {
-  border-style: dashed;
-  border-color: var(--separator);
-}
-
-/*
-  The chart tooltip must clear the resize grips. dataviz-soft's filter makes
-  the chart container a stacking context that traps the tooltip's z-index, so
-  the container itself is lifted too. The grips only overlap the card's
-  padding, so nothing interactive ends up underneath it.
-*/
-.recharts-tooltip-wrapper {
-  z-index: 20;
-}
-.chart-card [data-slot='chart'] {
-  position: relative;
-  z-index: 5;
-}
-
-/*
-  Card entrance: each card rises in, lightly staggered, once the grid has
-  settled. The transform is on .chart-card, never the grid item, whose own
-  translate positions it.
-*/
-/* From-only keyframes with a backwards fill, so the animation stops applying
-   the moment it ends. A forwards fill would keep a stacking context on the card
-   for good and trap its tooltip under the resize grips. */
-@keyframes card-rise-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-}
-.card-stagger.grid-mounting .chart-card {
-  opacity: 0;
-  pointer-events: none;
-}
-.card-stagger:not(.grid-mounting) .chart-card {
-  animation: card-rise-in 400ms ease-out backwards;
-}
-.card-stagger .react-grid-item:nth-child(2) .chart-card {
-  animation-delay: 60ms;
-}
-.card-stagger .react-grid-item:nth-child(3) .chart-card {
-  animation-delay: 120ms;
-}
-.card-stagger .react-grid-item:nth-child(4) .chart-card {
-  animation-delay: 180ms;
-}
-.card-stagger .react-grid-item:nth-child(5) .chart-card {
-  animation-delay: 240ms;
-}
-.card-stagger .react-grid-item:nth-child(6) .chart-card {
-  animation-delay: 300ms;
-}
-.card-stagger .react-grid-item:nth-child(n + 7) .chart-card {
-  animation-delay: 360ms;
-}
-
-/* Card grids share the same entrance: .card-enter is the rise-in, and
-   card-stagger-list adds the stagger. Delays hang on .card-enter, not the bare
-   child, so an exiting card never inherits a delay. */
-.card-enter {
-  animation: card-rise-in 400ms ease-out backwards;
-}
-.card-stagger-list > .card-enter:nth-child(2) {
-  animation-delay: 60ms;
-}
-.card-stagger-list > .card-enter:nth-child(3) {
-  animation-delay: 120ms;
-}
-.card-stagger-list > .card-enter:nth-child(4) {
-  animation-delay: 180ms;
-}
-.card-stagger-list > .card-enter:nth-child(5) {
-  animation-delay: 240ms;
-}
-.card-stagger-list > .card-enter:nth-child(6) {
-  animation-delay: 300ms;
-}
-.card-stagger-list > .card-enter:nth-child(n + 7) {
-  animation-delay: 360ms;
-}
-
-/* Card folds run as view transitions (view-transition.ts). Snapshots keep
-   their natural size and are clipped from the top, so a card opens like an
-   accordion instead of squashing its text. */
-::view-transition-group(*) {
-  animation-duration: 260ms;
-  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
-}
-::view-transition-old(*),
-::view-transition-new(*) {
-  height: 100%;
-  object-fit: none;
-  object-position: top;
-}
-
-/* Headers fade in once the cards beneath have entered. 760ms is the longest
-   stagger delay plus the entrance. */
-.header-after-cards {
-  animation: header-fade-in 300ms ease-out 760ms backwards;
-}
 /* A card with a running timer: only the border pulses, so the clock itself
    never dims. Slow so it reads as a heartbeat, not a warning. */
 @keyframes timer-pulse {
@@ -618,40 +505,6 @@
   animation: timer-pulse 2s ease-in-out infinite;
 }
 
-@keyframes header-fade-in {
-  from {
-    opacity: 0;
-  }
-}
-
-/* Resize grips stay hidden (and unclickable) until the cards have entered,
-   then the library's hover-reveal takes over. 760ms is the full stagger. */
-.card-stagger.grid-mounting .react-grid-item > .react-resizable-handle {
-  visibility: hidden;
-}
-.card-stagger:not(.grid-mounting) .react-grid-item > .react-resizable-handle {
-  animation: handles-hold-off 760ms step-end;
-}
-@keyframes handles-hold-off {
-  from {
-    visibility: hidden;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .card-stagger .chart-card {
-    animation: none;
-    opacity: 1;
-  }
-  .card-stagger .react-grid-item > .react-resizable-handle {
-    animation: none;
-  }
-  .card-enter,
-  .header-after-cards {
-    animation: none;
-  }
-}
-
 /*
   A drawer tab label reading bottom to top. writing-mode has no Tailwind
   utility, so it's a named class here.
@@ -661,134 +514,9 @@
   transform: rotate(180deg);
 }
 
-/*
-  A grid item's transform makes it a stacking context, so a tooltip inside a
-  card can't paint over a later card. Lifting the hovered item lets it out.
-  Dragging and resizing go higher still, so a moving card passes over
-  everything.
-*/
-.react-grid-item:hover {
-  z-index: 4;
-}
-
-.react-grid-item.react-draggable-dragging,
-.react-grid-item.resizing {
-  z-index: 6;
-}
-
-.react-grid-item.react-grid-placeholder {
-  background: var(--primary) !important;
-  opacity: 0.12;
-  border-radius: var(--radius-card);
-}
-
-/* The library animates every position and size change, so this is off for the
-   first paint and the dashboard doesn't visibly assemble itself. */
-.grid-mounting .react-grid-item {
-  transition: none;
-}
-
-/*
-  Resize handles: the pane separators' grip bar instead of the library's
-  corner arrows, shifted half outside the item so each bar sits on the card
-  border.
-*/
-/* The doubled class matches the specificity of the library's per-direction
-   rotation rules, so the reset applies. */
-.react-grid-item > .react-resizable-handle.react-resizable-handle {
-  transform: none;
-}
-
-.react-grid-item > .react-resizable-handle::after {
-  top: 50%;
-  left: 50%;
-  right: auto;
-  bottom: auto;
-  width: 4px;
-  height: 24px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--separator-grip);
-  transform: translate(-50%, -50%);
-}
-
-.react-grid-item > .react-resizable-handle.react-resizable-handle-n::after,
-.react-grid-item > .react-resizable-handle.react-resizable-handle-s::after {
-  transform: translate(-50%, -50%) rotate(90deg);
-}
-
-.react-grid-item > .react-resizable-handle.react-resizable-handle-e {
-  right: -8px;
-}
-.react-grid-item > .react-resizable-handle.react-resizable-handle-w {
-  left: -8px;
-}
-.react-grid-item > .react-resizable-handle.react-resizable-handle-n {
-  top: -8px;
-}
-.react-grid-item > .react-resizable-handle.react-resizable-handle-s {
-  bottom: -8px;
-}
-
-/* Motion. The shimmer sweeps in the first 40% of the cycle then rests, which
-   is what lets staggered cards visibly hand the highlight along. */
-@keyframes shimmer-sweep {
-  0% {
-    transform: translateX(-120%);
-  }
-  40% {
-    transform: translateX(120%);
-  }
-  100% {
-    transform: translateX(120%);
-  }
-}
-
-/* Expanded-chart entrances: timelines wipe left to right, bar charts bottom to
-   top. Done in CSS because the chart library's own animations don't survive
-   the dialog. */
-@keyframes chart-reveal-draw {
-  from {
-    clip-path: inset(0 100% 0 0);
-  }
-  to {
-    clip-path: inset(0 0 0 0);
-  }
-}
-@keyframes chart-reveal-rise {
-  from {
-    clip-path: inset(100% 0 0 0);
-  }
-  to {
-    clip-path: inset(0 0 0 0);
-  }
-}
-/* Timeline bars grow out of their left edge. translateY(-50%) is in both frames
-   to keep the bar's vertical centring, or it would jump. */
-@keyframes gantt-bar-in {
-  from {
-    transform: translateY(-50%) scaleX(0);
-  }
-  to {
-    transform: translateY(-50%) scaleX(1);
-  }
-}
-
 @layer utilities {
   .icon-hover {
     transition: transform 140ms cubic-bezier(0.2, 0, 0, 1);
-  }
-  .chart-reveal-draw {
-    animation: chart-reveal-draw 900ms cubic-bezier(0.4, 0, 0.2, 1) both;
-  }
-  .chart-reveal-rise {
-    animation: chart-reveal-rise 900ms cubic-bezier(0.4, 0, 0.2, 1) both;
-  }
-  /* A per-bar --bar-delay staggers the sweep across rows. */
-  .gantt-bar-in {
-    transform-origin: left center;
-    animation: gantt-bar-in 480ms cubic-bezier(0.4, 0, 0.2, 1) both;
-    animation-delay: var(--bar-delay, 0ms);
   }
   /* A slim scrollbar, because the native dark one is wide enough to read as a
      second column. Firefox uses the standard properties, others the
@@ -824,23 +552,6 @@
   .scrollbars-hushed .scrollbar-slim {
     scrollbar-color: transparent transparent;
   }
-  /* An empty slot in a card grid: skeleton geometry with no shimmer, dimmed.
-     A shimmer that never resolves would look like broken loading; static, it
-     reads as room for another card. */
-  .ghost-slot {
-    opacity: 0.5;
-  }
-  .ghost-slot .shimmer-overlay {
-    display: none;
-  }
-  /* The plus is the only thing this slot shows. Hidden by colour, not
-     display, so the geometry still matches the cards beside it. !important
-     because a label's own text colour ties on specificity. */
-  .ghost-slot,
-  .ghost-slot * {
-    color: transparent !important;
-  }
-
   /* Scrolls, but shows no bar: for surfaces that page with their own controls. */
   .scrollbar-none {
     scrollbar-width: none;
@@ -849,29 +560,10 @@
   .scrollbar-none::-webkit-scrollbar {
     display: none;
   }
-  .shimmer-overlay {
-    /* Anything brighter reads too strong on the dark fills. */
-    background: linear-gradient(
-      90deg,
-      transparent,
-      rgba(255, 255, 255, 0.08),
-      transparent
-    );
-    animation: shimmer-sweep 6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-    /* Skeleton cards set --shimmer-delay by position so the sweep hands off
-       left to right. `backwards` keeps the band off-canvas during the delay
-       instead of parked mid-card. */
-    animation-delay: var(--shimmer-delay, 0s);
-    animation-fill-mode: backwards;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .icon-hover,
-  .shimmer-overlay,
-  .chart-reveal-draw,
-  .chart-reveal-rise,
-  .gantt-bar-in {
+  .icon-hover {
     animation: none !important;
     transition: none !important;
   }

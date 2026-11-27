@@ -8,9 +8,4 @@ export const SYNCED_PREFERENCE_PREFIXES = [
   'stencil-engagements-',
 ] as const
 
-/** The dashboard layout keys an administrator can publish as the default.
- *  None yet, as there is no dashboard. */
-export const DASHBOARD_LAYOUT_PREFIXES: readonly string[] = []
-
 export const isSyncedPreference = (key: string) => SYNCED_PREFERENCE_PREFIXES.some((p) => key.startsWith(p))
-export const isDashboardLayout = (key: string) => DASHBOARD_LAYOUT_PREFIXES.some((p) => key.startsWith(p))

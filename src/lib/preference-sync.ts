@@ -1,5 +1,5 @@
-import { clearSavedPreferences, listPreferences, publishDefaultLayouts, removePreference, savePreference } from '@/lib/api/preferences'
-import { isDashboardLayout, isSyncedPreference } from '@/lib/preference-keys'
+import { clearSavedPreferences, listPreferences, removePreference, savePreference } from '@/lib/api/preferences'
+import { isSyncedPreference } from '@/lib/preference-keys'
 import {
   mayStorePreferences,
   notifyPreferencesApplied,
@@ -12,11 +12,10 @@ import {
  * View preferences follow the user, not the browser. localStorage stays the
  * copy every hook reads; this keeps it in step with the account:
  *
- *  - start(): after sign-in, fetch the account's preferences and the app-wide
- *    defaults once and write them into the local copy. An administrator's
- *    default layout fills in where the person has none of their own.
+ *  - start(): after sign-in, fetch the account's preferences once and write
+ *    them into the local copy.
  *  - each write of a synced key goes back to the account a second after the
- *    last change, since a layout drag emits a burst.
+ *    last change, since changes come in bursts.
  *  - declining Preferences deletes the account copy too, so it means it
  *    everywhere.
  *
@@ -111,29 +110,12 @@ export async function startPreferenceSync(userId: string): Promise<void> {
     for (const [key, value] of Object.entries(fetched.preferences)) {
       if (isSyncedPreference(key)) prefStorage.setItem(key, value)
     }
-    for (const [key, value] of Object.entries(fetched.defaults)) {
-      if (!known.has(key) && prefStorage.getItem(key) === null) prefStorage.setItem(key, value)
-    }
     prefStorage.setItem(OWNER_KEY, userId)
   } finally {
     applying = false
   }
   account = known
   notifyPreferencesApplied()
-}
-
-/**
- * Publish this person's own dashboard layouts as everyone's default. Returns
- * how many were published; zero means there was nothing on this machine to send.
- */
-export async function publishLayoutsAsDefault(): Promise<number> {
-  const entries = localSyncedKeys()
-    .filter(isDashboardLayout)
-    .map((key) => ({ key, value: prefStorage.getItem(key) ?? '' }))
-    .filter((entry) => entry.value !== '')
-  if (entries.length === 0) return 0
-  const { published } = await publishDefaultLayouts(entries)
-  return published
 }
 
 /** Signed out: stop sending, and drop anything not yet sent. */

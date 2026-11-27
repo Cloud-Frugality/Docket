@@ -2,10 +2,9 @@ import { invokeMutation, invokeQuery } from '@/lib/api/invoke'
 
 const FN = 'preference_administration' as const
 
-/** The caller's saved preferences and the app-wide defaults, key to the
- *  browser's own stored string. */
+/** The caller's saved preferences, key to the browser's own stored string. */
 export function listPreferences() {
-  return invokeQuery<{ preferences: Record<string, string>; defaults: Record<string, string> }>(FN, { action: 'list' })
+  return invokeQuery<{ preferences: Record<string, string> }>(FN, { action: 'list' })
 }
 
 export function savePreference(key: string, value: string) {
@@ -19,9 +18,4 @@ export function removePreference(key: string) {
 /** Delete every preference saved to the caller's account. */
 export function clearSavedPreferences() {
   return invokeMutation<{ cleared: boolean }>(FN, 'clear', {})
-}
-
-/** Publish dashboard layouts as everyone's default (Features write). */
-export function publishDefaultLayouts(entries: { key: string; value: string }[]) {
-  return invokeMutation<{ published: number }>(FN, 'set_defaults', { entries })
 }
