@@ -104,9 +104,10 @@ describe('ruleFor', () => {
     expect(ruleFor(rules, { ...file, categoryId: 'invoice' })).toBeNull()
     expect(ruleFor(rules, { ...file, categoryId: null })).toBeNull()
   })
-  it('gives a client\'s own file only the client\'s rule', () => {
-    expect(ruleFor(rules, { engagementId: null, clientId: 'client', teamId: null, categoryId: 'contract' })).toBe('client-group')
-    expect(ruleFor(rules, { engagementId: null, clientId: 'other', teamId: null, categoryId: 'contract' })).toBeNull()
+  it('routes a client\'s own file like an engagement\'s: the client\'s rule, then its team\'s', () => {
+    expect(ruleFor(rules, { engagementId: null, clientId: 'client', teamId: 'team', categoryId: 'contract' })).toBe('client-group')
+    expect(ruleFor(rules, { engagementId: null, clientId: 'other', teamId: 'team', categoryId: 'contract' })).toBe('team-group')
+    expect(ruleFor(rules, { engagementId: null, clientId: 'other', teamId: 'other', categoryId: 'contract' })).toBeNull()
   })
 })
 

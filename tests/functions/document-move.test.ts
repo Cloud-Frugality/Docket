@@ -1,63 +1,76 @@
 import { describe, expect, it } from 'vitest'
-import { leaveRefusal, mayFileOnClient, mayFileOnEngagement, moveTargets, type Mover } from '../../supabase/functions/_shared/document-move.ts'
+import {
+  leaveRefusal,
+  mayFileOnClient,
+  mayFileOnEngagement,
+  moveTargets,
+  moveTeamRefusal,
+  type Mover,
+} from '../../supabase/functions/_shared/document-move.ts'
 
 const who = (over: Partial<Mover> = {}): Mover => ({
   callerId: 'me',
   clientLevel: 2,
   engagementLevel: 2,
-  globalAdmin: false,
   teamIds: ['t1'],
   ...over,
 })
 
 describe('mayFileOnClient', () => {
-  it('needs Clients write', () => {
-    expect(mayFileOnClient(who(), 'someone')).toBe(true)
-    expect(mayFileOnClient(who({ clientLevel: 0 }), 'me')).toBe(false)
+  it('needs Clients write and Can edit on the client', () => {
+    expect(mayFileOnClient(who(), { createdBy: 'someone', canEdit: true })).toBe(true)
+    expect(mayFileOnClient(who(), { createdBy: 'someone', canEdit: false })).toBe(false)
+    expect(mayFileOnClient(who({ clientLevel: 0 }), { createdBy: 'me', canEdit: true })).toBe(false)
   })
 
   it('at Own, only a client the caller created', () => {
-    expect(mayFileOnClient(who({ clientLevel: 1 }), 'me')).toBe(true)
-    expect(mayFileOnClient(who({ clientLevel: 1 }), 'someone')).toBe(false)
-    expect(mayFileOnClient(who({ clientLevel: 1 }), null)).toBe(false)
-  })
-
-  it('needs a team, unless a global admin', () => {
-    expect(mayFileOnClient(who({ teamIds: [] }), 'me')).toBe(false)
-    expect(mayFileOnClient(who({ teamIds: [], globalAdmin: true }), 'me')).toBe(true)
+    expect(mayFileOnClient(who({ clientLevel: 1 }), { createdBy: 'me', canEdit: true })).toBe(true)
+    expect(mayFileOnClient(who({ clientLevel: 1 }), { createdBy: 'someone', canEdit: true })).toBe(false)
+    expect(mayFileOnClient(who({ clientLevel: 1 }), { createdBy: null, canEdit: true })).toBe(false)
   })
 })
 
 describe('mayFileOnEngagement', () => {
-  it('needs Engagements write and the owning team', () => {
-    expect(mayFileOnEngagement(who(), 't1')).toBe(true)
-    expect(mayFileOnEngagement(who(), 't2')).toBe(false)
-    expect(mayFileOnEngagement(who({ engagementLevel: 0 }), 't1')).toBe(false)
+  it('needs Engagements write and Can edit on the engagement', () => {
+    expect(mayFileOnEngagement(who(), { teamId: 't2', canEdit: true })).toBe(true)
+    expect(mayFileOnEngagement(who(), { teamId: 't1', canEdit: false })).toBe(false)
+    expect(mayFileOnEngagement(who({ engagementLevel: 0 }), { teamId: 't1', canEdit: true })).toBe(false)
   })
 
-  it('lets a global admin into any team, but not past the role', () => {
-    expect(mayFileOnEngagement(who({ globalAdmin: true }), 't2')).toBe(true)
-    expect(mayFileOnEngagement(who({ globalAdmin: true, engagementLevel: 0 }), 't2')).toBe(false)
+  it("at Own, only an engagement of one of the caller's teams", () => {
+    expect(mayFileOnEngagement(who({ engagementLevel: 1 }), { teamId: 't1', canEdit: true })).toBe(true)
+    expect(mayFileOnEngagement(who({ engagementLevel: 1 }), { teamId: 't2', canEdit: true })).toBe(false)
+  })
+})
+
+describe('moveTeamRefusal', () => {
+  it('keeps a file in its team', () => {
+    expect(moveTeamRefusal('t1', 't1', false)).toBeNull()
+    expect(moveTeamRefusal('t1', 't2', false)).toBe('A file can only move within its team.')
+  })
+
+  it('lets a global admin move it to another team', () => {
+    expect(moveTeamRefusal('t1', 't2', true)).toBeNull()
   })
 })
 
 describe('moveTargets', () => {
   const clients = [
-    { id: 'c2', name: 'Zeta', createdBy: 'someone' },
-    { id: 'c1', name: 'Alpha', createdBy: 'me' },
-    { id: 'c3', name: 'Mid', createdBy: 'someone' },
+    { id: 'c2', name: 'Zeta', createdBy: 'someone', teamId: 't1', canEdit: true },
+    { id: 'c1', name: 'Alpha', createdBy: 'me', teamId: 't1', canEdit: true },
+    { id: 'c3', name: 'Mid', createdBy: 'someone', teamId: 't2', canEdit: false },
   ]
   const engagements = [
-    { id: 'e2', name: 'Support', clientId: 'c2', teamId: 't1' },
-    { id: 'e1', name: 'Audit', clientId: 'c2', teamId: 't1' },
-    { id: 'e3', name: 'Other team', clientId: 'c2', teamId: 't2' },
-    { id: 'e4', name: 'Hidden', clientId: 'c3', teamId: 't2' },
+    { id: 'e2', name: 'Support', clientId: 'c2', teamId: 't1', canEdit: true },
+    { id: 'e1', name: 'Audit', clientId: 'c2', teamId: 't1', canEdit: true },
+    { id: 'e3', name: 'Locked', clientId: 'c2', teamId: 't1', canEdit: false },
+    { id: 'e4', name: 'Hidden', clientId: 'c3', teamId: 't2', canEdit: false },
   ]
 
   it('lists what the caller may add to, by name', () => {
     expect(moveTargets(clients, engagements, who({ clientLevel: 1 }))).toEqual([
-      { id: 'c1', name: 'Alpha', canFile: true, engagements: [] },
-      { id: 'c2', name: 'Zeta', canFile: false, engagements: [{ id: 'e1', name: 'Audit' }, { id: 'e2', name: 'Support' }] },
+      { id: 'c1', name: 'Alpha', teamId: 't1', canFile: true, engagements: [] },
+      { id: 'c2', name: 'Zeta', teamId: 't1', canFile: false, engagements: [{ id: 'e1', name: 'Audit' }, { id: 'e2', name: 'Support' }] },
     ])
   })
 

@@ -2,15 +2,15 @@ import { describe, expect, it } from 'vitest'
 // The REAL server rulebook: every path that writes an engagement or a client
 // goes through these rules, team checks included.
 import {
+  clientCreateError,
   clientDeleteError,
   clientDetailsError,
+  duplicateNameError,
   entityDeactivateError,
   entityDeleteError,
   normalizeEntity,
-  clientWriteError,
   engagementArchiveError,
   engagementInputError,
-  engagementWriteError,
   normalizeEngagementStatus,
 } from '../../supabase/functions/_shared/engagement-rules.ts'
 
@@ -85,10 +85,11 @@ describe('team rules', () => {
   const teamAdmin = { globalAdmin: false, teamIds: ['t1'], adminTeamIds: ['t1'] }
   const global = { globalAdmin: true, teamIds: [], adminTeamIds: [] }
 
-  it('lets anyone in a team, or a global admin, add or change clients', () => {
-    expect(clientWriteError(member)).toBeNull()
-    expect(clientWriteError(global)).toBeNull()
-    expect(clientWriteError(nobody)).not.toBeNull()
+  it('lets a member of the team, or a global admin, add a client to it', () => {
+    expect(clientCreateError(member, 't1')).toBeNull()
+    expect(clientCreateError(member, 't2')).not.toBeNull()
+    expect(clientCreateError(global, 't2')).toBeNull()
+    expect(clientCreateError(nobody, 't1')).not.toBeNull()
   })
 
   it('keeps deleting a client to global admins', () => {
@@ -96,17 +97,26 @@ describe('team rules', () => {
     expect(clientDeleteError(teamAdmin)).not.toBeNull()
   })
 
-  it('lets only the owning team write an engagement', () => {
-    expect(engagementWriteError(member, 't1')).toBeNull()
-    expect(engagementWriteError(member, 't2')).not.toBeNull()
-    expect(engagementWriteError(global, 't2')).toBeNull()
-  })
-
   it('lets only the owning team admin archive an engagement', () => {
     expect(engagementArchiveError(teamAdmin, 't1')).toBeNull()
     expect(engagementArchiveError(member, 't1')).not.toBeNull()
     expect(engagementArchiveError(teamAdmin, 't2')).not.toBeNull()
     expect(engagementArchiveError(global, 't2')).toBeNull()
+  })
+})
+
+describe('duplicateNameError', () => {
+  it('names the clash plainly', () => {
+    expect(duplicateNameError({ code: '23505', message: 'duplicate key value violates unique constraint "clients_team_name"' }))
+      .toBe('A client of that name is already in this team.')
+    expect(duplicateNameError({ code: '23505', message: 'duplicate key value violates unique constraint "engagements_client_name"' }))
+      .toBe('An engagement of that name is already under this client.')
+  })
+
+  it('leaves every other error alone', () => {
+    expect(duplicateNameError(null)).toBeNull()
+    expect(duplicateNameError({ code: '23505', message: 'some_other_key' })).toBeNull()
+    expect(duplicateNameError({ code: '23503', message: 'clients_team_name' })).toBeNull()
   })
 })
 

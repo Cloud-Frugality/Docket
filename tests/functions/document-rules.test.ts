@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  fileNameClash,
   FEATURE_REQUEST_DOCUMENT_TYPES,
   MAX_DOCUMENT_NOTE,
   OWN_REMOVE_WINDOW_HOURS,
   parseDocumentMetadata,
   removalRefusal,
+  SAME_FILE_NAME,
 } from '../../supabase/functions/_shared/document-rules'
 
 // The server file is import-free, so these exercise the real rules the
@@ -102,5 +104,32 @@ describe('removalRefusal', () => {
     expect(removalRefusal({ ...someoneElses, deleteLevel: 2 })).toBeNull()
     expect(removalRefusal({ ...someoneElses, deleteLevel: 1 })).not.toBeNull()
     expect(removalRefusal({ ...base, createdAt: hoursAgo(1000), deleteLevel: 1 })).toBeNull()
+  })
+})
+
+describe('fileNameClash', () => {
+  const files = [
+    { familyId: 'a', fileName: 'Contract.pdf', version: 1 },
+    { familyId: 'a', fileName: 'Contract v2.pdf', version: 2 },
+    { familyId: 'b', fileName: 'Notes.docx', version: 1 },
+  ]
+
+  it('finds a name already used here, ignoring case', () => {
+    expect(fileNameClash(files, 'notes.DOCX', null)).toBe(true)
+    expect(fileNameClash(files, 'Report.pdf', null)).toBe(false)
+  })
+
+  it('goes by each family\'s latest version', () => {
+    expect(fileNameClash(files, 'Contract v2.pdf', null)).toBe(true)
+    expect(fileNameClash(files, 'Contract.pdf', null)).toBe(false)
+  })
+
+  it('lets a file keep its own name', () => {
+    expect(fileNameClash(files, 'Contract v2.pdf', 'a')).toBe(false)
+    expect(fileNameClash(files, 'Notes.docx', 'a')).toBe(true)
+  })
+
+  it('says so plainly', () => {
+    expect(SAME_FILE_NAME).toBe('That name is already taken here. Choose another.')
   })
 })
