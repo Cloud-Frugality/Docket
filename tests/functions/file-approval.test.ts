@@ -7,7 +7,9 @@ import {
   nextApprovalFor,
   outstandingApprovers,
   parseGroupName,
+  isHeld,
   parseRetentionYears,
+  placeHoldRefusal,
   retainUntil,
   retentionRefusal,
   ruleFor,
@@ -139,5 +141,24 @@ describe('parseGroupName', () => {
     expect(parseGroupName('   ')).toMatchObject({ ok: false })
     expect(parseGroupName(7)).toMatchObject({ ok: false })
     expect(parseGroupName('x'.repeat(MAX_GROUP_NAME + 1))).toMatchObject({ ok: false })
+  })
+})
+
+describe('a hold on a whole client or engagement', () => {
+  const none = { client: false, engagement: false }
+
+  it('keeps every file under it, whatever the file itself says', () => {
+    expect(isHeld({ onHold: false }, none)).toBe(false)
+    expect(isHeld({ onHold: true }, none)).toBe(true)
+    expect(isHeld({ onHold: false }, { client: true, engagement: false })).toBe(true)
+    expect(isHeld({ onHold: false }, { client: false, engagement: true })).toBe(true)
+    expect(isHeld({ onHold: true }, { client: true, engagement: true })).toBe(true)
+  })
+
+  it('says which place holds the file, the nearest first', () => {
+    expect(placeHoldRefusal(none)).toBeNull()
+    expect(placeHoldRefusal({ client: true, engagement: false })).toMatch(/client is on hold/)
+    expect(placeHoldRefusal({ client: false, engagement: true })).toMatch(/engagement is on hold/)
+    expect(placeHoldRefusal({ client: true, engagement: true })).toMatch(/engagement is on hold/)
   })
 })
