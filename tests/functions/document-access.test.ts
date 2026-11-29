@@ -1,58 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import {
   accessSummary,
-  foldersWithin,
   LOCKED_SHARE,
   mayManageAccess,
   mayRemoveShare,
-  ownScopeFilter,
   ownWriteRefusal,
   parseAccessPeople,
   parseAccessTarget,
   parseShareExpiry,
+  pathInReach,
   placeRefusal,
-  reachParts,
-  rowInReach,
-  type Reach,
 } from '../../supabase/functions/_shared/document-access.ts'
 
 const ID = '11111111-1111-4111-8111-111111111111'
 const OTHER = '22222222-2222-4222-8222-222222222222'
-
-// Contracts > Signed > 2026, beside Notes > Private.
-const FOLDERS = [
-  { id: 'contracts', parentId: null },
-  { id: 'signed', parentId: 'contracts' },
-  { id: '2026', parentId: 'signed' },
-  { id: 'notes', parentId: null },
-  { id: 'private', parentId: 'notes' },
-]
-
-const reach = (over: Partial<Reach> = {}): Reach => ({
-  clientIds: new Set(),
-  engagementIds: new Set(),
-  folderIds: new Set(),
-  familyIds: new Set(),
-  ...over,
-})
-
-describe('foldersWithin', () => {
-  it('takes in every folder beneath the ones named', () => {
-    expect([...foldersWithin(FOLDERS, new Set(['contracts']))].sort()).toEqual(['2026', 'contracts', 'signed'])
-  })
-
-  it('is empty when no folder is named', () => {
-    expect(foldersWithin(FOLDERS, new Set()).size).toBe(0)
-  })
-
-  it('does not hang on a loop of folders', () => {
-    const loop = [
-      { id: 'a', parentId: 'b' },
-      { id: 'b', parentId: 'a' },
-    ]
-    expect([...foldersWithin(loop, new Set(['a']))].sort()).toEqual(['a', 'b'])
-  })
-})
 
 describe('parseAccessTarget', () => {
   it('takes a client, engagement or folder by its id', () => {
@@ -160,24 +121,17 @@ describe('accessSummary', () => {
 })
 
 describe('what the caller reaches', () => {
-  const mine = reach({ clientIds: new Set(['c1']), engagementIds: new Set(['e1']), folderIds: new Set(['f1']), familyIds: new Set(['fam1']) })
+  // A file's path runs from its client down to itself.
+  const path = ['c1', 'e1', 'f1', 'f2', 'fam1']
 
-  it('builds the parts of the filter from what is reached', () => {
-    expect(reachParts(mine)).toEqual(['client_id.in.(c1)', 'record_id.in.(e1)', 'folder_id.in.(f1)', 'family_id.in.(fam1)'])
-    expect(reachParts(reach())).toEqual([])
+  it('finds a file reached through anything on its path', () => {
+    for (const id of path) expect(pathInReach(path, [id])).toBe(true)
   })
 
-  it('gives Own its uploads and what it reaches', () => {
-    expect(ownScopeFilter('me', reach({ familyIds: new Set(['fam1']) }))).toBe('uploaded_by.eq.me,family_id.in.(fam1)')
-    expect(ownScopeFilter('me', reach())).toBe('uploaded_by.eq.me')
-  })
-
-  it('finds a row on a client, in an engagement or folder, or by its family', () => {
-    expect(rowInReach({ client_id: 'c1', record_id: 'eX' }, mine)).toBe(true)
-    expect(rowInReach({ client_id: 'cX', record_id: 'e1' }, mine)).toBe(true)
-    expect(rowInReach({ client_id: 'cX', folder_id: 'f1' }, mine)).toBe(true)
-    expect(rowInReach({ client_id: 'cX', family_id: 'fam1' }, mine)).toBe(true)
-    expect(rowInReach({ client_id: 'cX', record_id: 'eX', folder_id: null, family_id: 'famX' }, mine)).toBe(false)
+  it('finds nothing when nothing on the path is reached', () => {
+    expect(pathInReach(path, ['cX', 'fX'])).toBe(false)
+    expect(pathInReach(path, [])).toBe(false)
+    expect(pathInReach(null, ['c1'])).toBe(false)
   })
 })
 

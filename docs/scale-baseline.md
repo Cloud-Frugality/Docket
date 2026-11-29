@@ -1,5 +1,7 @@
 # Scale baseline: the document lists with many files
 
+The first part is the "before". The restructure (migrations 20261129000030 to 35: one row a file, visibility per row, counters, SQL lists) is measured at the end, under **After the restructure**.
+
 How the list queries behave today as the file tables grow, measured on the test project (`gnljgwhjeztnbvturpio`, free plan, Postgres 17) on 2026-11-29. Nothing here was run on the live project. It is the "before" for any change to how visibility is computed: run the same harness again and compare.
 
 ## How it was measured
@@ -114,4 +116,72 @@ The instance is the smallest one, so the absolute times would be lower on paid c
 
 ## What was left in the test project
 
-The 50,000-row step (38,462 files in 49,983 rows, 66 MB), reloaded after the larger steps were wiped. `node --use-system-ca tests/scale/seed.mjs 250000` adds to it, and `wipe` removes it. The access tests' own small world sits beside it under different ids.
+Before the restructure: the 50,000-row step. After it: the 50,000-row step in the new tables (about 107 MB), reloaded once the 310,000-row step was measured and wiped, and the old tables renamed `client_documents_old` and `engagement_documents_old`, emptied of the scale rows once the move was checked (they still hold the access world's rows from before the move). `node --use-system-ca tests/scale/seed.mjs wipe` removes the scale data. The access tests' own small world sits beside it under different ids.
+
+
+## After the restructure
+
+Measured on the same project on 2026-11-29 with the seed rewritten for `files` and `file_versions` (`tests/scale/seed.mjs`) and the harness rewritten for the new calls (`tests/scale/measure.mjs`): the list functions are timed as the RPC the function makes, and the inlined ones (`places_for`, `clients_for`, and so on) in the shape PostgREST gives them, the person coming in through a lateral join. Same data shape, same four people, server time, median of five. A list's total is in brackets; a `+` means it counted 1,001 past the page and stopped (`totalCapped`). A first page with no filter takes its total from the counters, so it is exact.
+
+### Size
+
+| File rows | Files | Database |
+|---:|---:|---:|
+| 49,983 | 38,462 | 107 MB |
+| 310,073 | 238,462 | 360 MB |
+
+About 1.1 MB for every 1,000 file rows, twice what the old tables took: `files` carries a copy of each file's latest version and the indexes the lists read (the team's order, trigram indexes for search, the path index for Own and Shared with Me, the live-name index). **500,000 rows do not fit the free plan** (about 560 MB at that rate, past its 500 MB), so the largest step measured is 310,000 rows, where the seed stopped at its 350 MB guard.
+
+### 50,000 rows
+
+| Query | member | team admin | global admin | Own only |
+|---|---:|---:|---:|---:|
+| list: newest 40 of the team | 22 ms (1881) | 22 ms (1891) | 22 ms (1891) | 24 ms (179) |
+| list: newest 40 of one folder | 22 ms (31) | 22 ms (31) | 21 ms (31) | 17 ms (1) |
+| list: page at offset 2,000 | 23 ms (1881) | 24 ms (1891) | 18 ms (1891) | 19 ms (179) |
+| list: next page by cursor | 24 ms (1001+) | 24 ms (1001+) | 21 ms (1001+) | 23 ms (139) |
+| list: search | 63 ms (2) | 62 ms (2) | 62 ms (2) | 53 ms (1) |
+| list: sort by name | 27 ms (1881) | 28 ms (1891) | 27 ms (1891) | 24 ms (179) |
+| facets | 24 ms | 25 ms | 24 ms | 16 ms |
+| folder counts: one engagement | 10 ms | 10 ms | 9 ms | 10 ms |
+| placeFor: one folder | 9 ms | 9 ms | 9 ms | 8 ms |
+| clients_for: 40 of the team by name | 6 ms | 6 ms | 6 ms | 6 ms |
+| engagements_for: 40 of the team by name | 7 ms | 7 ms | 8 ms | 7 ms |
+| folders_for: one engagement | 6 ms | 6 ms | 6 ms | 7 ms |
+| register_for: one family | 10 ms | 10 ms | 10 ms | 10 ms |
+
+### 310,000 rows
+
+| Query | member | team admin | global admin | Own only |
+|---|---:|---:|---:|---:|
+| list: newest 40 of the team | 26 ms (11617) | 23 ms (11718) | 22 ms (11718) | 31 ms (1001+) |
+| list: newest 40 of one folder | 28 ms (231) | 26 ms (233) | 29 ms (233) | 21 ms (23) |
+| list: page at offset 2,000 | 28 ms (11617) | 27 ms (11718) | 23 ms (11718) | 28 ms (1083) |
+| list: next page by cursor | 25 ms (1001+) | 24 ms (1001+) | 23 ms (1001+) | 32 ms (1001+) |
+| list: search | 117 ms (2) | 112 ms (2) | 112 ms (2) | 63 ms (1) |
+| list: sort by name | 49 ms (11617) | 46 ms (11718) | 45 ms (11718) | 33 ms (1001+) |
+| facets | 63 ms | 61 ms | 60 ms | 24 ms |
+| folder counts: one engagement | 12 ms | 10 ms | 11 ms | 10 ms |
+| placeFor: one folder | 9 ms | 9 ms | 9 ms | 9 ms |
+| clients_for: 40 of the team by name | 7 ms | 6 ms | 7 ms | 6 ms |
+| engagements_for: 40 of the team by name | 8 ms | 8 ms | 7 ms | 7 ms |
+| folders_for: one engagement | 6 ms | 6 ms | 6 ms | 6 ms |
+| register_for: one family | 11 ms | 11 ms | 12 ms | 11 ms |
+
+The page query inside `list_documents` at 310,000 rows, prepared with the person's context (the same text the function runs):
+
+- member, team's first page: 7 ms. index scan files_team_newest (41 rows, 1 removed by filter)
+- member, folder's first page: 10 ms. bitmap index scan files_folder (236 rows); bitmap index scan files_team_newest (11,718 rows)
+- team admin, team's first page: 7 ms. index scan files_team_newest (41 rows)
+- team admin, folder's first page: 11 ms. bitmap index scan files_folder (236 rows); bitmap index scan files_team_newest (11,718 rows)
+- global admin, team's first page: 6 ms. index only scan files_team_newest (41 rows)
+- global admin, folder's first page: 10 ms. bitmap index scan files_folder (236 rows); bitmap index scan files_team_newest (11,718 rows)
+- Own only, team's first page: 14 ms. bitmap index scan files_uploaded_by (1,121 rows); bitmap index scan files_path (4 rows); bitmap index scan files_team_newest (11,718 rows)
+- Own only, folder's first page: 7 ms. bitmap index scan files_folder (236 rows); bitmap index scan files_uploaded_by (1,121 rows); bitmap index scan files_path (4 rows)
+
+### Reading it
+
+1. **The first pages no longer grow with the files.** A team's or a folder's first 40, the next page by cursor and the page at offset 2,000 take 20 to 30 ms at 50,000 and at 310,000 rows, for every role, against 2 to 10 s before. The page query itself is 6 to 14 ms: an index scan of `files_team_newest` that stops after 41 rows, or the folder's own index. No sort of the team, no scan of every file. Most of the rest is the call itself: planning the query built for these filters, reading the caller's context, turning 40 rows into JSON.
+2. **One place is one row.** `placeFor`, `clients_for`, `engagements_for`, `folders_for` and one family through `register_for` take 6 to 12 ms whatever the size, against 0.4 to 1.8 s before. About 4 ms of that is the caller's context, read once a query.
+3. **What still grows** is what reads one team's files: search (63 ms at 50,000 rows, 117 ms at 310,000; the trigram index finds every file whose name holds the term, in any team, and the team filter keeps two), sorting a team by another column (27 to 49 ms) and the facets (24 to 63 ms, one pass over the team's files). By the rate between the two steps, search would be about 180 ms and the facets about 100 ms at 500,000 rows.
+4. **Against the targets** at 500,000 rows (a folder's and a team's first page under 150 ms, placeFor under 20 ms, search under 300 ms): met at 310,000 rows with room to spare, and flat in size for the first two. 500,000 could not be loaded on this plan, so that step is extrapolated, not measured.

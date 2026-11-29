@@ -21,12 +21,8 @@ function resetSql(): string {
     -- Nothing here may be held or retained when it goes, or the guards refuse.
     update public.clients set on_hold = false where ${ours('id')} and on_hold;
     update public.engagements set on_hold = false where ${ours('id')} and on_hold;
-    update public.client_documents set on_hold = false, retain_until = null where ${ours('id')};
-    update public.engagement_documents set on_hold = false, retain_until = null where ${ours('id')};
-    -- People added to a file and shares of one hang on its family, which nothing cascades from.
-    delete from public.document_access where ${ours('family_id')};
-    delete from public.document_shares where ${ours('family_id')};
-    -- A client takes its engagements, folders and files with it.
+    update public.file_versions set on_hold = false, retain_until = null where ${ours('id')};
+    -- A client takes its engagements, folders and files with it, and a file the people added to it and its shares.
     delete from public.clients where ${ours('id')};
     delete from public.teams where ${ours('id')};
     delete from public.access_roles where ${ours('id')};
@@ -93,13 +89,19 @@ function itemSql(it: Item, n: number): string {
   if (it.kind === 'folder') {
     return `insert into public.document_folders (id, ${owner}, parent_id, name, restricted) values (${id}, ${recordId}, ${folderId}, ${text(it.name)}, ${it.locked});`
   }
-  // A file: one row a version, no stored object behind it.
+  // A file: its row, then one row a version, no stored object behind it. It is
+  // whoever uploaded its first version's; its team and client come from where it sits.
+  const record = item(it.recordKey)
+  const clientId = lit(record.kind === 'client' ? record.id : item(record.parent!).id)
   const rows = it.versions.map((v, i) => {
     const by = lit(personId(v.by))
-    return `(${lit(v.id)}, ${recordId}, ${folderId}, ${id}, ${i + 1}, ${text(it.name)}, 'application/pdf', 1000, 'access-test/${it.key}/v${i + 1}', ${by}, ` +
-      `timestamptz '2026-01-01' + interval '${n} hours ${i} minutes', ${it.locked}, ${it.byAdmin}, ${v.removed ? `timestamptz '2026-06-01', ${by}` : 'null, null'})`
+    return `(${lit(v.id)}, ${id}, ${i + 1}, ${text(it.name)}, 'application/pdf', 1000, 'access-test/${it.key}/v${i + 1}', ${by}, ` +
+      `timestamptz '2026-01-01' + interval '${n} hours ${i} minutes', ${v.removed ? `timestamptz '2026-06-01', ${by}` : 'null, null'})`
   })
-  return `insert into public.${it.record}_documents (id, ${owner}, folder_id, family_id, version, file_name, content_type, size_bytes, storage_path, uploaded_by, created_at, restricted, access_by_admin, archived_at, archived_by)
+  return `insert into public.files (id, client_id, engagement_id, folder_id, restricted, access_by_admin, uploaded_by, created_at)
+      values (${id}, ${clientId}, ${it.record === 'engagement' ? recordId : 'null'}, ${folderId}, ${it.locked}, ${it.byAdmin},
+              ${lit(personId(it.versions[0].by))}, timestamptz '2026-01-01' + interval '${n} hours');
+    insert into public.file_versions (id, file_id, version, file_name, content_type, size_bytes, storage_path, uploaded_by, created_at, archived_at, archived_by)
       values ${rows.join(',\n             ')};`
 }
 

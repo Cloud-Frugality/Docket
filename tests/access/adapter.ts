@@ -1,10 +1,10 @@
 // The one file that knows HOW the database is asked who sees what. Today that
-// is places_for, clients_for, engagements_for, folders_for, register_for and
-// file_can_edit, with the Documents Own filter the functions put on top. When
-// visibility is computed another way, change this file and nothing else: the
-// tests only read the answers below.
+// is places_for, clients_for, engagements_for, folders_for, register_for,
+// list_documents and file_can_edit; the Documents Own filter is applied in the
+// SQL too (register_for's p_own, list_documents' own). When visibility is
+// computed another way, change this file and nothing else: the tests only read
+// the answers below.
 
-import { foldersWithin, rowInReach, type Reach } from '../../supabase/functions/_shared/document-access.ts'
 import { idList, lit, sql } from './db.ts'
 
 export interface AskedPlace {
@@ -27,7 +27,7 @@ interface PlaceAnswer {
 interface FileAnswer {
   /** The version numbers this person is given. */
   versions: number[]
-  /** In the document list: their rows include the latest live version. */
+  /** In the document list. */
   listed: boolean
   /** How many live versions the rows they are given claim the file has. */
   versionCount: number
@@ -57,49 +57,35 @@ export async function ask(personId: string, places: readonly AskedPlace[], files
   const list = (fn: string) => `(select coalesce(json_agg(x.id), '[]'::json) from public.${fn}(${p}) x where x.id = any(${placeIds}))`
 
   const [row] = await sql(`
-    with
-      -- What the functions load for the Own filter (loadReach): what the person is
-      -- added to, and unexpired shares to them or their teams that they did not give.
-      reached as (
-        select a.client_id, a.engagement_id, a.folder_id, a.family_id from public.document_access a where a.profile_id = ${p}
-        union all
-        select s.client_id, s.engagement_id, s.folder_id, s.family_id from public.document_shares s
-         where (s.profile_id = ${p} or s.team_id in (select team_id from public.team_members where user_id = ${p}))
-           and (s.expires_at is null or s.expires_at > now())
-           and (s.team_id is null or s.shared_by is null or s.shared_by <> ${p})
-      )
+    with own as (select coalesce((select read_level = 1 from public.caller_permission_levels(${p}, 'Documents')), false) as own_only)
     select json_build_object(
-      'ownOnly', (select read_level = 1 from public.caller_permission_levels(${p}, 'Documents')),
+      'ownOnly', (select own_only from own),
       'places', (select coalesce(json_agg(json_build_object('id', x.id, 'seen', x.seen, 'canEdit', x.can_edit, 'locked', x.locked)), '[]'::json)
                    from public.places_for(${p}) x where x.id = any(${placeIds})),
       'clients', ${list('clients_for')},
       'engagements', ${list('engagements_for')},
       'folders', ${list('folders_for')},
-      'rows', (select coalesce(json_agg(json_build_object(
-                 'family_id', r.family_id, 'version', r.version, 'is_latest', r.is_latest, 'version_count', r.version_count,
-                 'uploaded_by', r.uploaded_by, 'client_id', r.client_id, 'record_id', r.record_id, 'folder_id', r.folder_id)), '[]'::json)
-                 from public.register_for(${p}) r where r.family_id = any(${familyIds})),
+      'rows', (select coalesce(json_agg(json_build_object('family_id', r.family_id, 'version', r.version, 'version_count', r.version_count)), '[]'::json)
+                 from public.register_for(${p}, (select own_only from own)) r where r.family_id = any(${familyIds})),
+      -- The document list of each team the files are in, as the Documents page asks for it.
+      'listed', (select coalesce(json_agg(d ->> 'family_id'), '[]'::json)
+                   from (select distinct f.team_id from public.files f where f.id = any(${familyIds})) t,
+                        jsonb_array_elements(public.list_documents(${p}, jsonb_build_object('own', (select own_only from own), 'teamId', t.team_id), null, true, 0, 200) -> 'rows') d
+                  where (d ->> 'family_id')::uuid = any(${familyIds})),
       'mayChange', (select coalesce(json_agg(f.family), '[]'::json) from (values ${asked}) f (record, family)
-                     where public.file_can_edit(${p}, f.record, f.family)),
-      'reached', (select coalesce(json_agg(to_json(reached)), '[]'::json) from reached),
-      'folderTree', (select coalesce(json_agg(json_build_object('id', f.id, 'parentId', f.parent_id)), '[]'::json)
-                       from public.document_folders f where f.id = any(${placeIds}))
+                     where public.file_can_edit(${p}, f.record, f.family))
     ) as answers
   `)
   const answers = row.answers as Json
   const ids = (key: string) => new Set((answers[key] as string[]).map(String))
-
-  // At Documents Own the list is narrowed to their uploads and what they reach.
-  const ownOnly = answers.ownOnly === true
-  const reach = toReach(answers.reached as Json[], answers.folderTree as { id: string; parentId: string | null }[])
-  const rows = (answers.rows as Json[]).filter((r) => !ownOnly || r.uploaded_by === personId || rowInReach(r, reach))
+  const listed = ids('listed')
 
   const fileAnswers = new Map<string, FileAnswer>()
-  for (const r of rows) {
-    const file = fileAnswers.get(String(r.family_id)) ?? { versions: [], listed: false, versionCount: Number(r.version_count) }
+  for (const r of answers.rows as Json[]) {
+    const family = String(r.family_id)
+    const file = fileAnswers.get(family) ?? { versions: [], listed: listed.has(family), versionCount: Number(r.version_count) }
     file.versions.push(Number(r.version))
-    file.listed ||= r.is_latest === true
-    fileAnswers.set(String(r.family_id), file)
+    fileAnswers.set(family, file)
   }
   for (const file of fileAnswers.values()) file.versions.sort((a, b) => a - b)
 
@@ -108,13 +94,8 @@ export async function ask(personId: string, places: readonly AskedPlace[], files
     lists: { client: ids('clients'), engagement: ids('engagements'), folder: ids('folders') },
     files: fileAnswers,
     mayChange: ids('mayChange'),
-    ownOnly,
+    ownOnly: answers.ownOnly === true,
   }
-}
-
-function toReach(reached: Json[], folders: { id: string; parentId: string | null }[]): Reach {
-  const of = (column: string) => new Set(reached.map((r) => r[column]).filter((id): id is string => typeof id === 'string'))
-  return { clientIds: of('client_id'), engagementIds: of('engagement_id'), folderIds: foldersWithin(folders, of('folder_id')), familyIds: of('family_id') }
 }
 
 /** Whether the person sees a place. */

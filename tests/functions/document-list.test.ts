@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   batchSummary,
   columnValueArgs,
-  dayRanges,
   isValueColumn,
   MAX_BATCH_ITEMS,
   MAX_COLUMN_VALUES,
@@ -12,7 +11,8 @@ import {
   parseSort,
   searchText,
   type ListFilters,
-  type ValueScope,
+  listArgs,
+  type ListScope,
 } from '../../supabase/functions/_shared/document-list.ts'
 
 const CLIENT = '11111111-1111-4111-8111-111111111111'
@@ -97,35 +97,6 @@ describe('parseListFilters', () => {
   })
 })
 
-describe('dayRanges', () => {
-  it("runs a day from its start to the next day's start, in the organisation's zone", () => {
-    expect(dayRanges(['2026-11-03'], 'Africa/Johannesburg')).toEqual([
-      { from: '2026-11-02T22:00:00.000Z', to: '2026-11-03T22:00:00.000Z' },
-    ])
-    expect(dayRanges(['2026-11-03'], 'UTC')).toEqual([{ from: '2026-11-03T00:00:00.000Z', to: '2026-11-04T00:00:00.000Z' }])
-  })
-
-  it('joins days that follow one another and keeps the rest apart', () => {
-    expect(dayRanges(['2026-11-01', '2026-11-02', '2026-11-03', '2026-11-10'], 'UTC')).toEqual([
-      { from: '2026-11-01T00:00:00.000Z', to: '2026-11-04T00:00:00.000Z' },
-      { from: '2026-11-10T00:00:00.000Z', to: '2026-11-11T00:00:00.000Z' },
-    ])
-    // Across a month end.
-    expect(dayRanges(['2026-11-30', '2026-12-01'], 'UTC')).toHaveLength(1)
-  })
-
-  it('makes a day 23 or 25 hours long where the clocks change', () => {
-    // New York puts its clocks back on 1 November 2026.
-    expect(dayRanges(['2026-11-01'], 'America/New_York')).toEqual([
-      { from: '2026-11-01T04:00:00.000Z', to: '2026-11-02T05:00:00.000Z' },
-    ])
-  })
-
-  it('is empty for no days', () => {
-    expect(dayRanges([], 'UTC')).toEqual([])
-  })
-})
-
 describe('parseSort', () => {
   const sortOf = (query: string, removed = false) => parseSort(new URLSearchParams(query), removed)
 
@@ -159,15 +130,7 @@ describe('parseSort', () => {
 })
 
 describe('columnValueArgs', () => {
-  const scope: ValueScope = {
-    callerId: PERSON,
-    removed: false,
-    ownUploader: null,
-    teamId: null,
-    reach: { clientIds: new Set([CLIENT]), engagementIds: new Set(), folderIds: new Set([FOLDER]), familyIds: new Set() },
-    timeZone: 'UTC',
-    today: '2026-11-29',
-  }
+  const scope: ListScope = { removed: false, own: false, uploader: null, teamId: null, timeZone: 'UTC', today: '2026-11-29' }
 
   it('knows which columns offer their values', () => {
     for (const column of ['workType', 'category', 'filedOn', 'createdOn', 'uploadedBy', 'status']) expect(isValueColumn(column)).toBe(true)
@@ -178,44 +141,38 @@ describe('columnValueArgs', () => {
 
   it("passes the list's filters and leaves out the one on the column itself", () => {
     const filters = filtersOf(`types=Contract&statuses=Draft&workTypes=Audit&uploaderIds=${PERSON}&recordIds=${CLIENT}&createdOn=2026-11-01&folderId=${FOLDER}&under=true&nameContains=lease`)
-    const forCategory = columnValueArgs('category', filters, scope)
+    const forCategory = columnValueArgs('category', filters, PERSON, scope)
     expect(forCategory).toMatchObject({
       p_user: PERSON,
       p_column: 'category',
-      p_types: [],
-      p_statuses: ['Draft'],
-      p_work_types: ['Audit'],
-      p_uploader_ids: [PERSON],
-      p_record_ids: [CLIENT],
-      p_created_on: ['2026-11-01'],
-      p_folder: FOLDER,
-      p_under: true,
-      p_name_contains: 'lease',
       p_limit: MAX_COLUMN_VALUES + 1,
+      p_args: {
+        types: [],
+        statuses: ['Draft'],
+        workTypes: ['Audit'],
+        uploaderIds: [PERSON],
+        recordIds: [CLIENT],
+        createdOn: ['2026-11-01'],
+        folderId: FOLDER,
+        under: true,
+        nameContains: 'lease',
+      },
     })
-    expect(columnValueArgs('status', filters, scope)).toMatchObject({ p_statuses: [], p_types: ['Contract'] })
-    expect(columnValueArgs('workType', filters, scope)).toMatchObject({ p_work_types: [], p_types: ['Contract'] })
-    expect(columnValueArgs('uploadedBy', filters, scope)).toMatchObject({ p_uploader_ids: [], p_types: ['Contract'] })
-    expect(columnValueArgs('filedOn', filters, scope)).toMatchObject({ p_record_ids: [], p_types: ['Contract'] })
-    expect(columnValueArgs('createdOn', filters, scope)).toMatchObject({ p_created_on: [], p_types: ['Contract'] })
+    const args = (column: string) => columnValueArgs(column, filters, PERSON, scope).p_args
+    expect(args('status')).toMatchObject({ statuses: [], types: ['Contract'] })
+    expect(args('workType')).toMatchObject({ workTypes: [], types: ['Contract'] })
+    expect(args('uploadedBy')).toMatchObject({ uploaderIds: [], types: ['Contract'] })
+    expect(args('filedOn')).toMatchObject({ recordIds: [], types: ['Contract'] })
+    expect(args('createdOn')).toMatchObject({ createdOn: [], types: ['Contract'] })
     // The filters as sent are left alone.
     expect(filters.types).toEqual(['Contract'])
   })
+})
 
-  it('carries who is asking: Own, the team, the bin and what they reach', () => {
-    const args = columnValueArgs('status', filtersOf('shared=true'), { ...scope, removed: true, ownUploader: PERSON, teamId: CLIENT })
-    expect(args).toMatchObject({
-      p_removed: true,
-      p_own: PERSON,
-      p_team: CLIENT,
-      p_shared: true,
-      p_reach_clients: [CLIENT],
-      p_reach_engagements: [],
-      p_reach_folders: [FOLDER],
-      p_reach_families: [],
-      p_time_zone: 'UTC',
-      p_today: '2026-11-29',
-    })
+describe('listArgs', () => {
+  it('carries who is asking: Own, the team, the bin, the day and the zone', () => {
+    const args = listArgs(filtersOf('shared=true'), { removed: true, own: true, uploader: PERSON, teamId: CLIENT, timeZone: 'UTC', today: '2026-11-29' })
+    expect(args).toMatchObject({ removed: true, own: true, uploader: PERSON, teamId: CLIENT, shared: true, timeZone: 'UTC', today: '2026-11-29' })
   })
 })
 

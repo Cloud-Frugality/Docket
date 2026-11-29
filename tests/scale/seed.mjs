@@ -8,10 +8,12 @@
 // and 60,000 folders; every run then adds files up to the number asked for.
 // Rows are made inside Postgres (generate_series), not sent one by one.
 //
-// While it loads, the row triggers on the tables it fills are switched off in
-// the same transaction and back on before it commits: the sync log, the
-// invalidate broadcast and the lock a new version inherits each run a query a
-// row. The seed sets team, folder and lock on every row itself.
+// While the places load, the row triggers on their tables are switched off in
+// the same transaction and back on before it commits (the sync log and the
+// invalidate broadcast each run a query a row), and their markers are worked
+// out once at the end. Files load with their own triggers on, so their place,
+// lock, latest version and the counters are kept as in use; only the sync log
+// is switched off for them.
 
 import { databaseMb, ours, sid, sql } from './db.mjs'
 
@@ -26,10 +28,14 @@ const CHUNK = 20000
 // The free plan stops at 500 MB.
 const MAX_MB = Number(process.env.SCALE_MAX_MB ?? 350)
 
-const TABLES = ['clients', 'engagements', 'document_folders', 'client_documents', 'engagement_documents', 'document_access', 'document_shares']
+const TABLES = ['clients', 'engagements', 'document_folders', 'document_access', 'document_shares']
 const quiet = (statements) => `
   ${TABLES.map((t) => `alter table public.${t} disable trigger user;`).join('\n  ')}
+  alter table public.files disable trigger log_sync;
+  alter table public.files disable trigger log_sync_update;
   ${statements}
+  alter table public.files enable trigger log_sync;
+  alter table public.files enable trigger log_sync_update;
   ${TABLES.map((t) => `alter table public.${t} enable trigger user;`).join('\n  ')}`
 
 const ORG = '(select id from public.organisations order by created_at limit 1)'
@@ -39,8 +45,8 @@ async function wipe() {
   await sql(quiet(`
     delete from public.document_access where ${ours('id')};
     delete from public.document_shares where ${ours('id')};
-    delete from public.engagement_documents where ${ours('id')};
-    delete from public.client_documents where ${ours('id')};
+    delete from public.files where ${ours('id')};
+    delete from public.file_counts where ${ours('id')};
     delete from public.document_folders where ${ours('id')};
     delete from public.engagements where ${ours('id')};
     delete from public.clients where ${ours('id')};
@@ -49,7 +55,7 @@ async function wipe() {
     delete from auth.users where ${ours('id')};
     delete from public.sync_log where ${ours('team_id')} or ${ours('item_id')};`))
   // Give the space back, or the next load starts from a bloated database.
-  for (const t of [...TABLES, 'sync_log']) await sql(`vacuum full public.${t}`)
+  for (const t of [...TABLES, 'files', 'file_versions', 'file_counts', 'sync_log']) await sql(`vacuum full public.${t}`)
   console.log(`Wiped. The database is ${await databaseMb()} MB.`)
 }
 
@@ -131,21 +137,41 @@ async function seedPlaces() {
              case f % 3 when 0 then timestamptz '2020-01-01' when 1 then timestamptz '2099-01-01' end
         from generate_series(1, ${(ENGAGEMENTS + CLIENTS) * FOLDERS_EACH}) f where f % 300 = 1;
   `))
+  // The triggers that keep the markers were off: work them out once for every place.
+  await sql(`select private.refresh_marks(array(select id from public.clients where ${ours('id')}))`)
+  // That wrote every folder a second time; give the space back.
+  await sql('vacuum full public.document_folders')
 }
 
 // Files number `from` to `to`. Two hashes of the number decide everything about
 // a file, so a rerun makes the same file.
 async function seedFiles(from, to) {
   const insert = (record) => `
-    insert into public.${record}_documents (id, ${record}_id, folder_id, family_id, version, file_name, content_type, size_bytes, storage_path,
-                                           document_type, reference, uploaded_by, created_at, restricted, archived_at, archived_by)
-      select ${sid('version', 'f.n * 8 + v')}, ${sid(record, 'f.record_n')}, case when f.slot > 0 then ${sid('folder', 'f.folder_n')} end,
-             ${sid('family', 'f.n')}, v,
+    -- With its latest version's copy written now, so filing the versions finds nothing to change on it.
+    insert into public.files (id, client_id, engagement_id, folder_id, file_name, uploaded_by, created_at, restricted,
+                              latest_version_id, version, version_count, content_type, size_bytes, document_type, reference,
+                              version_uploaded_by, version_created_at, archived_at)
+      select ${sid('family', 'f.n')},
+             ${record === 'client' ? sid('client', 'f.record_n') : sid('client', `((f.record_n - 1) % ${CLIENTS}) + 1`)},
+             ${record === 'client' ? 'null::uuid' : sid('engagement', 'f.record_n')},
+             case when f.slot > 0 then ${sid('folder', 'f.folder_n')} end,
              -- A name of its own, since a place holds one live file of a name.
+             'file-' || lpad(f.n::text, 7, '0') || '.pdf', ${sid('person', 'f.uploader')},
+             timestamptz '2026-01-01' + f.n * interval '1 minute' + interval '1 second', f.locked,
+             case when not f.binned then ${sid('version', 'f.n * 8 + f.versions')} end, f.versions, case when f.binned then 0 else f.versions end,
+             'application/pdf', 20000 + f.h % 5000000, (array['Contract', 'Report', 'Letter', 'Other'])[1 + f.h % 4],
+             case when f.h % 5 = 0 then 'REF-' || f.n end, ${sid('person', 'f.uploader')},
+             timestamptz '2026-01-01' + f.n * interval '1 minute' + f.versions * interval '1 second',
+             case when f.binned then timestamptz '2026-11-01' end
+        from fam f
+       where f.on_client = ${record === 'client'};
+    insert into public.file_versions (id, file_id, version, file_name, content_type, size_bytes, storage_path,
+                                      document_type, reference, uploaded_by, created_at, archived_at, archived_by)
+      select ${sid('version', 'f.n * 8 + v')}, ${sid('family', 'f.n')}, v,
              'file-' || lpad(f.n::text, 7, '0') || '.pdf', 'application/pdf', 20000 + f.h % 5000000, 'scale/' || f.n || '/' || v,
              (array['Contract', 'Report', 'Letter', 'Other'])[1 + f.h % 4], case when f.h % 5 = 0 then 'REF-' || f.n end,
              ${sid('person', 'f.uploader')}, timestamptz '2026-01-01' + f.n * interval '1 minute' + v * interval '1 second',
-             f.locked, case when f.binned then timestamptz '2026-11-01' end, case when f.binned then ${sid('person', 'f.uploader')} end
+             case when f.binned then timestamptz '2026-11-01' end, case when f.binned then ${sid('person', 'f.uploader')} end
         from fam f, generate_series(1, f.versions) v
        where f.on_client = ${record === 'client'};`
 
@@ -190,8 +216,7 @@ async function seedFiles(from, to) {
 }
 
 const count = async (what) => Number((await sql(`select count(*) as n from ${what}`))[0].n)
-const files = async () =>
-  (await count(`public.engagement_documents where ${ours('id')} and version = 1`)) + (await count(`public.client_documents where ${ours('id')} and version = 1`))
+const files = async () => count(`public.files where ${ours('id')}`)
 
 const arg = process.argv[2]
 if (arg === 'wipe') {
@@ -216,7 +241,7 @@ if (arg === 'wipe') {
   }
   // Fresh statistics, or the planner guesses from an empty table.
   await sql('analyze')
-  const rows = (await count(`public.engagement_documents where ${ours('id')}`)) + (await count(`public.client_documents where ${ours('id')}`))
+  const rows = await count(`public.file_versions where ${ours('id')}`)
   console.log(`${have} files in ${rows} rows. The database is ${await databaseMb()} MB.`)
 } else {
   console.error('Say how many file rows to reach (50000, 250000, 500000), or wipe.')

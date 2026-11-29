@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 // The REAL server module, not a pinned copy: _shared/permissions.ts has no
 // imports of its own, so the edge functions and this suite exercise the exact
 // same gate. See tests/functions/validation.test.ts for the pattern.
@@ -6,6 +6,7 @@ import { ACCESS_NO_OWN_ENTITIES as NO_OWN } from '../../supabase/functions/_shar
 import {
   callerLevel,
   callerTeams,
+  forgetCallerContexts,
   isOwnRecord,
   LEVEL_ALL,
   LEVEL_OWN,
@@ -37,16 +38,28 @@ describe('maxLevel', () => {
   })
 })
 
-// A stand-in for the supabase-js client's .rpc(): callerLevel makes ONE call
-// to caller_permission_levels, so the stub returns that call's
-// row(s) — the SQL aggregate always yields exactly one row (zeros when the
-// user has no roles / only disabled ones).
+// Each test starts with nothing kept, since a context is kept per caller.
+beforeEach(() => forgetCallerContexts())
+
+// The caller's context as caller_context returns it, with one entity's levels.
+const contextOf = (entity: string, levels: PermissionRow | null, extra: Record<string, unknown> = {}) => ({
+  globalAdmin: false,
+  teams: [],
+  levels: levels ? { [entity]: { read: levels.read_level, write: levels.write_level, delete: levels.delete_level } } : {},
+  organisation: null,
+  access: { addedIds: [], sharedIds: [] },
+  ...extra,
+})
+
+// A stand-in for the supabase-js client's .rpc(): callerLevel reads the
+// caller's context, ONE call to caller_context.
 function stubClient(result: { data?: unknown[]; error?: { message: string } }) {
   return {
     rpc(name: string, args: Record<string, unknown>) {
-      expect(name).toBe('caller_permission_levels')
-      expect(args).toMatchObject({ p_entity: expect.any(String), p_user: expect.any(String) })
-      return Promise.resolve({ data: result.data ?? null, error: result.error ?? null })
+      expect(name).toBe('caller_context')
+      expect(args).toMatchObject({ p_user: expect.any(String) })
+      const rows = result.data as PermissionRow[] | undefined
+      return Promise.resolve({ data: result.error ? null : contextOf('Clients', rows?.[0] ?? null), error: result.error ?? null })
     },
   }
 }
@@ -106,11 +119,12 @@ describe('isOwnRecord', () => {
 
 describe('the level travelling with the verdict', () => {
   const rows = (read: number) => [{ read_level: read, write_level: 0, delete_level: 0 }]
-  const clientAt = (read: number) => ({ rpc: async () => ({ data: rows(read), error: null }) })
+  const clientAt = (read: number) => ({ rpc: async () => ({ data: contextOf('Opportunities', rows(read)[0]), error: null }) })
 
   it('grants at Own and at All, and says which', async () => {
     // Both are "yes" to may-you; only the level says which records.
     const own = await requirePermission(clientAt(LEVEL_OWN), 'u', 'Opportunities', 'read')
+    forgetCallerContexts()
     const all = await requirePermission(clientAt(LEVEL_ALL), 'u', 'Opportunities', 'read')
     expect(own).toEqual({ ok: true, level: LEVEL_OWN })
     expect(all).toEqual({ ok: true, level: LEVEL_ALL })
@@ -141,10 +155,9 @@ describe('the entities Own cannot scope', () => {
 describe('callerTeams', () => {
   const svc = (adminWrite: number, rows: Array<{ team_id: string; role: string }> | null) =>
     ({
-      rpc: async () => ({ data: [{ read_level: 0, write_level: adminWrite, delete_level: 0 }], error: null }),
-      from: () => ({
-        select: () => ({ eq: async () => (rows === null ? { data: null, error: { message: 'boom' } } : { data: rows, error: null }) }),
-      }),
+      rpc: async () => (rows === null
+        ? { data: null, error: { message: 'boom' } }
+        : { data: contextOf('Users & Access Roles', row(0, adminWrite, 0), { globalAdmin: adminWrite >= 2, teams: rows.map((r) => ({ teamId: r.team_id, role: r.role })) }), error: null }),
     }) as any
 
   it('lists the teams and the ones the caller runs', async () => {
@@ -157,6 +170,14 @@ describe('callerTeams', () => {
 
   it('marks a Users & Access Roles writer as a global admin', async () => {
     expect((await callerTeams(svc(2, []), 'u')).globalAdmin).toBe(true)
+  })
+
+  it('keeps a caller for a while, so a request reads them once', async () => {
+    let asked = 0
+    const client = { rpc: async () => { asked++; return { data: contextOf('Clients', row(2, 0, 0)), error: null } } }
+    await callerLevel(client, 'kept', 'Clients', 'read')
+    await callerTeams(client, 'kept')
+    expect(asked).toBe(1)
   })
 
   it('fails closed to no teams when membership cannot be read', async () => {

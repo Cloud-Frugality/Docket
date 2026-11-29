@@ -88,7 +88,7 @@ describe('sweepOrphans', () => {
         { bucket_id: 'client-documents', name: 'c1/orphan.pdf' },
         { bucket_id: 'client-documents', name: 'c1/just-filed.pdf' },
       ],
-      { client_documents: ['c1/just-filed.pdf'] },
+      { file_versions: ['c1/just-filed.pdf'] },
     )
     expect(await sweepOrphans(client, new Date())).toBe(1)
     expect(removed).toEqual([['client-documents', ['c1/orphan.pdf']]])
@@ -143,21 +143,22 @@ describe('sweepBin', () => {
   it('leaves out the files of a client or engagement that is on hold', async () => {
     const { client, asked } = stub({})
     expect(await sweepBin(client, '2026-11-29')).toBe(0)
-    expect(asked.client_documents).toContainEqual(['select', ['id, storage_path, family_id, file_name, clients!inner(on_hold)']])
-    expect(asked.client_documents).toContainEqual(['eq', ['on_hold', false]])
-    expect(asked.client_documents).toContainEqual(['eq', ['clients.on_hold', false]])
-    expect(asked.engagement_documents).toContainEqual(['eq', ['engagements.on_hold', false]])
-    expect(asked.engagement_documents).toContainEqual(['eq', ['engagements.clients.on_hold', false]])
+    expect(asked.file_versions).toContainEqual(['select', ['id, storage_path, file_id, file_name, files!inner(engagement_id, clients!inner(on_hold))']])
+    expect(asked.file_versions).toContainEqual(['eq', ['on_hold', false]])
+    expect(asked.file_versions).toContainEqual(['eq', ['files.clients.on_hold', false]])
+    expect(asked.file_versions).toContainEqual(['eq', ['files.engagements.on_hold', false]])
+    expect(asked.file_versions).toContainEqual(['eq', ['files.engagements.clients.on_hold', false]])
   })
 
   it('deletes what is left, rows first, and counts it', async () => {
     const { client, asked, removed } = stub({
-      client_documents: [{ id: 'd1', storage_path: 'c1/a.pdf', family_id: 'f1', file_name: 'a.pdf' }],
+      file_versions: [{ id: 'd1', storage_path: 'c1/a.pdf', file_id: 'f1', file_name: 'a.pdf' }],
     })
-    expect(await sweepBin(client, '2026-11-29')).toBe(1)
-    expect(asked.client_documents).toContainEqual(['in', ['id', ['d1']]])
-    expect(removed).toEqual([['client-documents', ['c1/a.pdf']]])
-    expect(asked.document_events).toContainEqual(['insert', [expect.objectContaining({ record: 'client', document_id: 'd1', action: 'deleted', actor: null })]])
+    // Both passes read the same stub rows, so the one file is found by each.
+    expect(await sweepBin(client, '2026-11-29')).toBe(2)
+    expect(asked.file_versions).toContainEqual(['in', ['id', ['d1']]])
+    expect(removed).toEqual([['client-documents', ['c1/a.pdf']], ['engagement-documents', ['c1/a.pdf']]])
+    expect(asked.document_events).toContainEqual(['insert', [expect.objectContaining({ record: 'client', document_id: 'd1', family_id: 'f1', action: 'deleted', actor: null })]])
   })
 })
 

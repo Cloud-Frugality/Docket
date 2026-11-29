@@ -15,11 +15,14 @@ The design for making everything a team's, letting team admins lock any part of 
 - **Locking.** Any client, engagement, folder or file can be **restricted**. Then only the people added to it, the team's admins, global admins and (for a file) its uploader see it. The rest of the team sees no sign of it.
 - **One rule decides who sees an item.** You see it if any of these holds:
   - you are a global admin, or an admin of its team;
-  - it is a file you uploaded;
+  - it is a file you uploaded: you uploaded its first version. Then it is yours whole, every version of it. Uploading a later version of someone else's file gives you nothing by itself;
   - you are added to it;
   - you see the item above it, and it is not locked against you.
   - The team's top level counts as seen by its members.
 - **What the rule gives.** Being added to a folder inside a locked engagement shows that folder and what is in it, not the rest of the engagement. A lock deeper down still keeps out everyone not added there.
+- **A file is seen whole.** Whoever sees a file sees every version of it, and a version count never counts versions someone can't see.
+- **Can view wins.** Who may change an item (their access role still caps it): its team's admins and global admins always; otherwise the nearest item at or above it that the person is added to, at or below every lock above, decides: Can view there means view only, even for a team member who could otherwise change it; Can edit means they may. Added nowhere that counts, a team member may change what no lock covers, and a locked file's uploader may change it. A share never lets anyone change anything. This holds for clients, engagements and folders as for files.
+- **A disabled person sees nothing**, in the database as well as at the door (`withAuthorizedCaller`).
 - **Who decides.** The team's admins and global admins add people and set locks. An uploader may lock their own file and add people to it.
 - **Where it is kept.** `document_access` is the list of people added. It gains `client_id`, `engagement_id` (one target per row: client, engagement, folder or file family) and `can_edit`. Rows name people; existing team rows are expanded to the team's members.
 
@@ -29,6 +32,13 @@ The design for making everything a team's, letting team admins lock any part of 
 - Nobody shares an item with themselves. A share someone gives a team they are in opens nothing more to them, and someone whose Documents write is Own shares only the files they uploaded (the item's team admins and global admins aside): a share must not be a way to widen what the sharer sees.
 - A share never opens a lock: a locked item, or anything inside one, cannot be shared. To give someone a locked item, add them to it.
 - Links for people with no Docket account (external clients) are later, separate work.
+
+## How it is worked out
+
+- Each folder and file keeps its **path** (client, engagement, the folders above, itself) and its **nearest lock** at or above it (`lock_root`); an engagement keeps its nearest lock too. Triggers keep them when a lock changes, a folder moves or a file moves (`private.refresh_marks`).
+- Each query reads the caller's **access context** once (`private.access_context`): active or not, global admin or not, their teams and the ones they run, what they are added to (and Can edit or not) and the shares to them or their teams that have not run out.
+- With those two, one row's answer needs no other row (`private.sees`, `private.can_edit`), so a list is filtered, ordered and paged at its indexes. Being added counts when the addition is at or below the nearest lock; a share or team membership only where nothing on the path is locked.
+- The functions read through `register_for`, `clients_for`, `engagements_for`, `folders_for` and `places_for` (plain SQL that Postgres inlines into the query PostgREST makes) and the list functions (`list_documents`, `document_column_values`, `document_facets`, `document_bin_tree`, `document_folder_counts`, `document_state_counts`, `waiting_documents`, `document_category_counts`), which take the list's filters as one object (`listArgs` in `document-list.ts`).
 
 ## The visibility check
 
@@ -53,13 +63,13 @@ The design for making everything a team's, letting team admins lock any part of 
   - folders within a folder (already enforced);
   - files within a folder: one live family per name.
 - Clients and engagements get unique indexes.
-- Files are checked by the functions that name, move or restore a file, since the name lives on each version.
+- Files: one live file of a name in a place is the `files_live_name` index; the functions check first for a friendly message (`fileNameTaken`) and turn the index's refusal into the same message.
 - **The migration renames existing clashes** with " (2)", " (3)", before the extension for files.
 
 ## Change log, for folder sync
 
-- `sync_log` (bigserial id, team_id, kind, item id, action, at), written by triggers on clients, engagements, folders, both file tables and `document_access`.
-- **Actions**: created, renamed, moved, changed, removed, restored, deleted, locked.
+- `sync_log` (bigserial id, team_id, kind, item id, action, at, parent_id, name), written by triggers on clients, engagements, folders, files, `document_access`, `document_shares` and `team_members`. The team, parent and name come from the row itself, so a line written while a client is being deleted still has its team. A file moving between a client and an engagement is one row changing, so it logs one "moved". Working the markers out again is not logged; the lock or move that caused it is.
+- **Kinds**: client, engagement, folder, file, access, share, member. **Actions**: created, renamed, moved, changed, removed, restored, deleted, locked.
 - A sync client reads it from its last id. A lock change is logged because it can make things disappear from someone's view without anything being deleted.
 
 ## The data migration

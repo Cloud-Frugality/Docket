@@ -5,7 +5,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { ask, editsFile, editsPlace, listsFile, seesFile, seesPlace, type Answers } from './adapter.ts'
 import { lit, sql, SqlError } from './db.ts'
-import { COLUMNS, DISAGREEMENTS, EXPECTED, expected } from './expectations.ts'
+import { COLUMNS, EXPECTED, expected } from './expectations.ts'
 import { resetAndSeed } from './seed.ts'
 import { FILES, ITEMS, PERSON_KEYS, PLACES, item, pathUp, person, personId, type Item, type PersonKey } from './world.ts'
 
@@ -42,14 +42,12 @@ describe('the table covers the world', () => {
 describe.each(COLUMNS)('%s', (who) => {
   for (const it_ of ITEMS) {
     const want = expected(it_.key, who)
-    const known = DISAGREEMENTS.find((d) => d.who === who && d.item === it_.key)
     const title = `${it_.kind} ${it_.key} (${it_.name}): ${want.sees ? (want.canEdit ? 'sees and may change' : 'sees, view only') : 'no sign of it'}`
     const check = () => {
       const got = { sees: sees(who, it_), canEdit: edits(who, it_), ...(it_.kind === 'file' ? { listed: listsFile(of(who), it_.id) } : {}) }
       expect(got).toEqual({ ...want, ...(it_.kind === 'file' ? { listed: want.sees && hasLiveVersion(it_) } : {}) })
     }
-    if (known) it.fails(`${title} [rules and SQL disagree: ${known.why}]`, check)
-    else it(title, check)
+    it(title, check)
   }
 
   it('each list of places returns exactly the places seen', () => {
@@ -64,7 +62,6 @@ describe.each(COLUMNS)('%s', (who) => {
     const count = (listed: (file: Item) => boolean) => {
       const counts: Record<string, number> = {}
       for (const file of FILES) {
-        if (DISAGREEMENTS.some((d) => d.who === who && d.item === file.key)) continue
         if (listed(file)) counts[file.recordKey] = (counts[file.recordKey] ?? 0) + 1
       }
       return counts
@@ -112,10 +109,9 @@ describe('rules that hold over the whole world', () => {
     expect(violations((who, it_) => it_.kind === 'file' && !of(who).ownOnly && of(who).mayChange.has(it_.id) && !seesFile(of(who), it_.id))).toEqual([])
   })
 
-  // Rules and SQL disagree. register_for gives a file's uploader the versions they
-  // uploaded and not the others, so Mia has salary.pdf v1 without v2, Max v2 without
-  // v1, and Lee lee-first.pdf v1 without v2; each row still says the file has 2 versions.
-  it.fails('whoever sees a file sees every version of it, and no count says more', () => {
+  // A file is seen whole: whoever uploaded its first version gets every version,
+  // and someone who only uploaded a later one gets nothing from that.
+  it('whoever sees a file sees every version of it, and no count says more', () => {
     expect(violations((who, it_) => {
       const given = of(who).files.get(it_.id)
       if (!given) return false
@@ -130,10 +126,8 @@ describe('dan, who is disabled', () => {
     for (const key of ['C1', 'C1E1', 'solo', 'B1', 'bintro', 'B2', 'notes']) expect(sees('dan', item(key)), key).toBe(false)
   })
 
-  // Rules and SQL disagree, by design so far: a disabled person is turned away by
-  // withAuthorizedCaller before any read, and the SQL does not look at their status,
-  // so asked directly it still answers as for a member of team A.
-  it.fails('gets nothing at all', () => {
+  // withAuthorizedCaller turns him away before any read, and the SQL does too.
+  it('gets nothing at all', () => {
     expect(ITEMS.filter((it_) => sees('dan', it_) || edits('dan', it_)).map((it_) => it_.key)).toEqual([])
   })
 })
@@ -164,7 +158,7 @@ describe('a held or retained file stays where it is', () => {
   const plan = item('plan')
   const move = `perform public.move_document_family(${lit(plan.id)}, 'engagement', 'engagement', ${lit(item('E3').id)}, null);`
   const toClient = `perform public.move_document_family(${lit(plan.id)}, 'engagement', 'client', ${lit(item('A1').id)}, null);`
-  const set = (version: number, change: string) => `update public.engagement_documents set ${change} where id = ${lit(plan.versions[version - 1].id)};`
+  const set = (version: number, change: string) => `update public.file_versions set ${change} where id = ${lit(plan.versions[version - 1].id)};`
 
   it('moves when nothing holds it', async () => {
     expect(await tryAndRollBack('', move)).toBe('done')
@@ -187,8 +181,8 @@ describe('a held or retained file stays where it is', () => {
 
 describe('a file under a held client or engagement is not deleted', () => {
   const hold = (table: string, key: string) => `update public.${table} set on_hold = true where id = ${lit(item(key).id)};`
-  const clientFile = `delete from public.client_documents where family_id = ${lit(item('profile').id)};`
-  const engagementFile = `delete from public.engagement_documents where family_id = ${lit(item('plan').id)};`
+  const clientFile = `delete from public.files where id = ${lit(item('profile').id)};`
+  const engagementFile = `delete from public.files where id = ${lit(item('plan').id)};`
 
   it('goes when nothing is held', async () => {
     expect(await tryAndRollBack('', clientFile)).toBe('done')
