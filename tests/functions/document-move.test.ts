@@ -85,16 +85,24 @@ describe('moveTargets', () => {
 })
 
 describe('leaveRefusal', () => {
-  const file = { archived: false, onHold: false, retainUntil: null }
+  const file = { archived: false }
+  const plain = { onHold: false, retainUntil: null }
 
   it('lets an ordinary file go', () => {
-    expect(leaveRefusal(file, '2026-11-22')).toBeNull()
-    expect(leaveRefusal({ ...file, retainUntil: '2026-11-22' }, '2026-11-22')).toBeNull()
+    expect(leaveRefusal(file, [plain], '2026-11-22')).toBeNull()
+    expect(leaveRefusal(file, [{ ...plain, retainUntil: '2026-11-22' }], '2026-11-22')).toBeNull()
   })
 
   it('keeps a removed, held or retained file where it is', () => {
-    expect(leaveRefusal({ ...file, archived: true }, '2026-11-22')).toMatch(/Restore/)
-    expect(leaveRefusal({ ...file, onHold: true }, '2026-11-22')).toMatch(/on hold/)
-    expect(leaveRefusal({ ...file, retainUntil: '2030-01-01' }, '2026-11-22')).toMatch(/2030-01-01/)
+    expect(leaveRefusal({ archived: true }, [plain], '2026-11-22')).toMatch(/Restore/)
+    expect(leaveRefusal(file, [{ ...plain, onHold: true }], '2026-11-22')).toMatch(/on hold/)
+    expect(leaveRefusal(file, [{ ...plain, retainUntil: '2030-01-01' }], '2026-11-22')).toMatch(/2030-01-01/)
+  })
+
+  it('keeps every version where it is when an older one is held or retained', () => {
+    // A new version starts unretained; the approved one before it must still hold the file.
+    expect(leaveRefusal(file, [plain, { ...plain, retainUntil: '2030-01-01' }], '2026-11-22')).toMatch(/2030-01-01/)
+    expect(leaveRefusal(file, [plain, { ...plain, onHold: true }], '2026-11-22')).toMatch(/on hold/)
+    expect(leaveRefusal(file, [{ ...plain, retainUntil: '2028-01-01' }, { ...plain, retainUntil: '2031-06-30' }], '2026-11-22')).toMatch(/2031-06-30/)
   })
 })
