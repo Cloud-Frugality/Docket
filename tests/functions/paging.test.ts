@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { selectAllRows, selectForIds } from '../../supabase/functions/_shared/paging.ts'
+import { isPastTheEnd, selectAllRows, selectForIds } from '../../supabase/functions/_shared/paging.ts'
 
 /**
  * The helpers every whole-table and long-id-list read goes through.
@@ -57,5 +57,17 @@ describe('selectForIds', () => {
     })
     expect(chunks.map((c) => c.length)).toEqual([150, 150, 20])
     expect(data).toHaveLength(320)
+  })
+})
+
+describe('isPastTheEnd', () => {
+  it('knows a page asked for past the last row', () => {
+    expect(isPastTheEnd({ code: 'PGRST103', message: 'Requested range not satisfiable' })).toBe(true)
+  })
+
+  it('leaves every other failure, and success, alone', () => {
+    expect(isPastTheEnd({ code: '42P01', message: 'boom' })).toBe(false)
+    expect(isPastTheEnd({ message: 'boom' })).toBe(false)
+    expect(isPastTheEnd(null)).toBe(false)
   })
 })

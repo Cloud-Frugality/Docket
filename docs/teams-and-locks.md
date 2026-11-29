@@ -26,6 +26,7 @@ The design for making everything a team's, letting team admins lock any part of 
 ## Shares
 
 - A share gives a Docket user **view-only** access to one item and what is inside it, **until an end date** (`document_shares.expires_at`; none means until taken back). The person who shared it, the team's admins and global admins can take it back.
+- Nobody shares an item with themselves. A share someone gives a team they are in opens nothing more to them, and someone whose Documents write is Own shares only the files they uploaded (the item's team admins and global admins aside): a share must not be a way to widen what the sharer sees.
 - A share never opens a lock: a locked item, or anything inside one, cannot be shared. To give someone a locked item, add them to it.
 - Links for people with no Docket account (external clients) are later, separate work.
 

@@ -25,11 +25,17 @@ describe('parseFolderName', () => {
 
 describe('folderDeleteRefusal', () => {
   it('lets an empty folder go', () => {
-    expect(folderDeleteRefusal({ folders: 0, files: 0 })).toBeNull()
+    expect(folderDeleteRefusal({ folders: 0, files: 0, removedFiles: 0 })).toBeNull()
   })
 
   it('keeps a folder that holds anything', () => {
-    expect(folderDeleteRefusal({ folders: 1, files: 0 })).not.toBeNull()
-    expect(folderDeleteRefusal({ folders: 0, files: 2 })).not.toBeNull()
+    expect(folderDeleteRefusal({ folders: 1, files: 0, removedFiles: 0 })).not.toBeNull()
+    expect(folderDeleteRefusal({ folders: 0, files: 2, removedFiles: 0 })).not.toBeNull()
+  })
+
+  it('keeps a folder whose only files are in the recycle bin, and says so', () => {
+    expect(folderDeleteRefusal({ folders: 0, files: 0, removedFiles: 1 })).toContain('recycle bin')
+    // What is live is said first: it has to go before the bin matters.
+    expect(folderDeleteRefusal({ folders: 0, files: 1, removedFiles: 1 })).not.toContain('recycle bin')
   })
 })

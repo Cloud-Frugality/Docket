@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizePersonDetails, normalizeSigning, touchesSigning } from '../../supabase/functions/_shared/person-rules.ts'
+import { changesOthersDelegate, normalizePersonDetails, normalizeSigning, touchesSigning } from '../../supabase/functions/_shared/person-rules.ts'
 
 const ME = '11111111-1111-4111-8111-111111111111'
 const YOU = '22222222-2222-4222-8222-222222222222'
@@ -43,5 +43,29 @@ describe('normalizeSigning', () => {
   it('knows when a payload touches signing', () => {
     expect(touchesSigning({ canSign: true })).toBe(true)
     expect(touchesSigning({ phone: 'x' })).toBe(false)
+  })
+})
+
+describe('changesOthersDelegate', () => {
+  const OTHER = '33333333-3333-4333-8333-333333333333'
+
+  it('lets a person change their own delegate', () => {
+    expect(changesOthersDelegate({ callerId: ME, personId: ME, current: null, next: YOU })).toBe(false)
+    expect(changesOthersDelegate({ callerId: ME, personId: ME, current: YOU, next: null })).toBe(false)
+  })
+
+  it('flags naming, changing or clearing somebody else\'s delegate', () => {
+    expect(changesOthersDelegate({ callerId: ME, personId: YOU, current: null, next: ME })).toBe(true)
+    expect(changesOthersDelegate({ callerId: ME, personId: YOU, current: OTHER, next: ME })).toBe(true)
+    expect(changesOthersDelegate({ callerId: ME, personId: YOU, current: OTHER, next: null })).toBe(true)
+  })
+
+  it('passes a save that sends back the delegate they already have', () => {
+    expect(changesOthersDelegate({ callerId: ME, personId: YOU, current: OTHER, next: OTHER })).toBe(false)
+    expect(changesOthersDelegate({ callerId: ME, personId: YOU, current: null, next: null })).toBe(false)
+  })
+
+  it('flags a delegate on a person being invited', () => {
+    expect(changesOthersDelegate({ callerId: ME, personId: null, current: null, next: YOU })).toBe(true)
   })
 })

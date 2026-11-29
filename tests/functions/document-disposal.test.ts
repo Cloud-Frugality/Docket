@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { disposalRefusal, extensionRefusal } from '../../supabase/functions/_shared/document-disposal.ts'
+import { disposalRefusal, disposalTeams, extensionRefusal } from '../../supabase/functions/_shared/document-disposal.ts'
 
 const TODAY = '2026-11-22'
 const due = { archived: false, isLatest: true, onHold: false, retainUntil: '2026-11-01' }
@@ -48,5 +48,16 @@ describe('extensionRefusal', () => {
   it('refuses a removed file, or one never retained', () => {
     expect(extensionRefusal({ archived: true, retainUntil: '2026-11-01' }, '2027-11-01', TODAY)).not.toBeNull()
     expect(extensionRefusal({ archived: false, retainUntil: null }, '2027-11-01', TODAY)).not.toBeNull()
+  })
+})
+
+describe('disposalTeams', () => {
+  it('gives a global admin every line, the ones with no team included', () => {
+    expect(disposalTeams({ globalAdmin: true, teamIds: ['t1'] })).toBeNull()
+  })
+
+  it('keeps everyone else to their own teams, and to nothing with none', () => {
+    expect(disposalTeams({ globalAdmin: false, teamIds: ['t1', 't2'] })).toEqual(['t1', 't2'])
+    expect(disposalTeams({ globalAdmin: false, teamIds: [] })).toEqual([])
   })
 })

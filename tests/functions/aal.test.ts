@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 // The REAL server module (import-free), same pattern as validation/permissions.
-import { isAal2, readAal } from '../../supabase/functions/_shared/aal.ts'
+import { isAal2, isActiveStatus, readAal } from '../../supabase/functions/_shared/aal.ts'
 
 // Build a JWT-shaped string (header.payload.signature) whose payload is the
 // base64url encoding of `claims`. The signature is irrelevant here — readAal
@@ -35,5 +35,15 @@ describe('isAal2', () => {
     expect(isAal2(tokenWith({ aal: 'aal1' }))).toBe(false)
     expect(isAal2(tokenWith({}))).toBe(false)
     expect(isAal2('garbage')).toBe(false)
+  })
+})
+
+describe('isActiveStatus', () => {
+  it('lets in an active profile only', () => {
+    expect(isActiveStatus('active')).toBe(true)
+  })
+
+  it.each(['disabled', '', 'Active', null, undefined])('keeps out %s: disabled, or no profile at all', (status) => {
+    expect(isActiveStatus(status)).toBe(false)
   })
 })

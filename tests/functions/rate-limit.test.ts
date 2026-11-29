@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 // The REAL server module — _shared/rate-limit.ts has no imports of its own,
 // so this suite exercises the exact file the functions deploy.
-import { RATE_LIMIT_RESPONSE, takeRateLimitToken } from '../../supabase/functions/_shared/rate-limit.ts'
+import { RATE_LIMIT_RESPONSE, takeDownloadToken, takeHeavyReadToken, takeRateLimitToken } from '../../supabase/functions/_shared/rate-limit.ts'
 
 function stubClient(result: { data?: unknown; error?: { message: string } }, calls: unknown[] = []) {
   return {
@@ -37,5 +37,24 @@ describe('takeRateLimitToken', () => {
   it('serves the standard 429 payload', () => {
     expect(RATE_LIMIT_RESPONSE.status).toBe(429)
     expect(RATE_LIMIT_RESPONSE.error).toContain('Too many requests')
+  })
+})
+
+describe('the read buckets', () => {
+  it('gives download links their own generous bucket per person', async () => {
+    const calls: unknown[] = []
+    expect(await takeDownloadToken(stubClient({ data: true }, calls), 'u1')).toBe(true)
+    expect(calls).toEqual([['rate_limit_take', { p_key: 'download:u1', p_capacity: 300, p_refill_per_sec: 5 }]])
+  })
+
+  it('gives the heavy reads another, apart from downloads and from changes', async () => {
+    const calls: unknown[] = []
+    expect(await takeHeavyReadToken(stubClient({ data: false }, calls), 'u1')).toBe(false)
+    expect(calls).toEqual([['rate_limit_take', { p_key: 'read:u1', p_capacity: 60, p_refill_per_sec: 2 }]])
+  })
+
+  it('fails open like the rest', async () => {
+    expect(await takeDownloadToken(stubClient({ error: { message: 'boom' } }), 'u1')).toBe(true)
+    expect(await takeHeavyReadToken(stubClient({ error: { message: 'boom' } }), 'u1')).toBe(true)
   })
 })

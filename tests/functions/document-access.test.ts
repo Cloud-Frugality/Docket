@@ -6,6 +6,7 @@ import {
   mayManageAccess,
   mayRemoveShare,
   ownScopeFilter,
+  ownWriteRefusal,
   parseAccessPeople,
   parseAccessTarget,
   parseShareExpiry,
@@ -190,5 +191,33 @@ describe('placeRefusal', () => {
     expect(placeRefusal({ seen: true, canEdit: false }, 'read', 'engagement')).toBeNull()
     expect(placeRefusal({ seen: true, canEdit: false }, 'write', 'engagement')).toEqual({ status: 403, error: "You can't make changes to this engagement." })
     expect(placeRefusal({ seen: true, canEdit: true }, 'write', 'engagement')).toBeNull()
+  })
+})
+
+describe('ownWriteRefusal', () => {
+  const OWN = 1
+  const ALL = 2
+
+  it('keeps someone at Own to the files they uploaded', () => {
+    expect(ownWriteRefusal(OWN, 'file', true, false)).toBeNull()
+    expect(ownWriteRefusal(OWN, 'file', false, false)).not.toBeNull()
+  })
+
+  it('never lets Own reach a client, engagement or folder', () => {
+    for (const kind of ['client', 'engagement', 'folder'] as const) {
+      expect(ownWriteRefusal(OWN, kind, true, false)).not.toBeNull()
+      expect(ownWriteRefusal(OWN, kind, false, false)).not.toBeNull()
+    }
+  })
+
+  it('leaves the locks of a team to its admins, whatever their role', () => {
+    expect(ownWriteRefusal(OWN, 'client', false, true)).toBeNull()
+    expect(ownWriteRefusal(OWN, 'file', false, true)).toBeNull()
+  })
+
+  it('leaves All, and None, to the other rules', () => {
+    expect(ownWriteRefusal(ALL, 'client', false, false)).toBeNull()
+    expect(ownWriteRefusal(ALL, 'file', false, false)).toBeNull()
+    expect(ownWriteRefusal(0, 'folder', false, false)).toBeNull()
   })
 })
