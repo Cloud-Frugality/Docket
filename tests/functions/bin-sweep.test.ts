@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ORPHAN_AGE_HOURS, orphanCutoff, orphansByBucket, sweepBin, sweepOrphans } from '../../supabase/functions/_shared/bin-sweep.ts'
+import { ORPHAN_AGE_HOURS, orphanCutoff, orphansByBucket, sweepBin, sweepCheckouts, sweepOrphans } from '../../supabase/functions/_shared/bin-sweep.ts'
 
 describe('orphanCutoff', () => {
   it('is a day before now', () => {
@@ -158,5 +158,32 @@ describe('sweepBin', () => {
     expect(asked.client_documents).toContainEqual(['in', ['id', ['d1']]])
     expect(removed).toEqual([['client-documents', ['c1/a.pdf']]])
     expect(asked.document_events).toContainEqual(['insert', [expect.objectContaining({ record: 'client', document_id: 'd1', action: 'deleted', actor: null })]])
+  })
+})
+
+describe('sweepCheckouts', () => {
+  it('deletes check-outs older than eight hours and counts them', async () => {
+    const asked: unknown[][] = []
+    const client = {
+      from: (table: string) => ({
+        delete: () => ({
+          lt: (column: string, cutoff: string) => ({
+            select: () => {
+              asked.push([table, column, cutoff])
+              return Promise.resolve({ data: [{ family_id: 'f1' }, { family_id: 'f2' }], error: null })
+            },
+          }),
+        }),
+      }),
+    }
+    expect(await sweepCheckouts(client as never, new Date('2026-11-29T12:00:00.000Z'))).toBe(2)
+    expect(asked).toEqual([['document_checkouts', 'at', '2026-11-29T04:00:00.000Z']])
+  })
+
+  it('counts none when the delete fails', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const client = { from: () => ({ delete: () => ({ lt: () => ({ select: () => Promise.resolve({ data: null, error: { message: 'boom' } }) }) }) }) }
+    expect(await sweepCheckouts(client as never, new Date())).toBe(0)
+    logged.mockRestore()
   })
 })

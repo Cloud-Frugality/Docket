@@ -10,6 +10,7 @@ import {
   entityDeleteError,
   normalizeEntity,
   engagementArchiveError,
+  engagementArchiveRefusal,
   engagementInputError,
   normalizeEngagementStatus,
 } from '../../supabase/functions/_shared/engagement-rules.ts'
@@ -102,6 +103,33 @@ describe('team rules', () => {
     expect(engagementArchiveError(member, 't1')).not.toBeNull()
     expect(engagementArchiveError(teamAdmin, 't2')).not.toBeNull()
     expect(engagementArchiveError(global, 't2')).toBeNull()
+  })
+})
+
+describe('engagementArchiveRefusal', () => {
+  const member = { globalAdmin: false, teamIds: ['t1'], adminTeamIds: [] }
+  const teamAdmin = { globalAdmin: false, teamIds: ['t1'], adminTeamIds: ['t1'] }
+  const global = { globalAdmin: true, teamIds: [], adminTeamIds: [] }
+  const live = { teamId: 't1', canEdit: false, archived: false, clientArchived: false }
+
+  it('lets whoever can edit it, its team admins and global admins archive it', () => {
+    expect(engagementArchiveRefusal(member, { ...live, canEdit: true }, true)).toBeNull()
+    expect(engagementArchiveRefusal(teamAdmin, live, true)).toBeNull()
+    expect(engagementArchiveRefusal(global, live, true)).toBeNull()
+    expect(engagementArchiveRefusal(member, live, true)?.status).toBe(403)
+    expect(engagementArchiveRefusal(teamAdmin, { ...live, teamId: 't2' }, true)?.status).toBe(403)
+  })
+
+  it('archives a live one and restores an archived one, nothing else', () => {
+    expect(engagementArchiveRefusal(global, { ...live, archived: true }, true)?.error).toBe('This engagement is already archived.')
+    expect(engagementArchiveRefusal(global, live, false)?.error).toBe('This engagement is not archived.')
+    expect(engagementArchiveRefusal(global, { ...live, archived: true }, false)).toBeNull()
+  })
+
+  it('brings one back only while its client is not archived', () => {
+    expect(engagementArchiveRefusal(global, { ...live, archived: true, clientArchived: true }, false)?.status).toBe(400)
+    // Archiving under an archived client is still allowed.
+    expect(engagementArchiveRefusal(global, { ...live, clientArchived: true }, true)).toBeNull()
   })
 })
 

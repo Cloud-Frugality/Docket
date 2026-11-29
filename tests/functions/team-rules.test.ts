@@ -101,14 +101,12 @@ describe('cleanTeamDetails', () => {
 
 describe('normalizeTeamProfile', () => {
   it('checks and returns only the keys given', () => {
-    expect(normalizeTeamProfile({ referencePrefix: 'cxd', region: 'Africa' })).toEqual({
-      value: { reference_prefix: 'CXD', region: 'Africa' },
-    })
+    expect(normalizeTeamProfile({ defaultCurrency: 'gbp' })).toEqual({ value: { default_currency: 'GBP' } })
     expect(normalizeTeamProfile({})).toEqual({ value: {} })
   })
 
-  it('treats a cleared prefix as none', () => {
-    expect(normalizeTeamProfile({ referencePrefix: '  ' })).toEqual({ value: { reference_prefix: null } })
+  it('ignores the reference prefix and region, which teams no longer have', () => {
+    expect(normalizeTeamProfile({ referencePrefix: 'CXD', region: 'Africa' })).toEqual({ value: {} })
   })
 
   it('takes a business unit id, and none when cleared', () => {
@@ -117,10 +115,7 @@ describe('normalizeTeamProfile', () => {
     expect(normalizeTeamProfile({ businessUnitId: 'Consulting' })).toHaveProperty('error')
   })
 
-  it('refuses a bad prefix, region or currency', () => {
-    expect(normalizeTeamProfile({ referencePrefix: 'C' })).toHaveProperty('error')
-    expect(normalizeTeamProfile({ referencePrefix: 'CX-D' })).toHaveProperty('error')
-    expect(normalizeTeamProfile({ region: 'Mars' })).toHaveProperty('error')
+  it('refuses a bad currency', () => {
     expect(normalizeTeamProfile({ defaultCurrency: 'XYZ' })).toHaveProperty('error')
   })
 })
