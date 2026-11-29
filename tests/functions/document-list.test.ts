@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   batchSummary,
   columnValueArgs,
+  customColumnKey,
   isValueColumn,
   MAX_BATCH_ITEMS,
   MAX_COLUMN_VALUES,
   MAX_CREATED_DAYS,
+  MAX_CUSTOM_FILTERS,
   parseBatch,
+  parseCustomFilter,
   parseListFilters,
   parseSort,
   searchText,
@@ -56,6 +59,7 @@ describe('parseListFilters', () => {
       nameContains: '',
       effective: '',
       createdOn: [],
+      custom: [],
     } satisfies ListFilters)
   })
 
@@ -94,6 +98,27 @@ describe('parseListFilters', () => {
     const days = Array.from({ length: MAX_CREATED_DAYS + 1 }, (_, i) => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10))
     expect(parseListFilters(new URLSearchParams(`createdOn=${days.join(',')}`))).toHaveProperty('error')
     expect(parseListFilters(new URLSearchParams(`createdOn=${days.slice(1).join(',')}`))).not.toHaveProperty('error')
+  })
+})
+
+describe('parseCustomFilter', () => {
+  it('reads each field key and its answers, once each and trimmed', () => {
+    expect(parseCustomFilter('{"risk":["High"," High ","Low"],"value":[1200],"empty":[]}')).toEqual([
+      { key: 'risk', values: ['High', 'Low'] },
+      { key: 'value', values: ['1200'] },
+    ])
+    expect(parseCustomFilter(null)).toEqual([])
+    expect(filtersOf(`custom=${encodeURIComponent('{"risk":["High"]}')}`).custom).toEqual([{ key: 'risk', values: ['High'] }])
+  })
+
+  it('refuses what is not an object of keys and lists, and a key that is not one', () => {
+    for (const raw of ['nope', '[]', '"x"', '{"risk":"High"}', '{"Risk":["High"]}', '{"ri sk":["a"]}', `{"x');drop":["a"]}`, '{"risk":[{"a":1}]}']) {
+      expect(parseCustomFilter(raw)).toHaveProperty('error')
+    }
+    expect(parseCustomFilter(`{"risk":["${'x'.repeat(201)}"]}`)).toHaveProperty('error')
+    const many = Object.fromEntries(Array.from({ length: MAX_CUSTOM_FILTERS + 1 }, (_, i) => [`f${i}`, ['a']]))
+    expect(parseCustomFilter(JSON.stringify(many))).toHaveProperty('error')
+    expect(parseListFilters(new URLSearchParams('custom=nope'))).toHaveProperty('error')
   })
 })
 
@@ -137,6 +162,20 @@ describe('columnValueArgs', () => {
     expect(isValueColumn('name')).toBe(false)
     expect(isValueColumn('size')).toBe(false)
     expect(isValueColumn('constructor')).toBe(false)
+    expect(isValueColumn('custom:risk')).toBe(true)
+    expect(isValueColumn('custom:')).toBe(false)
+    expect(isValueColumn('custom:Bad Key')).toBe(false)
+    expect(customColumnKey('custom:contract-value')).toBe('contract-value')
+    expect(customColumnKey('category')).toBeNull()
+  })
+
+  it("leaves out only the column's own field among the custom filters", () => {
+    const filters = filtersOf(`types=Contract&custom=${encodeURIComponent('{"risk":["High"],"region":["North"]}')}`)
+    expect(columnValueArgs('custom:risk', filters, PERSON, scope)).toMatchObject({
+      p_column: 'custom:risk',
+      p_args: { types: ['Contract'], custom: [{ key: 'region', values: ['North'] }] },
+    })
+    expect(columnValueArgs('category', filters, PERSON, scope).p_args).toMatchObject({ types: [], custom: filters.custom })
   })
 
   it("passes the list's filters and leaves out the one on the column itself", () => {

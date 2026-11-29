@@ -53,4 +53,9 @@ describe('switchedOffError', () => {
   it('lets a record that names neither through', () => {
     expect(switchedOffError(neither, { client: false, engagement: false })).toBeNull()
   })
+  it('refuses a folder once folders are off, and only then', () => {
+    expect(switchedOffError(FALLBACK_LOCALE, { client: false, engagement: false, folder: true })).toBeNull()
+    expect(switchedOffError({ ...FALLBACK_LOCALE, foldersEnabled: false }, { client: false, engagement: false, folder: true })).toMatch(/Folders are switched off/)
+    expect(switchedOffError({ ...FALLBACK_LOCALE, foldersEnabled: false }, { client: true, engagement: true })).toBeNull()
+  })
 })
