@@ -10,6 +10,7 @@
     "check:fn": "node scripts/check-fn.mjs",
     "lint": "oxlint",
     "test": "vitest run",
+    "test:access": "node --use-system-ca node_modules/vitest/vitest.mjs run --config tests/access/vitest.config.ts",
     "typecheck": "tsc -b"
   },
   "devDependencies": {
