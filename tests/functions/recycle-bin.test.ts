@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { binCutoff, binScope, MAX_BIN_DAYS, parseBinDays, peopleOptions } from '../../supabase/functions/_shared/document-rules.ts'
+import { binScope, MAX_BIN_DAYS, MAX_OPENED_MONTHS, parseBinDays, parseOpenedMonths, peopleOptions } from '../../supabase/functions/_shared/document-rules.ts'
 
 const NONE = 0
 const OWN = 1
@@ -50,12 +50,16 @@ describe('parseBinDays', () => {
   })
 })
 
-describe('binCutoff', () => {
-  it('is that many days before now, so only older removals are due', () => {
-    const cutoff = binCutoff(new Date('2026-11-21T10:00:00.000Z'), 30)
-    expect(cutoff).toBe('2026-10-22T10:00:00.000Z')
-    // Removed 31 days ago: due. Removed 29 days ago: not yet.
-    expect('2026-10-21T10:00:00.000Z' < cutoff).toBe(true)
-    expect('2026-10-23T10:00:00.000Z' < cutoff).toBe(false)
+describe('parseOpenedMonths', () => {
+  it('takes whole months from 1 to 120, and null or empty for keeping them for good', () => {
+    expect(parseOpenedMonths(12)).toEqual({ ok: true, months: 12 })
+    expect(parseOpenedMonths('6')).toEqual({ ok: true, months: 6 })
+    expect(parseOpenedMonths(null)).toEqual({ ok: true, months: null })
+    expect(parseOpenedMonths('')).toEqual({ ok: true, months: null })
+    expect(parseOpenedMonths(MAX_OPENED_MONTHS)).toEqual({ ok: true, months: 120 })
+  })
+
+  it('refuses anything else', () => {
+    for (const raw of [0, -1, 1.5, 121, 'soon', {}]) expect(parseOpenedMonths(raw).ok).toBe(false)
   })
 })

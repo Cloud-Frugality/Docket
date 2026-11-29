@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ORPHAN_AGE_HOURS, orphanCutoff, orphansByBucket, sweepBin, sweepCheckouts, sweepOrphans } from '../../supabase/functions/_shared/bin-sweep.ts'
+import { ORPHAN_AGE_HOURS, orphanCutoff, orphansByBucket, sweepBin, sweepCheckouts, sweepOrphans, trimHistory } from '../../supabase/functions/_shared/bin-sweep.ts'
 
 describe('orphanCutoff', () => {
   it('is a day before now', () => {
@@ -104,29 +104,16 @@ describe('sweepOrphans', () => {
 })
 
 describe('sweepBin', () => {
-  type Call = [method: string, args: unknown[]]
-
-  /** A service client that notes what each table is asked and answers with `rows`. */
-  function stub(rows: Record<string, Record<string, unknown>[]>) {
-    const asked: Record<string, Call[]> = {}
+  /** A service client whose sweep_bin answers with `rows` and that notes what storage is asked to remove. */
+  function stub(rows: { bucket: string; storage_path: string }[] | null, error: unknown = null) {
+    const asked: unknown[][] = []
     const removed: [string, string[]][] = []
-    const query = (table: string) => {
-      const calls = (asked[table] ??= [])
-      const data = table === 'organisations' ? { bin_retention_days: 30 } : (rows[table] ?? [])
-      const chain: Record<string, unknown> = new Proxy({}, {
-        get: (_, method: string) =>
-          method === 'then'
-            ? (resolve: (value: unknown) => void) => resolve({ data, error: null })
-            : (...args: unknown[]) => {
-              calls.push([method, args])
-              return chain
-            },
-      })
-      return chain
-    }
     const client = {
-      rpc: () => Promise.resolve({ data: null, error: null }),
-      from: query,
+      rpc: (name: string, args: unknown) => {
+        asked.push([name, args])
+        return Promise.resolve({ data: rows, error })
+      },
+      from: () => ({}),
       storage: {
         from: (bucket: string) => ({
           remove: (paths: string[]) => {
@@ -140,25 +127,43 @@ describe('sweepBin', () => {
     return { client, asked, removed }
   }
 
-  it('leaves out the files of a client or engagement that is on hold', async () => {
-    const { client, asked } = stub({})
-    expect(await sweepBin(client, '2026-11-29')).toBe(0)
-    expect(asked.file_versions).toContainEqual(['select', ['id, storage_path, file_id, file_name, files!inner(engagement_id, clients!inner(on_hold))']])
-    expect(asked.file_versions).toContainEqual(['eq', ['on_hold', false]])
-    expect(asked.file_versions).toContainEqual(['eq', ['files.clients.on_hold', false]])
-    expect(asked.file_versions).toContainEqual(['eq', ['files.engagements.on_hold', false]])
-    expect(asked.file_versions).toContainEqual(['eq', ['files.engagements.clients.on_hold', false]])
+  it('asks the database for one batch and removes what it deleted from each bucket', async () => {
+    const { client, asked, removed } = stub([
+      { bucket: 'client-documents', storage_path: 'c1/a.pdf' },
+      { bucket: 'engagement-documents', storage_path: 'e1/b.pdf' },
+      { bucket: 'client-documents', storage_path: 'c1/c.pdf' },
+    ])
+    expect(await sweepBin(client)).toBe(3)
+    expect(asked).toEqual([['sweep_bin', { p_limit: 500 }]])
+    expect(removed).toEqual([['client-documents', ['c1/a.pdf', 'c1/c.pdf']], ['engagement-documents', ['e1/b.pdf']]])
   })
 
-  it('deletes what is left, rows first, and counts it', async () => {
-    const { client, asked, removed } = stub({
-      file_versions: [{ id: 'd1', storage_path: 'c1/a.pdf', file_id: 'f1', file_name: 'a.pdf' }],
-    })
-    // Both passes read the same stub rows, so the one file is found by each.
-    expect(await sweepBin(client, '2026-11-29')).toBe(2)
-    expect(asked.file_versions).toContainEqual(['in', ['id', ['d1']]])
-    expect(removed).toEqual([['client-documents', ['c1/a.pdf']], ['engagement-documents', ['c1/a.pdf']]])
-    expect(asked.document_events).toContainEqual(['insert', [expect.objectContaining({ record: 'client', document_id: 'd1', family_id: 'f1', action: 'deleted', actor: null })]])
+  it('counts none when nothing is due, and touches no storage', async () => {
+    const { client, removed } = stub([])
+    expect(await sweepBin(client)).toBe(0)
+    expect(removed).toEqual([])
+  })
+
+  it('counts a failure as none', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { client, removed } = stub(null, { message: 'down' })
+    expect(await sweepBin(client)).toBe(0)
+    expect(removed).toEqual([])
+    logged.mockRestore()
+  })
+})
+
+describe('trimHistory', () => {
+  it('reports how many of each kind went', async () => {
+    const client = { rpc: () => Promise.resolve({ data: { opened: 12, syncLog: 3, rateLimits: 1 }, error: null }), from: () => ({}), storage: {}, auth: {} }
+    expect(await trimHistory(client)).toEqual({ opened: 12, syncLog: 3, rateLimits: 1 })
+  })
+
+  it('counts a failure as none', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const client = { rpc: () => Promise.resolve({ data: null, error: { message: 'down' } }), from: () => ({}), storage: {}, auth: {} }
+    expect(await trimHistory(client)).toEqual({ opened: 0, syncLog: 0, rateLimits: 0 })
+    logged.mockRestore()
   })
 })
 

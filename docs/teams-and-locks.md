@@ -38,7 +38,7 @@ The design for making everything a team's, letting team admins lock any part of 
 - Each folder and file keeps its **path** (client, engagement, the folders above, itself) and its **nearest lock** at or above it (`lock_root`); an engagement keeps its nearest lock too. Triggers keep them when a lock changes, a folder moves or a file moves (`private.refresh_marks`).
 - Each query reads the caller's **access context** once (`private.access_context`): active or not, global admin or not, their teams and the ones they run, what they are added to (and Can edit or not) and the shares to them or their teams that have not run out.
 - With those two, one row's answer needs no other row (`private.sees`, `private.can_edit`), so a list is filtered, ordered and paged at its indexes. Being added counts when the addition is at or below the nearest lock; a share or team membership only where nothing on the path is locked.
-- The functions read through `register_for`, `clients_for`, `engagements_for`, `folders_for` and `places_for` (plain SQL that Postgres inlines into the query PostgREST makes) and the list functions (`list_documents`, `document_column_values`, `document_facets`, `document_bin_tree`, `document_folder_counts`, `document_state_counts`, `waiting_documents`, `document_category_counts`), which take the list's filters as one object (`listArgs` in `document-list.ts`).
+- The functions read through `register_for`, `clients_for`, `engagements_for`, `folders_for` and `places_for` (plain SQL that Postgres inlines into the query PostgREST makes) and the list functions (`list_documents`, `document_column_values`, `document_facets`, `document_bin_tree`, `document_folder_counts`, `document_state_counts`, `waiting_documents`, `document_category_counts`), which take the list's filters as one object (`listArgs` in `document-list.ts`). A file's category is its `category_id`; these read its name by join, so the filters and answers still speak in names.
 
 ## The visibility check
 
@@ -71,6 +71,7 @@ The design for making everything a team's, letting team admins lock any part of 
 - `sync_log` (bigserial id, team_id, kind, item id, action, at, parent_id, name), written by triggers on clients, engagements, folders, files, `document_access`, `document_shares` and `team_members`. The team, parent and name come from the row itself, so a line written while a client is being deleted still has its team. A file moving between a client and an engagement is one row changing, so it logs one "moved". Working the markers out again is not logged; the lock or move that caused it is.
 - **Kinds**: client, engagement, folder, file, access, share, member. **Actions**: created, renamed, moved, changed, removed, restored, deleted, locked.
 - A sync client reads it from its last id. A lock change is logged because it can make things disappear from someone's view without anything being deleted.
+- **Lines are kept 90 days** (the nightly `trim_history`). A sync client whose last id is older than the oldest line left, or that has not synced for 90 days, can't trust the log to be whole: it does a full resync (reads everything it sees again) and carries on from the newest id.
 
 ## The data migration
 

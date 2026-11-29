@@ -149,7 +149,7 @@ async function seedFiles(from, to) {
   const insert = (record) => `
     -- With its latest version's copy written now, so filing the versions finds nothing to change on it.
     insert into public.files (id, client_id, engagement_id, folder_id, file_name, uploaded_by, created_at, restricted,
-                              latest_version_id, version, version_count, content_type, size_bytes, document_type, reference,
+                              latest_version_id, version, version_count, content_type, size_bytes, category_id, reference,
                               version_uploaded_by, version_created_at, archived_at)
       select ${sid('family', 'f.n')},
              ${record === 'client' ? sid('client', 'f.record_n') : sid('client', `((f.record_n - 1) % ${CLIENTS}) + 1`)},
@@ -159,20 +159,20 @@ async function seedFiles(from, to) {
              'file-' || lpad(f.n::text, 7, '0') || '.pdf', ${sid('person', 'f.uploader')},
              timestamptz '2026-01-01' + f.n * interval '1 minute' + interval '1 second', f.locked,
              case when not f.binned then ${sid('version', 'f.n * 8 + f.versions')} end, f.versions, case when f.binned then 0 else f.versions end,
-             'application/pdf', 20000 + f.h % 5000000, (array['Contract', 'Report', 'Letter', 'Other'])[1 + f.h % 4],
+             'application/pdf', 20000 + f.h % 5000000, c.id,
              case when f.h % 5 = 0 then 'REF-' || f.n end, ${sid('person', 'f.uploader')},
              timestamptz '2026-01-01' + f.n * interval '1 minute' + f.versions * interval '1 second',
              case when f.binned then timestamptz '2026-11-01' end
-        from fam f
+        from fam f join cat c on c.n = f.h % 4
        where f.on_client = ${record === 'client'};
     insert into public.file_versions (id, file_id, version, file_name, content_type, size_bytes, storage_path,
-                                      document_type, reference, uploaded_by, created_at, archived_at, archived_by)
+                                      category_id, reference, uploaded_by, created_at, archived_at, archived_by)
       select ${sid('version', 'f.n * 8 + v')}, ${sid('family', 'f.n')}, v,
              'file-' || lpad(f.n::text, 7, '0') || '.pdf', 'application/pdf', 20000 + f.h % 5000000, 'scale/' || f.n || '/' || v,
-             (array['Contract', 'Report', 'Letter', 'Other'])[1 + f.h % 4], case when f.h % 5 = 0 then 'REF-' || f.n end,
+             c.id, case when f.h % 5 = 0 then 'REF-' || f.n end,
              ${sid('person', 'f.uploader')}, timestamptz '2026-01-01' + f.n * interval '1 minute' + v * interval '1 second',
              case when f.binned then timestamptz '2026-11-01' end, case when f.binned then ${sid('person', 'f.uploader')} end
-        from fam f, generate_series(1, f.versions) v
+        from fam f join cat c on c.n = f.h % 4, generate_series(1, f.versions) v
        where f.on_client = ${record === 'client'};`
 
   await sql(quiet(`
@@ -203,6 +203,15 @@ async function seedFiles(from, to) {
              0 as folder_n
         from placed;
     update fam set folder_n = case when on_client then ${ENGAGEMENTS * FOLDERS_EACH} else 0 end + (record_n - 1) * ${FOLDERS_EACH} + slot where slot > 0;
+    -- A file keeps its category by id: the four the files are spread over, made here if the project lacks one.
+    insert into public.document_categories (organisation_id, name)
+      select (select o.id from public.organisations o order by o.created_at limit 1), k.name
+        from unnest(array['Contract', 'Report', 'Letter', 'Other']) k (name)
+       where not exists (select 1 from public.document_categories c where c.name = k.name);
+    create temp table cat on commit drop as
+      select c.id, (k.n - 1)::int as n
+        from unnest(array['Contract', 'Report', 'Letter', 'Other']) with ordinality k (name, n)
+        join public.document_categories c on c.name = k.name;
     ${insert('engagement')}
     ${insert('client')}
     -- A few files have someone from anywhere added, and a few are shared.

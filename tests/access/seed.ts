@@ -96,12 +96,14 @@ function itemSql(it: Item, n: number): string {
   const rows = it.versions.map((v, i) => {
     const by = lit(personId(v.by))
     return `(${lit(v.id)}, ${id}, ${i + 1}, ${text(it.name)}, 'application/pdf', 1000, 'access-test/${it.key}/v${i + 1}', ${by}, ` +
-      `timestamptz '2026-01-01' + interval '${n} hours ${i} minutes', ${v.removed ? `timestamptz '2026-06-01', ${by}` : 'null, null'})`
+      `timestamptz '2026-01-01' + interval '${n} hours ${i} minutes', ${v.removed ? `timestamptz '2026-06-01', ${by}` : 'null, null'}, ` +
+      // Every version has a category; which one says nothing about who sees it.
+      `(select id from public.document_categories where name = 'Other'))`
   })
   return `insert into public.files (id, client_id, engagement_id, folder_id, restricted, access_by_admin, uploaded_by, created_at)
       values (${id}, ${clientId}, ${it.record === 'engagement' ? recordId : 'null'}, ${folderId}, ${it.locked}, ${it.byAdmin},
               ${lit(personId(it.versions[0].by))}, timestamptz '2026-01-01' + interval '${n} hours');
-    insert into public.file_versions (id, file_id, version, file_name, content_type, size_bytes, storage_path, uploaded_by, created_at, archived_at, archived_by)
+    insert into public.file_versions (id, file_id, version, file_name, content_type, size_bytes, storage_path, uploaded_by, created_at, archived_at, archived_by, category_id)
       values ${rows.join(',\n             ')};`
 }
 
