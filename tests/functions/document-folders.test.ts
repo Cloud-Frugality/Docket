@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { folderDeleteRefusal, MAX_FOLDER_NAME, parseFolderName } from '../../supabase/functions/_shared/document-folders.ts'
+import { folderDeleteRefusal, folderMoveRefusal, MAX_FOLDER_NAME, parseFolderName } from '../../supabase/functions/_shared/document-folders.ts'
 
 describe('parseFolderName', () => {
   it('trims and collapses spaces', () => {
@@ -37,5 +37,24 @@ describe('folderDeleteRefusal', () => {
     expect(folderDeleteRefusal({ folders: 0, files: 0, removedFiles: 1 })).toContain('recycle bin')
     // What is live is said first: it has to go before the bin matters.
     expect(folderDeleteRefusal({ folders: 0, files: 1, removedFiles: 1 })).not.toContain('recycle bin')
+  })
+})
+
+describe('folderMoveRefusal', () => {
+  const folder = { id: 'f1', record: 'client', recordId: 'c1' }
+
+  it('lets a folder move onto its record or under another of its folders', () => {
+    expect(folderMoveRefusal(folder, null)).toBeNull()
+    expect(folderMoveRefusal(folder, { record: 'client', recordId: 'c1', path: ['c1', 'f2'] })).toBeNull()
+  })
+
+  it('keeps a folder on its own client or engagement', () => {
+    expect(folderMoveRefusal(folder, { record: 'client', recordId: 'c2', path: ['c2', 'f9'] })).toMatch(/own client/)
+    expect(folderMoveRefusal(folder, { record: 'engagement', recordId: 'c1', path: ['c1', 'e1', 'f9'] })).toMatch(/own client/)
+  })
+
+  it('never puts a folder inside itself', () => {
+    expect(folderMoveRefusal(folder, { record: 'client', recordId: 'c1', path: ['c1', 'f1'] })).toMatch(/inside itself/)
+    expect(folderMoveRefusal(folder, { record: 'client', recordId: 'c1', path: ['c1', 'f1', 'f3'] })).toMatch(/inside itself/)
   })
 })
