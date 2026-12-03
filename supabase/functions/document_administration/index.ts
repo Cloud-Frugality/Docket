@@ -72,6 +72,7 @@ import { logAdminEvent } from "../_shared/admin-events.ts";
 import { addTemplateFolders } from "../_shared/folder-template-apply.ts";
 import { checkFormAnswers } from "../_shared/form-field-sets.ts";
 import { moveTargets } from "../_shared/document-move.ts";
+import { handleAlerts, handleMyAlerts, handleOptOutAlert, handleRemoveAlert, handleSaveAlert } from "../_shared/alert-handlers.ts";
 import {
   ENTITY,
   folderOwner,
@@ -363,7 +364,7 @@ async function handleColumnValues(reader: Reader, request: Request, params: URLS
 
   const { timeZone, foldersEnabled } = await loadOrgLocale(serviceClient);
   if (!foldersEnabled) Object.assign(filters, { folderId: null, under: false, direct: false });
-  const { data, error } = await serviceClient.rpc("document_column_values", columnValueArgs(column, filters, reader.callerId, scopeOf(reader, removed, timeZone)));
+  const { data, error } = await serviceClient.rpc("document_value_counts", columnValueArgs(column, filters, reader.callerId, scopeOf(reader, removed, timeZone)));
   if (error) return internalError(request, error, "column values");
   const rows = (data ?? []) as Row[];
   return jsonResponse({
@@ -372,6 +373,8 @@ async function handleColumnValues(reader: Reader, request: Request, params: URLS
       label: r.label,
       // Filed On: whether the value is a client or an engagement.
       ...(r.record ? { record: r.record } : {}),
+      // How many files hold it, with the other filters on.
+      files: Number(r.files ?? 0),
     })),
     more: rows.length > MAX_COLUMN_VALUES,
   }, request);
@@ -1642,6 +1645,9 @@ const MUTATIONS: Record<string, (ctx: MutationContext) => Promise<Response>> = {
   add_share: handleAddShare,
   remove_share: handleRemoveShare,
   apply_folder_template: handleApplyTemplate,
+  save_alert: (ctx) => handleSaveAlert(ctx.serviceClient, ctx.callerId, ctx.caller, ctx.request, ctx.payload),
+  remove_alert: (ctx) => handleRemoveAlert(ctx.serviceClient, ctx.callerId, ctx.caller, ctx.request, ctx.payload),
+  opt_out_alert: (ctx) => handleOptOutAlert(ctx.serviceClient, ctx.callerId, ctx.caller, ctx.request, ctx.payload),
 };
 
 Deno.serve((request) =>
@@ -1702,6 +1708,8 @@ Deno.serve((request) =>
       if (action === "document_url") return handleUrl(reader, request, params, perm.level);
       if (action === "history") return handleHistory(reader, request, params);
       if (action === "access") return handleAccess(reader, request, params, caller);
+      if (action === "alerts") return handleAlerts(serviceClient, callerId, caller, request, params);
+      if (action === "my_alerts") return handleMyAlerts(serviceClient, callerId, caller, request);
       if (action === "disposals") return handleDisposals(serviceClient, request, params, callerId, caller);
       if (action === "jobs" || action === "job") return handleJobs(reader, request, params, caller, action === "job");
       return jsonResponse({ error: `Unknown action: ${action}` }, request, 400);

@@ -59,6 +59,9 @@ describe('parseListFilters', () => {
       nameContains: '',
       effective: '',
       createdOn: [],
+      createdFrom: '',
+      createdTo: '',
+      sizes: [],
       custom: [],
     } satisfies ListFilters)
   })
@@ -98,6 +101,24 @@ describe('parseListFilters', () => {
     const days = Array.from({ length: MAX_CREATED_DAYS + 1 }, (_, i) => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10))
     expect(parseListFilters(new URLSearchParams(`createdOn=${days.join(',')}`))).toHaveProperty('error')
     expect(parseListFilters(new URLSearchParams(`createdOn=${days.slice(1).join(',')}`))).not.toHaveProperty('error')
+  })
+
+  it('reads a range of days, either end open', () => {
+    expect(filtersOf('createdFrom=2026-11-01&createdTo=2026-11-30')).toMatchObject({ createdFrom: '2026-11-01', createdTo: '2026-11-30' })
+    expect(filtersOf('createdFrom=2026-11-01')).toMatchObject({ createdFrom: '2026-11-01', createdTo: '' })
+    expect(filtersOf('createdTo=2026-11-01')).toMatchObject({ createdFrom: '', createdTo: '2026-11-01' })
+    // One day is a range of one.
+    expect(filtersOf('createdFrom=2026-11-01&createdTo=2026-11-01')).toMatchObject({ createdFrom: '2026-11-01', createdTo: '2026-11-01' })
+  })
+
+  it('refuses a range that is not days, or runs backwards', () => {
+    expect(parseListFilters(new URLSearchParams('createdFrom=last week'))).toMatchObject({ error: expect.stringMatching(/yyyy-MM-dd/) })
+    expect(parseListFilters(new URLSearchParams('createdTo=2026-02-30'))).toHaveProperty('error')
+    expect(parseListFilters(new URLSearchParams('createdFrom=2026-11-30&createdTo=2026-11-01'))).toMatchObject({ error: expect.stringMatching(/other way round/) })
+  })
+
+  it('reads size bands, leaving out any it does not know', () => {
+    expect(filtersOf('sizes=small,huge,large').sizes).toEqual(['small', 'large'])
   })
 })
 
@@ -158,9 +179,8 @@ describe('columnValueArgs', () => {
   const scope: ListScope = { removed: false, own: false, uploader: null, teamId: null, timeZone: 'UTC', today: '2026-11-29' }
 
   it('knows which columns offer their values', () => {
-    for (const column of ['workType', 'category', 'filedOn', 'createdOn', 'uploadedBy', 'status']) expect(isValueColumn(column)).toBe(true)
+    for (const column of ['workType', 'category', 'filedOn', 'createdOn', 'size', 'uploadedBy', 'status']) expect(isValueColumn(column)).toBe(true)
     expect(isValueColumn('name')).toBe(false)
-    expect(isValueColumn('size')).toBe(false)
     expect(isValueColumn('constructor')).toBe(false)
     expect(isValueColumn('custom:risk')).toBe(true)
     expect(isValueColumn('custom:')).toBe(false)
@@ -203,6 +223,7 @@ describe('columnValueArgs', () => {
     expect(args('uploadedBy')).toMatchObject({ uploaderIds: [], types: ['Contract'] })
     expect(args('filedOn')).toMatchObject({ recordIds: [], types: ['Contract'] })
     expect(args('createdOn')).toMatchObject({ createdOn: [], types: ['Contract'] })
+    expect(columnValueArgs('size', filtersOf('sizes=small&types=Contract'), PERSON, scope).p_args).toMatchObject({ sizes: [], types: ['Contract'] })
     // The filters as sent are left alone.
     expect(filters.types).toEqual(['Contract'])
   })
