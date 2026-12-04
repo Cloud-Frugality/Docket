@@ -63,6 +63,7 @@ describe('parseListFilters', () => {
       createdTo: '',
       sizes: [],
       custom: [],
+      find: null,
     } satisfies ListFilters)
   })
 

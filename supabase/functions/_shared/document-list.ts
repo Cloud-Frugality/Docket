@@ -4,6 +4,7 @@ import { DOCUMENT_STATUSES } from "./document-rules.ts";
 import { APPROVAL_STATES } from "./file-approval.ts";
 import { isUuid } from "./validation.ts";
 import { isFieldKey, MAX_FIELD_VALUE } from "./document-fields.ts";
+import { type FindGroup, parseFind } from "./document-find.ts";
 
 const RECORDS = ["client", "engagement"];
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -55,6 +56,8 @@ export interface ListFilters {
   sizes: string[];
   /** Answers to category fields: a file matches when its answer to each key is one of that key's values. */
   custom: CustomFilter[];
+  /** Advanced Find's conditions, on top of everything above; null for none. */
+  find: FindGroup | null;
 }
 
 export interface CustomFilter {
@@ -112,6 +115,8 @@ export function parseListFilters(params: URLSearchParams): ListFilters | { error
   if (createdFrom && createdTo && createdFrom > createdTo) return { error: "The first day comes after the last. Pick them the other way round." };
   const custom = parseCustomFilter(params.get("custom"));
   if ("error" in custom) return custom;
+  const find = parseFind(params.get("find"));
+  if (find && "error" in find) return find;
   const folderId = params.get("folderId") ?? "";
   const inFolder = isUuid(folderId);
   return {
@@ -138,6 +143,7 @@ export function parseListFilters(params: URLSearchParams): ListFilters | { error
     createdTo,
     sizes: listOf(params, "sizes").filter((b) => (SIZE_BANDS as readonly string[]).includes(b)),
     custom,
+    find,
   };
 }
 
