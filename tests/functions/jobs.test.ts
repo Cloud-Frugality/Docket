@@ -288,6 +288,11 @@ describe('workJob: a batch', () => {
         }
         if (name === 'register_for') return { data: null }
         if (name === 'file_can_edit') return { data: true }
+        // Sending for approval is one step in the database now.
+        if (name === 'submit_document') {
+          submitted.push(args.p_version)
+          return { data: true }
+        }
         throw new Error(`unexpected rpc ${name} ${JSON.stringify(args)}`)
       },
       table: (table, calls) => {
@@ -364,5 +369,50 @@ describe('workJob: a batch', () => {
     expect(submitted).toEqual([])
     expect(saves[1]).toMatchObject({ state: 'done', result: { done: 0, failed: 12 } })
     expect((saves[1].result as { failures: { error: string }[] }).failures[0].error).toBe("You don't have permission to view Documents.")
+  })
+})
+
+describe('workJob: the check of a bulk upload that is given up on', () => {
+  const ids = ['v0', 'v1', 'v2', 'v3']
+  const inspect = (over: Record<string, unknown> = {}) => ({
+    id: 'j1', kind: 'inspect_uploads', created_by: 'u1', payload: { versionIds: ids }, progress_done: 1, progress_total: 4, attempts: 2, result: {}, ...over,
+  })
+
+  it('refuses every file it had not reached, so none is left still being checked', async () => {
+    const saves: Record<string, unknown>[] = []
+    const refused: unknown[] = []
+    const history: unknown[] = []
+    const { client, removed } = fake({
+      rpc: (name) => { throw new Error(`unexpected rpc ${name}`) },
+      table: (table, calls) => {
+        // The organisation can't be read, three times in a row: nothing to do with any one file.
+        if (table === 'organisations') return { error: { message: 'database is down' } }
+        if (table === 'file_versions' && did(calls, 'update')) {
+          refused.push(did(calls, 'eq')?.[1])
+          expect(did(calls, 'update')?.[0]).toMatchObject({ inspection: 'refused' })
+          return {}
+        }
+        // v1 was checked by an earlier run; v2 and v3 still wait.
+        if (table === 'file_versions') {
+          return { data: [{ id: 'v2', file_id: 'f2', file_name: 'b.pdf', storage_path: 'c1/b.pdf', files: { engagement_id: null } },
+            { id: 'v3', file_id: 'f3', file_name: 'c.pdf', storage_path: 'e1/c.pdf', files: { engagement_id: 'e1' } }] }
+        }
+        if (table === 'document_events') {
+          history.push(did(calls, 'insert')?.[0])
+          return {}
+        }
+        if (table === 'jobs') {
+          saves.push(did(calls, 'update')?.[0] as Record<string, unknown>)
+          return { data: [{ id: 'j1' }] }
+        }
+        throw new Error(`unexpected table ${table}`)
+      },
+    })
+    // deno-lint-ignore no-explicit-any
+    await workJob(client as any, inspect() as any, LATER())
+    expect(saves).toEqual([expect.objectContaining({ state: 'failed' })])
+    expect(refused).toEqual(['v2', 'v3'])
+    expect(removed).toEqual([['client-documents', ['c1/b.pdf']], ['engagement-documents', ['e1/c.pdf']]])
+    expect(history).toHaveLength(2)
   })
 })

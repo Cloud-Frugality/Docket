@@ -1,4 +1,4 @@
-import { internalError, jsonResponse } from "../_shared/http.ts";
+import { internalError, jsonResponse, readPayload } from "../_shared/http.ts";
 import { withAuthorizedCaller } from "../_shared/serve.ts";
 import type { ServiceClient } from "../_shared/service-client.ts";
 import { isUuid } from "../_shared/validation.ts";
@@ -7,6 +7,7 @@ import {
   ARCHIVED_CLIENT,
   ARCHIVED_ENGAGEMENT,
   duplicateNameError,
+  editsEngagement,
   engagementArchiveError,
   engagementArchiveRefusal,
   engagementInputError,
@@ -19,7 +20,8 @@ import { engagementDocumentConfig, getEngagement, recordPlaceError, type RecordC
 import { selectAllRows } from "../_shared/paging.ts";
 import { handleDeleteDocument as sharedDeleteDocument, handleDocumentUploadUrl as sharedDocumentUploadUrl, handleDocumentUploadUrls as sharedDocumentUploadUrls, handleRegisterDocuments as sharedRegisterDocuments, handleDocumentUrl as sharedDocumentUrl, handleListDocuments as sharedListDocuments, handlePurgeDocument as sharedPurgeDocument, handleRegisterDocument as sharedRegisterDocument, handleRestoreDocument as sharedRestoreDocument, handleUpdateDocument as sharedUpdateDocument } from "../_shared/document-handlers.ts";
 import { callerLevel, callerTeams, LEVEL_OWN, requirePermission, type AccessAction } from "../_shared/permissions.ts";
-import { BULK_ACTIONS, RATE_LIMIT_RESPONSE, takeBulkToken, takeDownloadToken, takeRateLimitToken } from "../_shared/rate-limit.ts";
+import { BULK_ACTIONS, DOWNLOADS_AN_HOUR, RATE_LIMIT_RESPONSE, takeBulkToken, takeDownloadToken, takeRateLimitToken } from "../_shared/rate-limit.ts";
+import { downloadCeilingReached } from "../_shared/admin-events.ts";
 import { isLiveEntityOf } from "../_shared/legal-entities.ts";
 import { isOffered } from "../_shared/list-links.ts";
 import { applyFolderTemplate } from "../_shared/folder-template-apply.ts";
@@ -145,11 +147,6 @@ async function handleListEngagements(ctx: RecordContext, request: Request, url: 
     return internalError(request, error);
   }
 
-  const userIds = new Set<string>();
-  for (const e of engagements) {
-    if (typeof e.created_by === "string" && e.created_by) userIds.add(e.created_by);
-  }
-  const displayNameById = await buildDisplayNameMap(serviceClient, userIds);
   const str = (value: unknown) => (typeof value === "string" ? value : "");
 
   return jsonResponse({
@@ -177,9 +174,6 @@ async function handleListEngagements(ctx: RecordContext, request: Request, url: 
       // Answers to the engagement form's own fields, by field key.
       custom: e.custom && typeof e.custom === "object" ? e.custom : {},
       createdAtUtc: str(e.created_at),
-      createdByDisplayName: typeof e.created_by === "string"
-        ? (displayNameById.get(e.created_by) ?? "Unknown")
-        : "Unknown",
     })),
   }, request);
 }
@@ -411,7 +405,8 @@ async function handleDeleteEngagement(
 /**
  * POST { engagementId, archived }: archive an engagement, or bring it back.
  * An archived one leaves every list; its files, their holds and retention
- * stay as they are. For whoever may change it, and its team's admins.
+ * stay as they are. For whoever may change it (Can edit and Engagements
+ * write), and its team's admins and global admins, who need only read it.
  */
 async function handleSetEngagementArchived(
   ctx: RecordContext,
@@ -433,9 +428,10 @@ async function handleSetEngagementArchived(
   if (unseen || !place) return jsonResponse({ error: unseen?.error ?? "Engagement not found." }, request, unseen?.status ?? 404);
   const existing = await getEngagement(ctx.serviceClient, engagementId);
   if ("error" in existing) return jsonResponse({ error: existing.error }, request, existing.statusCode);
+  const writeLevel = await callerLevel(ctx.serviceClient, ctx.callerId, "Engagements", "write");
   const refusal = engagementArchiveRefusal(ctx.teams, {
     teamId: existing.teamId,
-    canEdit: place.canEdit,
+    canEdit: editsEngagement(place.canEdit, writeLevel, ctx.teams.teamIds.includes(existing.teamId)),
     archived: existing.isArchived,
     clientArchived: existing.clientArchived,
   }, archive);
@@ -506,9 +502,9 @@ async function handleArchivedEngagements(ctx: RecordContext, request: Request, u
         // Null for one archived before this was kept.
         archivedByDisplayName: typeof e.archived_by === "string" ? (names.get(e.archived_by) ?? "Unknown") : null,
         // Bringing it back is set_archived.
-        canRestore: writeLevel > 0 && engagementArchiveRefusal(ctx.teams, {
+        canRestore: engagementArchiveRefusal(ctx.teams, {
           teamId,
-          canEdit: canEdit.has(String(e.id)),
+          canEdit: editsEngagement(canEdit.has(String(e.id)), writeLevel, ctx.teams.teamIds.includes(teamId)),
           archived: true,
           clientArchived,
         }, false) === null,
@@ -525,7 +521,9 @@ const MUTATIONS: Record<string, { permission: AccessAction; run: MutationRun }> 
   create: { permission: "write", run: handleCreateEngagement },
   update: { permission: "write", run: handleUpdateEngagement },
   delete: { permission: "delete", run: handleDeleteEngagement },
-  set_archived: { permission: "write", run: handleSetEngagementArchived },
+  // Read, not write: a team admin archives and restores their team's without
+  // Engagements write. The handler holds everyone else to write.
+  set_archived: { permission: "read", run: handleSetEngagementArchived },
   // Two-step signed-URL upload.
   document_upload_url: {
     permission: "write",
@@ -606,7 +604,7 @@ Deno.serve((request) =>
       return sharedListDocuments(ctx, engagementDocumentConfig(ctx), request, url.searchParams.get("engagementId") ?? "");
     }
     if (action === "document_url") {
-      if (!(await takeDownloadToken(ctx.serviceClient, ctx.callerId))) {
+      if (!(await takeDownloadToken(ctx.serviceClient, ctx.callerId, downloadCeilingReached(ctx.serviceClient, ctx.callerId, DOWNLOADS_AN_HOUR)))) {
         return jsonResponse({ error: RATE_LIMIT_RESPONSE.error }, request, RATE_LIMIT_RESPONSE.status);
       }
       return sharedDocumentUrl(ctx, engagementDocumentConfig(ctx), request, url.searchParams.get("documentId") ?? "");
@@ -617,12 +615,7 @@ Deno.serve((request) =>
   }
 
   // Mutations
-  let payload: Record<string, unknown> = {};
-  try {
-    payload = await request.json();
-  } catch {
-    payload = {};
-  }
+  const payload = await readPayload(request);
 
   const action = typeof payload.action === "string" ? payload.action.trim().toLowerCase() : "";
   // One rate-limit token per mutating request; a bulk upload takes its from a bucket of its own.

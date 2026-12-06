@@ -44,7 +44,21 @@ describe('the read buckets', () => {
   it('gives download links their own generous bucket per person', async () => {
     const calls: unknown[] = []
     expect(await takeDownloadToken(stubClient({ data: true }, calls), 'u1')).toBe(true)
-    expect(calls).toEqual([['rate_limit_take', { p_key: 'download:u1', p_capacity: 300, p_refill_per_sec: 5 }]])
+    expect(calls).toEqual([
+      ['rate_limit_take', { p_key: 'download:u1', p_capacity: 300, p_refill_per_sec: 5 }],
+      ['rate_limit_take', { p_key: 'download-hour:u1', p_capacity: 1000, p_refill_per_sec: 1000 / 3600 }],
+    ])
+  })
+
+  it('stops downloads at the hourly ceiling, and says so once an hour', async () => {
+    // The burst bucket grants; the hourly one refuses; the flag bucket grants the first time only.
+    const grants: Record<string, boolean[]> = { 'download:u1': [true, true], 'download-hour:u1': [false, false], 'download-flag:u1': [true, false] }
+    const client = { rpc: (_: string, args: Record<string, unknown>) => Promise.resolve({ data: grants[args.p_key as string].shift(), error: null }) }
+    let said = 0
+    const say = () => { said++; return Promise.resolve() }
+    expect(await takeDownloadToken(client, 'u1', say)).toBe(false)
+    expect(await takeDownloadToken(client, 'u1', say)).toBe(false)
+    expect(said).toBe(1)
   })
 
   it('gives the heavy reads another, apart from downloads and from changes', async () => {

@@ -1,4 +1,4 @@
-import { internalError, jsonResponse } from "../_shared/http.ts";
+import { internalError, jsonResponse, readPayload } from "../_shared/http.ts";
 import { withAuthorizedCaller } from "../_shared/serve.ts";
 import type { ServiceClient } from "../_shared/service-client.ts";
 import {
@@ -52,7 +52,8 @@ interface PermissionInput {
 
 // Clamp any input to a valid access level (0 None, 1 Own, 2 All).
 function level(value: unknown): number {
-  const n = typeof value === "number" ? Math.trunc(value) : Number(value);
+  // Whole, whatever it came as: "1.5" would be refused by the column.
+  const n = Math.trunc(Number(value));
   return Number.isFinite(n) && n >= 0 && n <= 2 ? n : 0;
 }
 
@@ -89,6 +90,8 @@ function normalizePermissions(raw: unknown): Array<{
 function grantsAdministration(rows: Array<{ entity: string; write_level: number }>): boolean {
   return rows.some((r) => r.entity === MANAGE_ENTITY && r.write_level > 0);
 }
+
+const NO_ROLE = "Access role not found.";
 
 const LAST_ADMIN_ROLE_ERROR =
   "This role is what makes the last administrator an administrator. Give somebody else Access Roles write through another role first, or there will be nobody left who can restore access.";
@@ -189,11 +192,16 @@ Deno.serve((request) =>
     return jsonResponse({ permissions, landingPath }, request);
   }
 
-  // Everything here administers roles, so gate the whole function on write for
-  // Users & Access Roles.
-  const manage = await requirePermission(serviceClient, callerId, MANAGE_ENTITY, "write");
+  // Everything else here is the roles themselves: reading them needs read on
+  // Users & Access Roles, changing them write.
+  const reading = request.method === "GET";
+  const manage = await requirePermission(serviceClient, callerId, MANAGE_ENTITY, reading ? "read" : "write");
   if (!manage.ok) {
-    return jsonResponse({ error: "You don't have permission to manage access roles." }, request, manage.status);
+    return jsonResponse(
+      { error: reading ? "You don't have permission to see access roles." : "You don't have permission to manage access roles." },
+      request,
+      manage.status,
+    );
   }
 
   // Reads
@@ -255,12 +263,7 @@ Deno.serve((request) =>
   }
 
   // Mutations
-  let payload: Record<string, unknown> = {};
-  try {
-    payload = await request.json();
-  } catch {
-    payload = {};
-  }
+  const payload = await readPayload(request);
   const action = typeof payload.action === "string" ? payload.action.trim().toLowerCase() : "";
 
   // User management (invite, edit, roles, disable, delete, MFA reset) is in
@@ -274,31 +277,29 @@ Deno.serve((request) =>
     const enabled = payload.enabled !== false; // default enabled
     const permRows = normalizePermissions(payload.permissions);
     const landingPath = resolveLandingPath(payload.landingPath, permRows);
-    const { data: created, error } = await serviceClient
-      .from("access_roles")
-      .insert({ name, enabled, landing_path: landingPath, created_by: callerId })
-      .select("id")
-      .single();
+    // The role and its permissions in one transaction, so a role is never left granting nothing.
+    const { data: id, error } = await serviceClient.rpc("save_access_role", {
+      p_role_id: null,
+      p_name: name,
+      p_enabled: enabled,
+      p_landing_path: landingPath,
+      p_rows: permRows,
+      p_actor: callerId,
+    });
     if (error) {
       if ((error as { code?: string }).code === "23505") {
         return jsonResponse({ error: "A role with that name already exists." }, request, 409);
       }
       return internalError(request, error, "access role insert");
     }
-
-    const rows = permRows.map((r) => ({ role_id: created!.id, ...r }));
-    if (rows.length > 0) {
-      const { error: permErr } = await serviceClient.from("access_role_permissions").insert(rows);
-      if (permErr) return internalError(request, permErr, "access role permissions insert");
-    }
     await logAdminEvent(serviceClient, {
       actor: callerId,
       action: "role_created",
       targetKind: "role",
-      targetId: created!.id,
+      targetId: id,
       detail: { name, enabled, permissions: levelsByEntity(permRows) },
     });
-    return jsonResponse({ message: "Access role created.", id: created!.id }, request);
+    return jsonResponse({ message: "Access role created.", id }, request);
   };
 
   const updateRole = async (): Promise<Response> => {
@@ -307,8 +308,9 @@ Deno.serve((request) =>
 
     // The built-in Administrator can't be edited, only assigned.
     const { data: existing, error: readErr } = await serviceClient
-      .from("access_roles").select("is_system, name, enabled").eq("id", id).single();
+      .from("access_roles").select("is_system, name, enabled").eq("id", id).maybeSingle();
     if (readErr) return internalError(request, readErr, "access role read");
+    if (!existing) return jsonResponse({ error: NO_ROLE }, request, 404);
     if (existing?.is_system) return jsonResponse({ error: "The built-in Administrator role can't be changed." }, request, 400);
 
     const name = typeof payload.name === "string" ? payload.name.trim() : "";
@@ -325,21 +327,23 @@ Deno.serve((request) =>
     if (losesAdministration && (await roleIsLastAdministration(serviceClient, id))) {
       return jsonResponse({ error: LAST_ADMIN_ROLE_ERROR }, request, 400);
     }
-    const { error } = await serviceClient
-      .from("access_roles")
-      .update({ name, enabled, landing_path: landingPath, updated_at: new Date().toISOString(), updated_by: callerId })
-      .eq("id", id);
+    // The role and its whole matrix in one transaction: saved apart, a failure
+    // between them could leave the role granting nothing, locking out everyone who held it.
+    const { data: saved, error } = await serviceClient.rpc("save_access_role", {
+      p_role_id: id,
+      p_name: name,
+      p_enabled: enabled,
+      p_landing_path: landingPath,
+      p_rows: permRows,
+      p_actor: callerId,
+    });
     if (error) {
       if ((error as { code?: string }).code === "23505") {
         return jsonResponse({ error: "A role with that name already exists." }, request, 409);
       }
       return internalError(request, error, "access role update");
     }
-
-    // Replace the matrix in one transaction: a separate delete and insert could
-    // leave the role granting nothing, locking out everyone who held it.
-    const { error: permErr } = await serviceClient.rpc("replace_role_permissions", { p_role_id: id, p_rows: permRows });
-    if (permErr) return internalError(request, permErr, "access role permissions replace");
+    if (!saved) return jsonResponse({ error: NO_ROLE }, request, 404);
     await logAdminEvent(serviceClient, {
       actor: callerId,
       action: "role_updated",
@@ -360,8 +364,9 @@ Deno.serve((request) =>
     const id = typeof payload.id === "string" ? payload.id : "";
     if (!isUuid(id)) return jsonResponse({ error: "A valid role id is required." }, request, 400);
     const { data: existing, error: readErr } = await serviceClient
-      .from("access_roles").select("is_system").eq("id", id).single();
+      .from("access_roles").select("is_system").eq("id", id).maybeSingle();
     if (readErr) return internalError(request, readErr, "access role read");
+    if (!existing) return jsonResponse({ error: NO_ROLE }, request, 404);
     if (existing?.is_system) return jsonResponse({ error: "The built-in Administrator role can't be disabled." }, request, 400);
     const enabling = payload.enabled === true;
     // Switching off the last role that grants administration.
@@ -382,8 +387,9 @@ Deno.serve((request) =>
     const id = typeof payload.id === "string" ? payload.id : "";
     if (!isUuid(id)) return jsonResponse({ error: "A valid role id is required." }, request, 400);
     const { data: existing, error: readErr } = await serviceClient
-      .from("access_roles").select("is_system, name").eq("id", id).single();
+      .from("access_roles").select("is_system, name").eq("id", id).maybeSingle();
     if (readErr) return internalError(request, readErr, "access role read");
+    if (!existing) return jsonResponse({ error: NO_ROLE }, request, 404);
     if (existing?.is_system) return jsonResponse({ error: "The built-in Administrator role can't be deleted." }, request, 400);
     const before = await rolePermissionRows(serviceClient, id);
     // Deleting the last role that grants administration takes every holder's

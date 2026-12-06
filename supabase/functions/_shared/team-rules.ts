@@ -45,9 +45,11 @@ export function normalizeMembers(raw: unknown): { rows: MemberRow[] } | { error:
     if (typeof role !== "string" || !(TEAM_ROLES as readonly string[]).includes(role)) {
       return { error: `A team role must be one of: ${TEAM_ROLES.join(", ")}.` };
     }
-    if (seen.has(personId)) return { error: "A person is listed twice." };
-    seen.add(personId);
-    rows.push({ user_id: personId, role: role as TeamRole });
+    // Lower case, as ids come from the database, so one person in two spellings is still one.
+    const id = personId.toLowerCase();
+    if (seen.has(id)) return { error: "A person is listed twice." };
+    seen.add(id);
+    rows.push({ user_id: id, role: role as TeamRole });
   }
   return { rows };
 }
@@ -57,7 +59,7 @@ export function normalizeTeamIds(raw: unknown): { ids: string[] } | { error: str
   if (raw === undefined) return { ids: [] };
   if (!Array.isArray(raw)) return { error: "Teams must be a list." };
   if (raw.some((id) => typeof id !== "string" || !UUID_RE.test(id))) return { error: "Every team needs a valid id." };
-  const ids = [...new Set(raw as string[])];
+  const ids = [...new Set((raw as string[]).map((id) => id.toLowerCase()))];
   if (ids.length > 100) return { error: "That is too many teams at once." };
   return { ids };
 }

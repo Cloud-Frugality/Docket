@@ -5,6 +5,7 @@ import { DOCUMENT_STATUSES } from "./document-rules.ts";
 import { APPROVAL_STATES } from "./file-approval.ts";
 import { isUuid } from "./validation.ts";
 import { isFieldKey, MAX_FIELD_VALUE } from "./document-fields.ts";
+import { UPLOAD_FILE_TYPES } from "./upload-rules.ts";
 
 /** The most conditions one search holds, groups' included, and the most groups. */
 export const MAX_FIND_CONDITIONS = 25;
@@ -43,6 +44,8 @@ const FIELDS: Record<string, FieldRule> = {
   status: { kind: "choice", values: DOCUMENT_STATUSES },
   approval: { kind: "choice", values: APPROVAL_STATES },
   size: { kind: "choice", values: ["small", "medium", "large"] },
+  // PDF, Word and the rest, as uploads name the kinds; "other" is anything else (private.file_kind).
+  fileType: { kind: "choice", values: [...UPLOAD_FILE_TYPES.map((t) => t.key as string), "other"] },
   uploadedBy: { kind: "choice", values: isUuid },
   keeping: { kind: "choice", values: ["held", "retained", "due"] },
   window: { kind: "choice", values: ["in_force", "expiring", "expired"] },
@@ -120,6 +123,27 @@ function condition(raw: Record<string, unknown>): FindCondition | string {
   const ok = typeof check === "function" ? check : (v: string) => (check ?? []).includes(v);
   if (rule.kind === "choice" && !values.every(ok)) return `find names a value ${field} doesn't have.`;
   return { field, op, values };
+}
+
+/** Whether a search asks for the files that are due for disposal, which is for those who decide it. */
+export function findsDue(find: FindGroup | null): boolean {
+  return !!find && find.items.some((item) => ("items" in item ? findsDue(item) : item.field === "keeping" && item.values.includes("due")));
+}
+
+/**
+ * Created "in the last N days" as the day it counts from, worked out from the reader's own today. The database
+ * counts from the organisation's today, which is right for retention and wrong for someone a day ahead or behind.
+ */
+export function lastFromDay(find: FindGroup | null, today: string): FindGroup | null {
+  if (!find) return null;
+  const from = (days: number) => new Date(Date.parse(`${today}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10);
+  return {
+    match: find.match,
+    items: find.items.map((item) => {
+      if ("items" in item) return lastFromDay(item, today) as FindGroup;
+      return item.field === "created" && item.op === "last" ? { field: item.field, op: "after", values: [from(Number(item.values[0]))] } : item;
+    }),
+  };
 }
 
 /** `find` as sent: JSON, or nothing. A group with nothing in it is left out. */

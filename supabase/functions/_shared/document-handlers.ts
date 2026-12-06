@@ -411,6 +411,8 @@ export async function handleDocumentUploadUrl(
   if (denied) return jsonResponse({ error: denied.error }, request, denied.status);
 
   const path = documentStoragePath(entityId, crypto.randomUUID(), fileName);
+  const held = await grantUploads(ctx, [path]);
+  if (held) return jsonResponse({ error: held }, request, held === TOO_MANY_UPLOADS ? 409 : 500);
   const { data: signed, error: signError } = await ctx.serviceClient
     .storage
     .from(cfg.bucket)
@@ -423,11 +425,62 @@ export async function handleDocumentUploadUrl(
   return jsonResponse({ path, token: signed.token }, request);
 }
 
-/** What a bulk filing reads once for all its files: the upload rules and the
- *  record's categories. It has also asked whether the caller may add to the record. */
+/** How many upload addresses one person may hold that have not been filed yet. */
+export const MAX_UPLOADS_WAITING = 300;
+const TOO_MANY_UPLOADS = "You have too many uploads that were never finished. Try again tomorrow, or ask an administrator.";
+
+/**
+ * Notes the upload addresses about to be handed to the caller, so only they
+ * can file what is sent to them, and so one person can't collect addresses
+ * without end. Gives back why not, or null when they are noted.
+ */
+async function grantUploads(ctx: DocumentHandlerContext, paths: string[]): Promise<string | null> {
+  if (paths.length === 0) return null;
+  const { data, error } = await ctx.serviceClient.rpc("grant_uploads", { p_owner: ctx.callerId, p_paths: paths, p_cap: MAX_UPLOADS_WAITING });
+  if (error) {
+    console.error("grant uploads:", error.message ?? error);
+    return "An unexpected error occurred. Please try again.";
+  }
+  return data === true ? null : TOO_MANY_UPLOADS;
+}
+
+/** Which of these upload addresses were given to the caller and are still to be filed. Nothing is taken. */
+async function heldUploads(ctx: DocumentHandlerContext, paths: string[]): Promise<Set<string>> {
+  if (paths.length === 0) return new Set();
+  const { data, error } = await ctx.serviceClient.from("upload_grants").select("path").eq("owner", ctx.callerId).in("path", paths);
+  if (error) throw error;
+  return new Set((data ?? []).map((row: { path: unknown }) => String(row.path)));
+}
+
+/**
+ * Throws away an upload that is not going to be filed: its address is taken
+ * first, and only whoever takes it removes what was sent there, so the same
+ * request sent twice can't delete a file the other one just filed.
+ */
+async function dropUpload(ctx: DocumentHandlerContext, bucket: string, path: string): Promise<void> {
+  try {
+    if ((await claimUploads(ctx, [path])).has(path)) await ctx.serviceClient.storage.from(bucket).remove([path]);
+  } catch (error) {
+    // Left behind, it is cleared by the nightly sweep.
+    console.error("drop upload:", (error as { message?: string }).message ?? error);
+  }
+}
+
+/** Takes the caller's own upload addresses out of the note, giving back the ones that were theirs. Each is good once. */
+async function claimUploads(ctx: DocumentHandlerContext, paths: string[]): Promise<Set<string>> {
+  if (paths.length === 0) return new Set();
+  const { data, error } = await ctx.serviceClient.from("upload_grants").delete().eq("owner", ctx.callerId).in("path", paths).select("path");
+  if (error) throw error;
+  return new Set((data ?? []).map((row: { path: unknown }) => String(row.path)));
+}
+
+/** What a bulk filing reads once for all its files: the upload rules, the
+ *  record's categories and which of the uploads were the caller's to file. It
+ *  has also asked whether the caller may add to the record. */
 interface BulkFiling {
   rules: UploadRules & { checksOff: string[] };
   allowed: AllowedTypes;
+  granted: Set<string>;
 }
 
 /** POST { entityId, path, fileName, contentType, sizeBytes, metadata,
@@ -467,20 +520,21 @@ export async function handleRegisterDocument(
   const invalid = validateDocument({ fileName, contentType, sizeBytes: claimedSize }, rules);
   if (invalid) return jsonResponse({ error: invalid }, request, 400);
 
-  // No details sent: file it as Other / Final so older callers still upload.
-  const metadata = payload.metadata === undefined
-    ? { ok: true as const, value: legacyMetadata() }
-    : parseDocumentMetadata(
-      bulk?.allowed ?? await allowedDocumentTypes(serviceClient, cfg.record, entityId),
-      payload.metadata && typeof payload.metadata === "object" ? payload.metadata as Record<string, unknown> : {},
-    );
-  if (!metadata.ok) return jsonResponse({ error: metadata.error }, request, 400);
-
   // A bulk filing has asked this once already, for the record all its files go to.
   if (!bulk) {
     const denied = await cfg.checkAccess(entityId, "write");
     if (denied) return jsonResponse({ error: denied.error }, request, denied.status);
   }
+
+  // Only the person the upload address was given to may file what was sent to it. It is taken just
+  // before the file is filed, so a request refused for something that can be put right can be sent again.
+  let granted: Set<string>;
+  try {
+    granted = bulk?.granted ?? await heldUploads(ctx, [path]);
+  } catch (grantError) {
+    return internalError(request, grantError, "read upload grant");
+  }
+  if (!granted.has(path)) return jsonResponse({ error: "That upload does not belong to this record." }, request, 400);
 
   // A path that is already a file's is that file, not a new upload. Refused here,
   // before any of the clean-ups below could delete what it holds.
@@ -514,6 +568,8 @@ export async function handleRegisterDocument(
   let family: { familyId: string; version: number } | null = null;
   // The caller has this file checked out, so their new version checks it back in.
   let heldOut = false;
+  // The category the replaced file has, which its new version may keep even if it has since been switched off.
+  let keep: string | null = null;
   if (versionOf) {
     const { doc: source, error: sourceError } = await readDocument(ctx, cfg, versionOf);
     if (sourceError) return internalError(request, sourceError, `read ${cfg.entityLabel} document`);
@@ -538,6 +594,7 @@ export async function handleRegisterDocument(
     }
     // A new version sits where its family does (the database holds to that too).
     folderId = typeof source.folder_id === "string" ? source.folder_id : null;
+    keep = typeof source.document_type === "string" ? source.document_type : null;
     const { data: top, error: topError } = await serviceClient
       .from(cfg.table)
       .select("version")
@@ -549,12 +606,26 @@ export async function handleRegisterDocument(
     family = { familyId: source.family_id, version: Number(top?.version ?? source.version) + 1 };
   }
 
+  // No details sent: Other and Final, checked like any others, so a record that doesn't offer Other or a
+  // category with a required field is not got round by leaving them out.
+  let metadata;
+  try {
+    const allowed = keep !== null || !bulk ? await allowedDocumentTypes(serviceClient, cfg.record, entityId, keep) : bulk.allowed;
+    const sent = payload.metadata === undefined
+      ? { documentType: legacyMetadata().documentType, status: legacyMetadata().status }
+      : payload.metadata && typeof payload.metadata === "object" ? payload.metadata as Record<string, unknown> : {};
+    metadata = parseDocumentMetadata(allowed, sent);
+  } catch (typesError) {
+    return internalError(request, typesError, "read document categories");
+  }
+  if (!metadata.ok) return jsonResponse({ error: metadata.error }, request, 400);
+
   // A new file needs a name nothing else here has; a new version keeps its family's place.
   if (!family && cfg.record !== "feature_request") {
     try {
       if (await fileNameTaken(serviceClient, cfg, entityId, folderId, fileName, null)) {
         // The upload has landed already; it isn't kept.
-        await serviceClient.storage.from(cfg.bucket).remove([path]);
+        await dropUpload(ctx, cfg.bucket, path);
         return jsonResponse({ error: SAME_FILE_NAME }, request, 409);
       }
     } catch (nameError) {
@@ -582,7 +653,7 @@ export async function handleRegisterDocument(
     if (readError || !stored) return internalError(request, readError, `read ${cfg.entityLabel} document`);
     const refusal = await inspectFile(new Uint8Array(await stored.arrayBuffer()), fileName, rules.checksOff);
     if (refusal) {
-      await serviceClient.storage.from(cfg.bucket).remove([path]);
+      await dropUpload(ctx, cfg.bucket, path);
       console.warn("upload refused on inspection", cfg.record, entityId, callerId, refusal);
       return jsonResponse({ error: refusal }, request, 400);
     }
@@ -593,6 +664,13 @@ export async function handleRegisterDocument(
       (object as { metadata?: { size?: unknown; contentLength?: unknown } }).metadata?.contentLength ??
       claimedSize,
   );
+
+  // Now the address is used up: whoever takes it files the upload, and nobody files it twice.
+  try {
+    if (!(await claimUploads(ctx, [path])).has(path)) return jsonResponse({ error: "That upload does not belong to this record." }, request, 400);
+  } catch (grantError) {
+    return internalError(request, grantError, "take upload grant");
+  }
 
   const m = metadata.value;
   const version = {
@@ -685,12 +763,18 @@ export async function handleDocumentUploadUrls(
   if (denied) return jsonResponse({ error: denied.error }, request, denied.status);
   const rules = await uploadRules(ctx.serviceClient);
 
-  const uploads = await Promise.all(files.map(async (file) => {
+  // Every file's path is settled first, so the addresses are noted in one go before any is made.
+  const planned = files.map((file) => {
     const fileName = typeof file.fileName === "string" ? file.fileName.trim() : "";
     const contentType = typeof file.contentType === "string" ? file.contentType.trim() : "";
     const invalid = validateDocument({ fileName, contentType, sizeBytes: Number(file.sizeBytes ?? 0) }, rules);
+    return { fileName, invalid, path: invalid ? "" : documentStoragePath(entityId, crypto.randomUUID(), fileName) };
+  });
+  const held = await grantUploads(ctx, planned.filter((p) => !p.invalid).map((p) => p.path));
+  if (held) return jsonResponse({ error: held }, request, held === TOO_MANY_UPLOADS ? 409 : 500);
+
+  const uploads = await Promise.all(planned.map(async ({ fileName, invalid, path }) => {
     if (invalid) return { fileName, ok: false as const, error: invalid };
-    const path = documentStoragePath(entityId, crypto.randomUUID(), fileName);
     const { data: signed, error } = await ctx.serviceClient.storage.from(cfg.bucket).createSignedUploadUrl(path);
     if (error || !signed?.token) {
       console.error(`sign ${cfg.entityLabel} document upload:`, error?.message ?? error);
@@ -722,10 +806,22 @@ export async function handleRegisterDocuments(
   if (files instanceof Response) return files;
   const denied = await cfg.checkAccess(entityId, "write");
   if (denied) return jsonResponse({ error: denied.error }, request, denied.status);
-  const bulk: BulkFiling = {
-    rules: await uploadRules(serviceClient),
-    allowed: await allowedDocumentTypes(serviceClient, cfg.record, entityId),
-  };
+  let granted: Set<string>;
+  try {
+    granted = await heldUploads(ctx, files.map((file) => (typeof file.path === "string" ? file.path.trim() : "")).filter((p) => p !== ""));
+  } catch (grantError) {
+    return internalError(request, grantError, "read upload grants");
+  }
+  let bulk: BulkFiling;
+  try {
+    bulk = {
+      rules: await uploadRules(serviceClient),
+      allowed: await allowedDocumentTypes(serviceClient, cfg.record, entityId),
+      granted,
+    };
+  } catch (rulesError) {
+    return internalError(request, rulesError, "read upload rules");
+  }
 
   const results: ({ path: string; ok: true; id: string } | { path: string; ok: false; error: string })[] = [];
   // One at a time, so two files of one name can't both pass the name check.

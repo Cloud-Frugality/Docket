@@ -96,14 +96,23 @@ function zoneParts(at: Date, timeZone: string): { y: number; m: number; d: numbe
  * zone once that hour has come, else yesterday's. Each summary covers the day up to this moment.
  */
 export function dailyCut(now: Date, timeZone: string, hour = DAILY_HOUR): Date {
+  let zoneName = timeZone;
   let zone: ReturnType<typeof zoneParts>;
   try {
-    zone = zoneParts(now, timeZone);
+    zone = zoneParts(now, zoneName);
   } catch {
-    zone = zoneParts(now, "UTC");
+    zoneName = "UTC";
+    zone = zoneParts(now, zoneName);
   }
-  const today = Date.UTC(zone.y, zone.m - 1, zone.d, hour) - zone.offsetMs;
-  return new Date(today <= now.getTime() ? today : today - 24 * 60 * 60 * 1000);
+  // The hour on a day counted from today, by the zone's clock on that day: when the clocks change, the
+  // day before is not 24 hours back. Asked twice, as the first answer can sit on the other side of the change.
+  const hourOn = (daysOn: number) => {
+    const wall = Date.UTC(zone.y, zone.m - 1, zone.d + daysOn, hour);
+    const first = wall - zoneParts(new Date(wall), zoneName).offsetMs;
+    return wall - zoneParts(new Date(first), zoneName).offsetMs;
+  };
+  const today = hourOn(0);
+  return new Date(today <= now.getTime() ? today : hourOn(-1));
 }
 
 /** One change a person is told about, as alert_digest gives it. */

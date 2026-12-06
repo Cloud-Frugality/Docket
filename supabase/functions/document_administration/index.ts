@@ -1,12 +1,14 @@
 import { withAuthorizedCaller } from "../_shared/serve.ts";
 import type { ServiceClient } from "../_shared/service-client.ts";
 import { internalError, jsonResponse } from "../_shared/http.ts";
+import { MAX_CHANGE_LINES, parseSince, summariseChanges } from "../_shared/sync-changes.ts";
 import { callerLevel, callerTeams, LEVEL_ALL, LEVEL_OWN, requirePermission, type CallerTeams } from "../_shared/permissions.ts";
-import { RATE_LIMIT_RESPONSE, takeDownloadToken, takeHeavyReadToken, takeRateLimitToken } from "../_shared/rate-limit.ts";
+import { DOWNLOADS_AN_HOUR, RATE_LIMIT_RESPONSE, takeDownloadToken, takeHeavyReadToken, takeRateLimitToken } from "../_shared/rate-limit.ts";
+import { downloadCeilingReached } from "../_shared/admin-events.ts";
 import { isUuid } from "../_shared/validation.ts";
 import { isPastTheEnd, selectAllRows } from "../_shared/paging.ts";
 import { buildDisplayNameMap } from "../_shared/display-names.ts";
-import { appToday } from "../_shared/app-date.ts";
+import { appToday, isTimeZone } from "../_shared/app-date.ts";
 import { loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { readCheckout, updateDocumentMetadata } from "../_shared/document-handlers.ts";
 import { checkInRefusal, checkoutCutoff, checkoutMarks, checkOutRefusal, liveCheckout, parseCheckoutNote } from "../_shared/document-checkout.ts";
@@ -23,7 +25,8 @@ import {
   type ListScope,
 } from "../_shared/document-list.ts";
 import { binScope, inspectionRefusal, peopleOptions } from "../_shared/document-rules.ts";
-import { MAX_JOB_BATCH_ITEMS, mayManageJob } from "../_shared/jobs.ts";
+import { findsDue, lastFromDay } from "../_shared/document-find.ts";
+import { cancelRefusal, MAX_JOB_BATCH_ITEMS, mayManageJob } from "../_shared/jobs.ts";
 import { cancelJob, listJobs, queueJob, readJob } from "../_shared/job-store.ts";
 import {
   APPROVAL_DECISIONS,
@@ -83,6 +86,7 @@ import {
   handleMoveDocument,
   handleRenameDocument,
   handleSubmit,
+  isRegister,
   moverOf,
   namedFile,
   namedFolder,
@@ -112,6 +116,10 @@ import {
 
 
 const MAX_PAGE = 200;
+// Further than any list goes, and still a number the database takes.
+const MAX_OFFSET = 1_000_000_000;
+// What the database says when a value is not of the kind asked for: a cursor made for another sort, or made up.
+const BAD_VALUE = ["22P02", "22007", "22008", "22003"];
 const DASHBOARD_ROWS = 8;
 // The most waiting files one read looks through for the ones that wait on the caller.
 const MAX_WAITING = 500;
@@ -133,9 +141,18 @@ interface Reader {
   teamId: string | null;
 }
 
-/** Who is asking, as the SQL lists take it. */
-function scopeOf(reader: Reader, removed: boolean, timeZone: string): ListScope {
-  return { removed, own: !removed && reader.own, uploader: removed ? reader.uploader : null, teamId: reader.teamId, timeZone, today: appToday(new Date(), timeZone) };
+/**
+ * Who is asking, as the SQL lists take it. `timeZone` is the organisation's, which settles today for retention and
+ * dates in force; `readerZone` is the reader's own where their PC sent one, and settles which day a file was made on.
+ */
+function scopeOf(reader: Reader, removed: boolean, timeZone: string, readerZone: string = timeZone): ListScope {
+  return { removed, own: !removed && reader.own, uploader: removed ? reader.uploader : null, teamId: reader.teamId, timeZone: readerZone, today: appToday(new Date(), timeZone) };
+}
+
+/** The reader's time zone as sent (`timeZone`), or the organisation's when none or not one. */
+function readerZoneOf(params: URLSearchParams, timeZone: string): string {
+  const sent = (params.get("timeZone") ?? "").trim();
+  return isTimeZone(sent) ? sent : timeZone;
 }
 
 // deno-lint-ignore no-explicit-any
@@ -273,14 +290,14 @@ async function standingOn(serviceClient: ServiceClient, callerId: string, row: R
 
 async function handleList(reader: Reader, request: Request, params: URLSearchParams, removed = false) {
   const { serviceClient } = reader;
-  const offset = Math.max(0, Number.parseInt(params.get("offset") ?? "0", 10) || 0);
+  const offset = Math.min(MAX_OFFSET, Math.max(0, Number.parseInt(params.get("offset") ?? "0", 10) || 0));
   const limit = Math.min(MAX_PAGE, Math.max(1, Number.parseInt(params.get("limit") ?? "24", 10) || 24));
   const cursor = (params.get("cursor") ?? "").trim();
   if (cursor.length > 1000) return jsonResponse({ error: "Invalid cursor." }, request, 400);
   const filters = parseListFilters(params);
   if ("error" in filters) return jsonResponse({ error: filters.error }, request, 400);
   // What is due for disposal is for those who decide it.
-  if (filters.due && (await callerLevel(serviceClient, reader.callerId, ENTITY, "delete")) < LEVEL_ALL) {
+  if ((filters.due || findsDue(filters.find)) && (await callerLevel(serviceClient, reader.callerId, ENTITY, "delete")) < LEVEL_ALL) {
     return jsonResponse({ error: "Only someone who can manage documents can review what is due for disposal." }, request, 403);
   }
   const sort = parseSort(params, removed);
@@ -293,10 +310,13 @@ async function handleList(reader: Reader, request: Request, params: URLSearchPar
   const { timeZone, foldersEnabled } = await loadOrgLocale(serviceClient);
   // With folders switched off every file sits on its record.
   if (!foldersEnabled) Object.assign(filters, { folderId: null, under: false, direct: false });
+  // Days a file was made on are the reader's own.
+  const readerZone = readerZoneOf(params, timeZone);
+  filters.find = lastFromDay(filters.find, appToday(new Date(), readerZone));
   // The usual order is newest first (the bin's newest removed); the id settles ties.
   const { data: page, error } = await serviceClient.rpc("list_documents", {
     p_user: reader.callerId,
-    p_args: listArgs(filters, scopeOf(reader, removed, timeZone)),
+    p_args: listArgs(filters, scopeOf(reader, removed, timeZone, readerZone)),
     p_sort: sort?.column ?? null,
     p_ascending: sort?.ascending ?? true,
     p_offset: offset,
@@ -304,29 +324,31 @@ async function handleList(reader: Reader, request: Request, params: URLSearchPar
     p_cursor: cursor || null,
   });
   if (error) {
-    if (String((error as { message?: string }).message ?? "").includes("Invalid cursor")) return jsonResponse({ error: "Invalid cursor." }, request, 400);
+    const refused = error as { message?: string; code?: string };
+    if (String(refused.message ?? "").includes("Invalid cursor") || (cursor && BAD_VALUE.includes(String(refused.code)))) {
+      return jsonResponse({ error: "Invalid cursor." }, request, 400);
+    }
     return internalError(request, error, "document register");
   }
   const result = (page ?? {}) as { rows?: Row[]; total?: number; totalCapped?: boolean; nextCursor?: string | null };
   const rows = result.rows ?? [];
 
-  const names = await namesFor(serviceClient, rows);
-  // Asked for, each file says which folders it sits in, so a zip can lay them out.
-  let paths: Map<string, string[]> | null = null;
-  if (params.get("paths") === "true") {
-    try {
-      paths = await folderPaths(serviceClient, reader.callerId, [...new Set(rows.map((r) => r.folder_id).filter((id): id is string => typeof id === "string"))]);
-    } catch (pathError) {
-      return internalError(request, pathError, "folder paths");
-    }
-  }
-  // Whether each file is shared and who has it checked out, for the whole page in one call.
-  let marks;
-  try {
-    marks = await documentMarks(serviceClient, reader.callerId, [...new Set(rows.map((r) => String(r.family_id)))]);
-  } catch (marksError) {
-    return internalError(request, marksError, "document marks");
-  }
+  // The names, the folder paths (when asked for, so a zip can lay the files out) and the marks (whether each
+  // file is shared and who has it checked out) don't depend on each other, so they are read together.
+  const wantPaths = params.get("paths") === "true";
+  const [names, pathsRead, marksRead] = await Promise.all([
+    namesFor(serviceClient, rows),
+    wantPaths
+      ? folderPaths(serviceClient, reader.callerId, [...new Set(rows.map((r) => r.folder_id).filter((id): id is string => typeof id === "string"))])
+        .then((value) => ({ value }), (error: unknown) => ({ error }))
+      : Promise.resolve({ value: null }),
+    documentMarks(serviceClient, reader.callerId, [...new Set(rows.map((r) => String(r.family_id)))])
+      .then((value) => ({ value }), (error: unknown) => ({ error })),
+  ]);
+  if ("error" in pathsRead) return internalError(request, pathsRead.error, "folder paths");
+  if ("error" in marksRead) return internalError(request, marksRead.error, "document marks");
+  const paths: Map<string, string[]> | null = pathsRead.value;
+  const marks = marksRead.value;
   const now = new Date();
   return jsonResponse({
     documents: rows.map((row) => {
@@ -357,14 +379,16 @@ async function handleColumnValues(reader: Reader, request: Request, params: URLS
   if (!isValueColumn(column)) return jsonResponse({ error: "Invalid column." }, request, 400);
   const filters = parseListFilters(params);
   if ("error" in filters) return jsonResponse({ error: filters.error }, request, 400);
-  if (filters.due && (await callerLevel(serviceClient, reader.callerId, ENTITY, "delete")) < LEVEL_ALL) {
+  if ((filters.due || findsDue(filters.find)) && (await callerLevel(serviceClient, reader.callerId, ENTITY, "delete")) < LEVEL_ALL) {
     return jsonResponse({ error: "Only someone who can manage documents can review what is due for disposal." }, request, 403);
   }
   if (filters.shared && reader.reach.length === 0) return jsonResponse({ values: [], more: false }, request);
 
   const { timeZone, foldersEnabled } = await loadOrgLocale(serviceClient);
   if (!foldersEnabled) Object.assign(filters, { folderId: null, under: false, direct: false });
-  const { data, error } = await serviceClient.rpc("document_value_counts", columnValueArgs(column, filters, reader.callerId, scopeOf(reader, removed, timeZone)));
+  const readerZone = readerZoneOf(params, timeZone);
+  filters.find = lastFromDay(filters.find, appToday(new Date(), readerZone));
+  const { data, error } = await serviceClient.rpc("document_value_counts", columnValueArgs(column, filters, reader.callerId, scopeOf(reader, removed, timeZone, readerZone)));
   if (error) return internalError(request, error, "column values");
   const rows = (data ?? []) as Row[];
   return jsonResponse({
@@ -437,7 +461,7 @@ async function handleFolders(reader: Reader, request: Request, params: URLSearch
   const { serviceClient } = reader;
   const record = params.get("record") ?? "";
   const recordId = params.get("recordId") ?? "";
-  if (!(record in REGISTER) || !isUuid(recordId)) return jsonResponse({ error: "Invalid record." }, request, 400);
+  if (!isRegister(record) || !isUuid(recordId)) return jsonResponse({ error: "Invalid record." }, request, 400);
   const { timeZone, foldersEnabled } = await loadOrgLocale(serviceClient);
   if (!foldersEnabled) return jsonResponse({ folders: [] }, request);
   const [{ data, error }, files] = await Promise.all([
@@ -468,6 +492,53 @@ async function handleFolders(reader: Reader, request: Request, params: URLSearch
         custom: f.custom && typeof f.custom === "object" ? f.custom : {},
       })),
   }, request);
+}
+
+/** How many records' folders one request may ask for. */
+const MAX_FOLDER_RECORDS = 50;
+
+/**
+ * The folders of several clients and engagements in one request (recordIds,
+ * comma-separated), each record's list as `folders` gives it, keyed by the
+ * record's id. For the tree, which refreshes every open record at once.
+ */
+async function handleFoldersOf(reader: Reader, request: Request, params: URLSearchParams) {
+  const { serviceClient, callerId } = reader;
+  const ids = [...new Set((params.get("recordIds") ?? "").split(",").map((id) => id.trim()).filter((id) => id !== ""))];
+  if (ids.length === 0 || ids.length > MAX_FOLDER_RECORDS || !ids.every(isUuid)) return jsonResponse({ error: "Invalid records." }, request, 400);
+  const records: Record<string, unknown[]> = Object.fromEntries(ids.map((id) => [id, []]));
+  const { timeZone, foldersEnabled } = await loadOrgLocale(serviceClient);
+  if (!foldersEnabled) return jsonResponse({ records }, request);
+  const list = ids.join(",");
+  const [found, files] = await Promise.all([
+    selectAllRows(() =>
+      foldersFor(serviceClient, callerId, "id, parent_id, name, restricted, custom, client_id, engagement_id")
+        .or(`client_id.in.(${list}),engagement_id.in.(${list})`)
+        .order("name").order("id")),
+    // The files the caller's list would show in each, so a count never gives away one it hides.
+    selectAllRows(() =>
+      serviceClient.rpc("document_folder_counts", {
+        p_user: callerId,
+        p_args: listArgs({ ...NO_FILTERS, recordIds: ids }, { ...scopeOf(reader, false, timeZone), teamId: null }),
+      }).order("folder_id")),
+  ]);
+  if (found.error ?? files.error) return internalError(request, found.error ?? files.error, "document folders");
+  const inFolder = new Map(files.data.map((f) => [String(f.folder_id), Number(f.files ?? 0)]));
+  const marks = await serviceClient.rpc("folder_marks_for", { p_user: callerId, p_folders: found.data.map((f) => f.id) });
+  if (marks.error) return internalError(request, marks.error, "folder marks");
+  const shared = new Set(((marks.data ?? []) as Row[]).filter((m) => m.shared === true).map((m) => String(m.folder_id)));
+  for (const f of found.data) {
+    records[String(f.client_id ?? f.engagement_id)]?.push({
+      id: f.id,
+      parentId: f.parent_id ?? null,
+      name: f.name,
+      restricted: f.restricted === true,
+      shared: shared.has(String(f.id)),
+      files: inFolder.get(String(f.id)) ?? 0,
+      custom: f.custom && typeof f.custom === "object" ? f.custom : {},
+    });
+  }
+  return jsonResponse({ records }, request);
 }
 
 /** Every folder the caller sees, on every record (or one team's), for the tree's search. */
@@ -533,7 +604,7 @@ async function handleVersions(reader: Reader, request: Request, params: URLSearc
   const { serviceClient } = reader;
   const record = params.get("record") ?? "";
   const familyId = params.get("familyId") ?? "";
-  if (!(record in REGISTER) || !isUuid(familyId)) return jsonResponse({ error: "Invalid document." }, request, 400);
+  if (!isRegister(record) || !isUuid(familyId)) return jsonResponse({ error: "Invalid document." }, request, 400);
 
   const { data, error } = await registerFor(serviceClient, reader.callerId, REGISTER_COLUMNS, undefined, reader.own)
     .eq("record", record).eq("family_id", familyId).order("version", { ascending: false });
@@ -595,6 +666,30 @@ async function handleDashboard(reader: Reader, request: Request) {
  * the newest five, for a notification the app checks every few minutes. The
  * same routing as Home's "waiting on you", without its other counts.
  */
+/**
+ * GET ?action=changes&since=: what changed in the caller's teams since a line
+ * of the sync log, for a folder sync. Without `since` it only says where the
+ * log stands now. The parents named are ids alone.
+ */
+async function handleChanges(reader: Reader, request: Request, params: URLSearchParams, caller: CallerTeams) {
+  const { serviceClient } = reader;
+  const since = parseSince(params.get("since"));
+  // The lines of every change saved since the mark, and the mark to pass back (sync_changes): read by
+  // finished transaction, not by id, so a change saved late is never passed over.
+  const { data, error } = await serviceClient.rpc("sync_changes", {
+    p_since: since,
+    p_teams: caller.globalAdmin ? null : caller.teamIds,
+    p_limit: MAX_CHANGE_LINES + 1,
+  });
+  if (error) return internalError(request, error, "sync log");
+  const read = (data ?? {}) as { latest?: unknown; stale?: unknown; lines?: Row[] };
+  const latest = Number(read.latest ?? 0);
+  // No mark, or one from before marks changed: only where the log stands now.
+  if (since === null || read.stale === true) return jsonResponse({ latest, full: true, parents: [] }, request);
+  const lines = (read.lines ?? []).map((r) => ({ id: Number(r.id), kind: String(r.kind), action: String(r.action), parent_id: typeof r.parent_id === "string" ? r.parent_id : null }));
+  return jsonResponse({ ...summariseChanges(lines, since), latest }, request);
+}
+
 async function handleWaitingCount(reader: Reader, request: Request, caller: CallerTeams) {
   const { serviceClient, callerId } = reader;
   const waiting = await waitingRows(
@@ -634,7 +729,7 @@ async function handleApproval(reader: Reader, request: Request, params: URLSearc
   const { serviceClient, callerId } = reader;
   const record = params.get("record") ?? "";
   const documentId = params.get("documentId") ?? "";
-  if (!(record in REGISTER) || !isUuid(documentId)) return jsonResponse({ error: "Invalid document." }, request, 400);
+  if (!isRegister(record) || !isUuid(documentId)) return jsonResponse({ error: "Invalid document." }, request, 400);
   const { row, error } = await readRegisterRow(serviceClient, callerId, record, documentId);
   if (error) return internalError(request, error, "read document");
   if (!row) return jsonResponse({ error: "Document not found." }, request, 404);
@@ -729,7 +824,7 @@ async function handleUrl(reader: Reader, request: Request, params: URLSearchPara
   const { serviceClient, callerId } = reader;
   const record = params.get("record") ?? "";
   const documentId = params.get("documentId") ?? "";
-  if (!(record in REGISTER) || !isUuid(documentId)) return jsonResponse({ error: "Invalid document." }, request, 400);
+  if (!isRegister(record) || !isUuid(documentId)) return jsonResponse({ error: "Invalid document." }, request, 400);
   const cfg = REGISTER[record];
   const { row, error } = await readRegisterRow(serviceClient, callerId, record, documentId);
   if (error) return internalError(request, error, "read document");
@@ -758,7 +853,7 @@ async function handleHistory(reader: Reader, request: Request, params: URLSearch
   const { serviceClient } = reader;
   const record = params.get("record") ?? "";
   const familyId = params.get("familyId") ?? "";
-  if (!(record in REGISTER) || !isUuid(familyId)) return jsonResponse({ error: "Invalid document." }, request, 400);
+  if (!isRegister(record) || !isUuid(familyId)) return jsonResponse({ error: "Invalid document." }, request, 400);
   // Only for a file the caller can see.
   const { data: file, error: fileError } = await registerFor(serviceClient, reader.callerId, "id", undefined, reader.own)
     .eq("record", record).eq("family_id", familyId).limit(1);
@@ -796,7 +891,7 @@ async function handleDisposals(serviceClient: ServiceClient, request: Request, p
   if ((await callerLevel(serviceClient, callerId, ENTITY, "delete")) < LEVEL_ALL) {
     return jsonResponse({ error: "Only someone who can manage documents can read the disposal record." }, request, 403);
   }
-  const offset = Math.max(0, Number.parseInt(params.get("offset") ?? "0", 10) || 0);
+  const offset = Math.min(MAX_OFFSET, Math.max(0, Number.parseInt(params.get("offset") ?? "0", 10) || 0));
   const limit = Math.min(MAX_PAGE, Math.max(1, Number.parseInt(params.get("limit") ?? "24", 10) || 24));
   const teams = disposalTeams(caller);
   if (teams !== null && teams.length === 0) return jsonResponse({ disposals: [], total: 0 }, request);
@@ -855,7 +950,14 @@ interface AccessItem {
 }
 
 /** The item, if the caller sees it, or the response that refuses it. */
-async function accessItem(serviceClient: ServiceClient, callerId: string, request: Request, target: AccessTarget): Promise<AccessItem | Response> {
+async function accessItem(
+  serviceClient: ServiceClient,
+  callerId: string,
+  request: Request,
+  target: AccessTarget,
+  /** Set when the caller's Documents read is Own: their teams, for the admins' exception. */
+  own: { caller: CallerTeams } | null,
+): Promise<AccessItem | Response> {
   try {
     if (target.kind === "file") {
       const { data, error } = await registerFor(serviceClient, callerId, REGISTER_COLUMNS)
@@ -864,6 +966,12 @@ async function accessItem(serviceClient: ServiceClient, callerId: string, reques
       const rows = (data ?? []) as Row[];
       const latest = rows.find((r) => r.is_latest === true) ?? rows[0];
       if (!latest) return jsonResponse({ error: "Document not found." }, request, 404);
+      // At Own, someone else's file they don't reach reads as not there, as it does in the list.
+      // Its team's admins and global admins keep its locks whatever their role.
+      const admin = own?.caller.globalAdmin || own?.caller.adminTeamIds.includes(String(latest.team_id));
+      if (own && !admin && latest.file_uploaded_by !== callerId && !pathInReach(latest.path, await loadReach(serviceClient, callerId))) {
+        return jsonResponse({ error: "Document not found." }, request, 404);
+      }
       const [where, canEdit] = await Promise.all([
         placeFor(serviceClient, callerId, latest.folder_id ? "folder" : String(target.record), String(latest.folder_id ?? latest.record_id)),
         fileCanEdit(serviceClient, callerId, String(target.record), target.id),
@@ -900,7 +1008,7 @@ async function handleAccess(reader: Reader, request: Request, params: URLSearchP
   const { serviceClient, callerId } = reader;
   const target = parseAccessTarget({ kind: params.get("kind"), id: params.get("id"), record: params.get("record") });
   if ("error" in target) return jsonResponse({ error: target.error }, request, 400);
-  const item = await accessItem(serviceClient, callerId, request, target);
+  const item = await accessItem(serviceClient, callerId, request, target, reader.own ? { caller } : null);
   if (item instanceof Response) return item;
   const column = ITEM_COLUMN[target.kind];
   const [writeLevel, added, shares] = await Promise.all([
@@ -913,11 +1021,16 @@ async function handleAccess(reader: Reader, request: Request, params: URLSearchP
   const given = (shares.data ?? []) as Row[];
   const idsOf = (rows: Row[], key: string) => rows.map((r) => r[key]).filter((id): id is string => typeof id === "string");
   const teamIds = idsOf(given, "team_id");
-  const [names, teams] = await Promise.all([
-    buildDisplayNameMap(serviceClient, new Set([...idsOf(people, "profile_id"), ...idsOf(given, "profile_id"), ...idsOf(given, "shared_by")])),
+  const addedIds = idsOf(people, "profile_id");
+  const [names, teams, working] = await Promise.all([
+    buildDisplayNameMap(serviceClient, new Set([...addedIds, ...idsOf(given, "profile_id"), ...idsOf(given, "shared_by")])),
     teamIds.length > 0 ? serviceClient.from("teams").select("id, name").in("id", teamIds) : Promise.resolve({ data: [], error: null }),
+    // Which of the people added are still active: set_access refuses a list with anyone who is not, so the app marks them.
+    addedIds.length > 0 ? serviceClient.from("profiles").select("id").in("id", addedIds).eq("status", "active") : Promise.resolve({ data: [], error: null }),
   ]);
   if (teams.error) return internalError(request, teams.error, "read teams");
+  if (working.error) return internalError(request, working.error, "read people");
+  const activeIds = new Set(((working.data ?? []) as Row[]).map((p) => String(p.id)));
   const teamNames = new Map(((teams.data ?? []) as Row[]).map((t) => [String(t.id), String(t.name)]));
   const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
   const now = Date.now();
@@ -944,7 +1057,12 @@ async function handleAccess(reader: Reader, request: Request, params: URLSearchP
       locked: item.locked,
       people: people
         .filter((p) => seesAll || mine(p.profile_id, null))
-        .map((p) => ({ personId: String(p.profile_id), name: names.get(String(p.profile_id)) ?? "Unknown", canEdit: p.can_edit === true }))
+        .map((p) => ({
+          personId: String(p.profile_id),
+          name: names.get(String(p.profile_id)) ?? "Unknown",
+          canEdit: p.can_edit === true,
+          active: activeIds.has(String(p.profile_id)),
+        }))
         .sort(byName),
       shares: given.filter((s) => seesAll || mine(s.profile_id, s.team_id)).map((s) => ({
         shareId: s.id,
@@ -1102,7 +1220,8 @@ async function handleCheckOut(ctx: MutationContext): Promise<Response> {
   const { serviceClient, callerId, request, payload } = ctx;
   const note = parseCheckoutNote(payload.note);
   if ("error" in note) return jsonResponse({ error: note.error }, request, 400);
-  const file = await namedFile(ctx);
+  // At Documents Own, only a file they started or reach, as the list shows them.
+  const file = await namedFile(ctx, ctx.readLevel === LEVEL_OWN);
   if (file instanceof Response) return file;
   if (file.row.archived_at) return jsonResponse({ error: "This file has been removed." }, request, 400);
   const viewOnly = await viewOnlyRefusal(ctx, file.row);
@@ -1229,7 +1348,7 @@ async function handleCreateFolder(ctx: MutationContext): Promise<Response> {
   if (refused) return refused;
   const record = typeof payload.record === "string" ? payload.record : "";
   const recordId = typeof payload.recordId === "string" ? payload.recordId : "";
-  if (!(record in REGISTER) || !isUuid(recordId)) return jsonResponse({ error: "Invalid record." }, request, 400);
+  if (!isRegister(record) || !isUuid(recordId)) return jsonResponse({ error: "Invalid record." }, request, 400);
   const parsed = parseFolderName(payload.name);
   if (!parsed.ok) return jsonResponse({ error: parsed.error }, request, 400);
 
@@ -1348,6 +1467,10 @@ async function handleDeleteFolder(ctx: MutationContext): Promise<Response> {
   const refusal = folderDeleteRefusal({ folders: folders.count ?? 0, files: files.count ?? 0, removedFiles: removed.count ?? 0 });
   if (refusal) return jsonResponse({ error: refusal }, request, 400);
   const { error } = await serviceClient.from("document_folders").delete().eq("id", folder.id);
+  // Something was put in it between the count and now: the database keeps the folder.
+  if ((error as { code?: string } | null)?.code === "23503") {
+    return jsonResponse({ error: folderDeleteRefusal({ folders: 0, files: 1, removedFiles: 0 }) }, request, 400);
+  }
   if (error) return internalError(request, error, "delete folder");
   return jsonResponse({ message: "Folder deleted." }, request);
 }
@@ -1404,7 +1527,7 @@ async function handleSetAccess(ctx: MutationContext): Promise<Response> {
   if (typeof payload.restricted !== "boolean") return jsonResponse({ error: "restricted must be true or false." }, request, 400);
   const people = parseAccessPeople(payload.people);
   if ("error" in people) return jsonResponse({ error: people.error }, request, 400);
-  const item = await accessItem(serviceClient, callerId, request, target);
+  const item = await accessItem(serviceClient, callerId, request, target, ctx.readLevel === LEVEL_OWN ? { caller: ctx.caller } : null);
   if (item instanceof Response) return item;
   const writeLevel = await callerLevel(serviceClient, callerId, ENTITY, "write");
   const allowed = mayManageAccess({
@@ -1454,8 +1577,9 @@ async function handleSetAccess(ctx: MutationContext): Promise<Response> {
  * POST { kind, id, record?, personId | teamId, expiresAt? }: share an item,
  * view only, until a day in the future or until taken back. Sharing with
  * someone it is already shared with changes the end date. A locked item, or
- * anything inside one, can't be shared. Never with a team the caller is in,
- * and at Documents write Own only a file the caller uploaded.
+ * anything inside one, can't be shared. A share to a team the caller is in
+ * opens nothing more to the caller (the visibility rule leaves it out for
+ * whoever gave it). At Documents write Own only a file the caller uploaded.
  */
 async function handleAddShare(ctx: MutationContext): Promise<Response> {
   const { serviceClient, callerId, request, payload } = ctx;
@@ -1471,7 +1595,7 @@ async function handleAddShare(ctx: MutationContext): Promise<Response> {
   if (writeLevel === 0) {
     return jsonResponse({ error: "You don't have permission to share documents." }, request, 403);
   }
-  const item = await accessItem(serviceClient, callerId, request, target);
+  const item = await accessItem(serviceClient, callerId, request, target, ctx.readLevel === LEVEL_OWN ? { caller: ctx.caller } : null);
   if (item instanceof Response) return item;
   const ownOnly = ownWriteRefusal(writeLevel, target.kind, item.uploadedByCaller, ctx.caller.globalAdmin || ctx.caller.adminTeamIds.includes(item.teamId));
   if (ownOnly) return jsonResponse({ error: ownOnly }, request, 403);
@@ -1609,9 +1733,11 @@ async function handleJobs(reader: Reader, request: Request, params: URLSearchPar
 async function handleCancelJob(ctx: MutationContext): Promise<Response> {
   const { serviceClient, callerId, request, payload } = ctx;
   if (!isUuid(payload.id)) return jsonResponse({ error: "Invalid job." }, request, 400);
-  const { data: job, error } = await serviceClient.from("jobs").select("created_by").eq("id", payload.id).maybeSingle();
+  const { data: job, error } = await serviceClient.from("jobs").select("created_by, kind").eq("id", payload.id).maybeSingle();
   if (error) return internalError(request, error, "read job");
   if (!job || !mayManageJob(job.created_by, callerId, ctx.caller.globalAdmin)) return jsonResponse({ error: "Job not found." }, request, 404);
+  const fixed = cancelRefusal(job.kind);
+  if (fixed) return jsonResponse({ error: fixed }, request, 400);
   try {
     if (!(await cancelJob(serviceClient, payload.id))) return jsonResponse({ error: "This job has already finished." }, request, 400);
   } catch (cancelError) {
@@ -1681,7 +1807,7 @@ Deno.serve((request) =>
       const heavy = action === "facets" || action === "dashboard" || action === "all_folders" || action === "waiting_count" ||
         (action === "list" && (params.get("search") ?? "").trim() !== "");
       const within = action === "document_url"
-        ? await takeDownloadToken(serviceClient, callerId)
+        ? await takeDownloadToken(serviceClient, callerId, downloadCeilingReached(serviceClient, callerId, DOWNLOADS_AN_HOUR))
         : !heavy || await takeHeavyReadToken(serviceClient, callerId);
       if (!within) return jsonResponse({ error: RATE_LIMIT_RESPONSE.error }, request, RATE_LIMIT_RESPONSE.status);
       if (action === "move_targets") return handleMoveTargets(reader, request, caller);
@@ -1699,11 +1825,12 @@ Deno.serve((request) =>
       if (action === "list") return handleList(reader, request, params);
       if (action === "column_values") return handleColumnValues(reader, request, params);
       if (action === "facets") return handleFacets(reader, request);
-      if (action === "folders") return handleFolders(reader, request, params);
+      if (action === "folders") return params.has("recordIds") ? handleFoldersOf(reader, request, params) : handleFolders(reader, request, params);
       if (action === "all_folders") return handleAllFolders(reader, request);
       if (action === "versions") return handleVersions(reader, request, params);
       if (action === "dashboard") return handleDashboard(reader, request);
       if (action === "waiting_count") return handleWaitingCount(reader, request, caller);
+      if (action === "changes") return handleChanges(reader, request, params, caller);
       if (action === "approval") return handleApproval(reader, request, params, perm.level);
       if (action === "document_url") return handleUrl(reader, request, params, perm.level);
       if (action === "history") return handleHistory(reader, request, params);
@@ -1721,12 +1848,14 @@ Deno.serve((request) =>
 
     let payload: Record<string, unknown> = {};
     try {
-      payload = await request.json();
+      const sent = await request.json();
+      // Anything but an object (null, a list, a number) names no action.
+      if (sent && typeof sent === "object" && !Array.isArray(sent)) payload = sent;
     } catch {
       payload = {};
     }
     const action = typeof payload.action === "string" ? payload.action : "";
-    const handler = MUTATIONS[action];
+    const handler = Object.hasOwn(MUTATIONS, action) ? MUTATIONS[action] : undefined;
     if (!handler) return jsonResponse({ error: `Unknown action: ${action}` }, request, 400);
     return handler({ serviceClient, callerId, request, payload, caller: await callerTeams(serviceClient, callerId), readLevel: perm.level });
   }));

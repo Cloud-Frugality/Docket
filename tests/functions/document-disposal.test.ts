@@ -42,6 +42,8 @@ describe('extensionRefusal', () => {
 
   it('refuses something that is not a date', () => {
     expect(extensionRefusal(file, 'soon', TODAY)).not.toBeNull()
+    // A day no month has, which would otherwise reach the database and fail there.
+    expect(extensionRefusal(file, '2027-02-30', TODAY)).not.toBeNull()
     expect(extensionRefusal(file, undefined, TODAY)).not.toBeNull()
   })
 

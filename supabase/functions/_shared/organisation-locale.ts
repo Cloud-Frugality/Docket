@@ -61,8 +61,26 @@ export function effectiveCurrency(requested: string, locale: OrgLocale, blankMea
   return requested;
 }
 
-/** The organisation's settings; the fallback if they can't be read. */
+// Every list, folder and count request reads these, and they change a few times a year, so each running
+// function keeps them for half a minute, as the caller's context is kept.
+const LOCALE_SECONDS = 30;
+let keptLocale: { until: number; locale: OrgLocale } | null = null;
+
+/** Forgets the kept settings, so the next read asks the database: after they are saved, and for the tests. */
+export function forgetOrgLocale(): void {
+  keptLocale = null;
+}
+
+/** The organisation's settings, kept for 30 seconds; the fallback if they can't be read. */
 export async function loadOrgLocale(serviceClient: Pick<ServiceClient, "from">): Promise<OrgLocale> {
+  if (keptLocale && keptLocale.until > Date.now()) return keptLocale.locale;
+  const locale = await readOrgLocale(serviceClient);
+  // The fallback is not kept: it means the read failed, and the next request should try again.
+  if (locale !== FALLBACK_LOCALE) keptLocale = { until: Date.now() + LOCALE_SECONDS * 1000, locale };
+  return locale;
+}
+
+async function readOrgLocale(serviceClient: Pick<ServiceClient, "from">): Promise<OrgLocale> {
   const { data, error } = await serviceClient
     .from("organisations")
     .select("default_country_code, lock_country, default_currency, lock_currency, time_zone, date_format, clients_enabled, engagements_enabled, folders_enabled")

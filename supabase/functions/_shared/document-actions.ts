@@ -60,8 +60,8 @@ export type Row = Record<string, unknown>;
 export const orgToday = async (serviceClient: ServiceClient) => appToday(new Date(), (await loadOrgLocale(serviceClient)).timeZone);
 
 /** One file as the register has it, or null when there is none the caller sees. */
-export async function readRegisterRow(serviceClient: ServiceClient, callerId: string, record: string, documentId: string) {
-  const { data, error } = await registerFor(serviceClient, callerId, REGISTER_COLUMNS)
+export async function readRegisterRow(serviceClient: ServiceClient, callerId: string, record: string, documentId: string, own = false) {
+  const { data, error } = await registerFor(serviceClient, callerId, REGISTER_COLUMNS, undefined, own)
     .eq("record", record)
     .eq("id", documentId)
     .maybeSingle();
@@ -90,12 +90,18 @@ export interface MutationContext {
   readLevel: number;
 }
 
-/** The file a mutation names, or the response that refuses it. */
-export async function namedFile(ctx: MutationContext): Promise<{ row: Row; table: string } | Response> {
+/** Whether a word names one of the two records. "constructor" and the like are not records. */
+export const isRegister = (record: string) => Object.hasOwn(REGISTER, record);
+
+/**
+ * The file a mutation names, or the response that refuses it. With `own`
+ * (Documents read at Own) only a file the caller started or reaches.
+ */
+export async function namedFile(ctx: MutationContext, own = false): Promise<{ row: Row; table: string } | Response> {
   const record = typeof ctx.payload.record === "string" ? ctx.payload.record : "";
   const documentId = typeof ctx.payload.documentId === "string" ? ctx.payload.documentId : "";
-  if (!(record in REGISTER) || !isUuid(documentId)) return jsonResponse({ error: "Invalid document." }, ctx.request, 400);
-  const { row, error } = await readRegisterRow(ctx.serviceClient, ctx.callerId, record, documentId);
+  if (!isRegister(record) || !isUuid(documentId)) return jsonResponse({ error: "Invalid document." }, ctx.request, 400);
+  const { row, error } = await readRegisterRow(ctx.serviceClient, ctx.callerId, record, documentId, own);
   if (error) return internalError(ctx.request, error, "read document");
   // A file the caller doesn't see reads as not there.
   if (!row) return jsonResponse({ error: "Document not found." }, ctx.request, 404);
@@ -141,7 +147,7 @@ export async function handleSubmit(ctx: MutationContext): Promise<Response> {
   const { serviceClient, callerId, request } = ctx;
   const file = await namedFile(ctx);
   if (file instanceof Response) return file;
-  const { row, table } = file;
+  const { row } = file;
   const viewOnly = await viewOnlyRefusal(ctx, row);
   if (viewOnly) return viewOnly;
   if (row.uploaded_by !== callerId && (await callerLevel(serviceClient, callerId, ENTITY, "write")) < LEVEL_ALL) {
@@ -152,27 +158,11 @@ export async function handleSubmit(ctx: MutationContext): Promise<Response> {
   const unchecked = inspectionRefusal(row.inspection, row.inspection_note);
   if (unchecked) return jsonResponse({ error: unchecked }, request, 409);
 
-  // A new round starts with nobody's approval.
-  const cleared = await serviceClient.from("document_approvals").delete().eq("record", String(row.record)).eq("document_id", String(row.id));
-  if (cleared.error) return internalError(request, cleared.error, "clear approvals");
-  // The state is checked again in the update, so two submits can't both land.
-  const { data, error } = await serviceClient
-    .from(table)
-    .update({
-      approval_state: "pending",
-      decided_for_group: false,
-      submitted_by: callerId,
-      submitted_at: new Date().toISOString(),
-      decided_by: null,
-      decided_for: null,
-      decided_at: null,
-      decision_comment: null,
-    })
-    .eq("id", row.id)
-    .in("approval_state", ["none", "sent_back"])
-    .select("id");
+  // The state is checked again as it changes, so two submits can't both land, and the last round's
+  // approvals go in the same step: a submit that loses clears nothing.
+  const { data: sent, error } = await serviceClient.rpc("submit_document", { p_version: row.id, p_by: callerId });
   if (error) return internalError(request, error, "submit document");
-  if (!data?.length) return jsonResponse({ error: "This file's approval changed just now. Reload and try again." }, request, 409);
+  if (sent !== true) return jsonResponse({ error: "This file's approval changed just now. Reload and try again." }, request, 409);
   await logDocumentEvent(serviceClient, row, "submitted", callerId);
   return jsonResponse({ message: "Sent for approval." }, request);
 }
@@ -326,7 +316,7 @@ export async function handleMoveDocument(ctx: MutationContext): Promise<Response
   const to = payload.to && typeof payload.to === "object" ? payload.to as Row : null;
   const toRecord = to ? String(to.record) : fromRecord;
   const toId = to ? String(to.recordId) : String(row.record_id);
-  if (!(toRecord in REGISTER) || !isUuid(toId)) return jsonResponse({ error: "Invalid destination." }, request, 400);
+  if (!isRegister(toRecord) || !isUuid(toId)) return jsonResponse({ error: "Invalid destination." }, request, 400);
   const viewOnly = await viewOnlyRefusal(ctx, row);
   if (viewOnly) return viewOnly;
   // The name it goes by: its family's latest live version.
@@ -407,9 +397,11 @@ export async function handleMoveDocument(ctx: MutationContext): Promise<Response
     }
   };
   if (source.bucket !== dest.bucket) {
-    const versions = await serviceClient.from(source.table).select("storage_path").eq("file_id", row.family_id);
+    const versions = await serviceClient.from(source.table).select("storage_path, inspection").eq("file_id", row.family_id);
     if (versions.error) return internalError(request, versions.error, "read document versions");
     for (const version of (versions.data ?? []) as Row[]) {
+      // A version refused on inspection has no stored file left to take across.
+      if (version.inspection === "refused") continue;
       const path = String(version.storage_path);
       const { error } = await serviceClient.storage.from(source.bucket).move(path, path, { destinationBucket: dest.bucket });
       if (error) {
@@ -537,7 +529,7 @@ export async function handleCopyDocument(ctx: MutationContext): Promise<Response
   const to = payload.to && typeof payload.to === "object" ? payload.to as Row : null;
   const toRecord = to ? String(to.record) : fromRecord;
   const toId = to ? String(to.recordId) : String(source.record_id);
-  if (!(toRecord in REGISTER) || !isUuid(toId)) return jsonResponse({ error: "Invalid destination." }, request, 400);
+  if (!isRegister(toRecord) || !isUuid(toId)) return jsonResponse({ error: "Invalid destination." }, request, 400);
   let folderId: string | null = null;
   let folderName: string | null = null;
   if (payload.folderId !== null && payload.folderId !== undefined) {

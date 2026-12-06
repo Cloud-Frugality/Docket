@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { appToday, appYesterday, zoneDayStart } from '../../supabase/functions/_shared/app-date.ts'
+import { appToday, appYesterday, isTimeZone, zoneDayStart } from '../../supabase/functions/_shared/app-date.ts'
 
 // The functions' "today" is the organisation's day, so between
 // midnight and 02:00 in South Africa it is already the new day, where UTC is
@@ -50,5 +50,15 @@ describe('zoneDayStart', () => {
     // Sydney is ahead of UTC, so its day starts the evening before.
     expect(zoneDayStart('2026-10-04', 'Australia/Sydney')).toBe('2026-10-03T14:00:00.000Z')
     expect(zoneDayStart('2026-10-05', 'Australia/Sydney')).toBe('2026-10-04T13:00:00.000Z')
+  })
+})
+
+describe('isTimeZone', () => {
+  it('takes a zone by name and nothing else', () => {
+    expect(isTimeZone('Africa/Johannesburg')).toBe(true)
+    expect(isTimeZone('UTC')).toBe(true)
+    expect(isTimeZone('Mars/Olympus')).toBe(false)
+    expect(isTimeZone("UTC'; drop")).toBe(false)
+    expect(isTimeZone('')).toBe(false)
   })
 })

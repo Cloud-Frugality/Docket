@@ -172,8 +172,18 @@ export const ARCHIVED_CLIENT = "This client is archived. Restore it from Archive
 export const ARCHIVED_ENGAGEMENT = "This engagement is archived. Restore it from Archived in the tree's menu first.";
 
 /**
+ * Whether Can edit on an engagement counts for the caller: their access role
+ * must let them change it too. Own on Engagements is an engagement of a team
+ * of theirs.
+ */
+export function editsEngagement(canEdit: boolean, writeLevel: number, ofMyTeam: boolean): boolean {
+  return canEdit && (writeLevel >= 2 || (writeLevel > 0 && ofMyTeam));
+}
+
+/**
  * Why the caller can't archive or restore an engagement, or null: whoever may
- * change it (Can edit on it), and its team's admins and global admins. An
+ * change it (Can edit on it, with Engagements write: editsEngagement), and its
+ * team's admins and global admins, who need only see it. An
  * engagement comes back only while its client is not archived.
  */
 export function engagementArchiveRefusal(

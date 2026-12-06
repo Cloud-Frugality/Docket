@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_FIND_CONDITIONS, parseFind } from '../../supabase/functions/_shared/document-find.ts'
+import { findsDue, lastFromDay, MAX_FIND_CONDITIONS, parseFind } from '../../supabase/functions/_shared/document-find.ts'
 import { parseListFilters } from '../../supabase/functions/_shared/document-list.ts'
+import { UPLOAD_FILE_TYPES } from '../../supabase/functions/_shared/upload-rules.ts'
+import { readFileSync } from 'node:fs'
 
 const PERSON = '33333333-3333-4333-8333-333333333333'
 const find = (value: unknown) => parseFind(JSON.stringify(value))
@@ -78,5 +80,54 @@ describe('parseFind', () => {
     const ok = parseListFilters(new URLSearchParams({ find: JSON.stringify({ items: [{ field: 'name', op: 'is', values: ['a.pdf'] }] }) }))
     expect(ok).toHaveProperty('find.items.0.op', 'is')
     expect(parseListFilters(new URLSearchParams({ find: '[]' }))).toHaveProperty('error')
+  })
+
+  it('searches by file type, by the kinds uploads know and other', () => {
+    expect(find({ items: [{ field: 'fileType', op: 'noneOf', values: ['pdf', 'other'] }] })).toEqual({
+      match: 'all', items: [{ field: 'fileType', op: 'noneOf', values: ['pdf', 'other'] }],
+    })
+    expect(find({ items: [{ field: 'fileType', op: 'anyOf', values: ['zip'] }] })).toHaveProperty('error')
+    expect(find({ items: [{ field: 'fileType', op: 'empty' }] })).toHaveProperty('error')
+  })
+
+  it("the database reads a file's kind from every ending uploads know", () => {
+    const sql = readFileSync('supabase/migrations/20261204000001_file_type_find.sql', 'utf8')
+    for (const type of UPLOAD_FILE_TYPES) {
+      for (const ending of Object.keys(type.files)) expect(sql).toContain(`when '${ending}' then '${type.key}'`)
+    }
+  })
+})
+
+describe('findsDue', () => {
+  const keeping = (...values: string[]) => ({ field: 'keeping', op: 'anyOf', values })
+  it('says when a search asks for what is due for disposal, in a group too', () => {
+    expect(findsDue({ match: 'all', items: [keeping('due')] })).toBe(true)
+    expect(findsDue({ match: 'all', items: [{ match: 'any', items: [keeping('held', 'due')] }] })).toBe(true)
+  })
+  it('lets every other search by', () => {
+    expect(findsDue(null)).toBe(false)
+    expect(findsDue({ match: 'all', items: [keeping('held', 'retained'), { field: 'name', op: 'contains', values: ['due'] }] })).toBe(false)
+  })
+})
+
+describe('lastFromDay', () => {
+  it("counts in the last from the reader's own today, in groups too", () => {
+    const find = {
+      match: 'all' as const,
+      items: [
+        { field: 'created', op: 'last', values: ['7'] },
+        { field: 'name', op: 'contains', values: ['a'] },
+        { match: 'any' as const, items: [{ field: 'created', op: 'last', values: ['1'] }, { field: 'created', op: 'on', values: ['2026-03-01'] }] },
+      ],
+    }
+    expect(lastFromDay(find, '2026-03-02')).toEqual({
+      match: 'all',
+      items: [
+        { field: 'created', op: 'after', values: ['2026-02-23'] },
+        { field: 'name', op: 'contains', values: ['a'] },
+        { match: 'any', items: [{ field: 'created', op: 'after', values: ['2026-03-01'] }, { field: 'created', op: 'on', values: ['2026-03-01'] }] },
+      ],
+    })
+    expect(lastFromDay(null, '2026-03-02')).toBeNull()
   })
 })

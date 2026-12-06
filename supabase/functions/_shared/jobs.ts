@@ -66,6 +66,19 @@ export function mayManageJob(createdBy: unknown, callerId: string, globalAdmin: 
 }
 
 /**
+ * Why a job can't be stopped, or null when it can. The checks on a bulk upload
+ * run to the end: a file left unchecked could never be opened.
+ */
+export function cancelRefusal(kind: unknown): string | null {
+  return kind === "inspect_uploads" ? "The checks on an upload can't be stopped. Delete the files you don't want instead." : null;
+}
+
+/** Whether this try at a job is its last: one more failure would fail it. */
+export function lastAttempt(attempts: number): boolean {
+  return attempts >= MAX_ATTEMPTS - 1;
+}
+
+/**
  * What a job becomes when a chunk of it throws: back in the queue for the
  * next run, or failed for good on the third failure in a row, the error kept
  * either way.

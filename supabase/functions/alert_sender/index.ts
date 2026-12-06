@@ -3,10 +3,15 @@ import { getEnvVars } from "../_shared/env.ts";
 import { cronAuthorized } from "../_shared/cron-auth.ts";
 import { loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { byPerson, dailyCut, digestEmail, type DigestRow } from "../_shared/alerts.ts";
+import { selectAllRows } from "../_shared/paging.ts";
 import type { ServiceClient } from "../_shared/service-client.ts";
 
 // The most people one run emails for each timing; the rest go next run, five minutes later.
 const MAX_PEOPLE = 200;
+// People are marked sent this many at a time, so a run that is stopped part way emails few of them twice.
+const MARK_EVERY = 20;
+// How long one run sends for; whoever is left goes next run. Well inside the time a function is given.
+const SEND_BUDGET_MS = 90_000;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -48,31 +53,42 @@ Deno.serve(async (request) => {
   }) as ServiceClient;
   const { timeZone } = await loadOrgLocale(serviceClient);
   const now = new Date();
+  const deadline = Date.now() + SEND_BUDGET_MS;
   const runs: { timing: string; until: Date }[] = [
     { timing: "now", until: now },
     { timing: "daily", until: dailyCut(now, timeZone) },
   ];
   const sent: Record<string, number> = {};
   for (const { timing, until } of runs) {
-    const { data, error } = await serviceClient.rpc("alert_digest", { p_timing: timing, p_until: until.toISOString() });
+    // Paged: one answer stops at 1,000 rows, and someone whose changes were cut short would still be marked sent.
+    const { data, error } = await selectAllRows(() =>
+      serviceClient.rpc("alert_digest", { p_timing: timing, p_until: until.toISOString() }).order("person").order("happened_at").order("event_id")
+    );
     if (error) {
       console.error("alert digest", timing, error.message);
       continue;
     }
-    const people = [...byPerson((data ?? []) as DigestRow[])].slice(0, MAX_PEOPLE);
-    const done: string[] = [];
+    const people = [...byPerson(data as unknown as DigestRow[])].slice(0, MAX_PEOPLE);
+    let done: string[] = [];
+    let count = 0;
+    const mark = async () => {
+      if (done.length === 0) return;
+      const { error: markError } = await serviceClient.rpc("alert_sent", { p_people: done, p_timing: timing, p_until: until.toISOString() });
+      if (markError) console.error("alert mark sent", timing, markError.message);
+      count += done.length;
+      done = [];
+    };
     for (const [person, rows] of people) {
+      if (Date.now() >= deadline) break;
       try {
         if (await send(apiKey, from, rows[0].email, digestEmail(rows, timing, timeZone))) done.push(person);
       } catch (sendError) {
         console.error("alert email failed", sendError);
       }
+      if (done.length >= MARK_EVERY) await mark();
     }
-    if (done.length > 0) {
-      const { error: markError } = await serviceClient.rpc("alert_sent", { p_people: done, p_timing: timing, p_until: until.toISOString() });
-      if (markError) console.error("alert mark sent", timing, markError.message);
-    }
-    sent[timing] = done.length;
+    await mark();
+    sent[timing] = count;
   }
   console.log("alerts sent", sent);
   return json({ sent, configured: true });

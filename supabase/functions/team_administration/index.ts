@@ -1,4 +1,4 @@
-import { internalError, jsonResponse } from "../_shared/http.ts";
+import { internalError, jsonResponse, readPayload } from "../_shared/http.ts";
 import { withAuthorizedCaller } from "../_shared/serve.ts";
 import { RATE_LIMIT_RESPONSE, takeRateLimitToken } from "../_shared/rate-limit.ts";
 import type { ServiceClient } from "../_shared/service-client.ts";
@@ -9,7 +9,7 @@ import { engagementsFor, placeFor, teamParam } from "../_shared/document-access-
 import { selectAllRows, selectForIds } from "../_shared/paging.ts";
 import { CURRENCIES, DATE_FORMATS, TIME_ZONES } from "../_shared/vocabularies.ts";
 import { deleteEntity, isLiveEntityOf, listEntities, saveEntity } from "../_shared/legal-entities.ts";
-import { effectiveCountry, effectiveCurrency, loadOrgLocale } from "../_shared/organisation-locale.ts";
+import { effectiveCountry, effectiveCurrency, forgetOrgLocale, loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { TERM_KEYS, cleanTerm } from "../_shared/terms.ts";
 import { idList } from "../_shared/list-links.ts";
 import { parseTemplateFolders } from "../_shared/folder-templates.ts";
@@ -322,6 +322,10 @@ Deno.serve((request) =>
         return jsonResponse({ error: "Invalid record." }, request, 400);
       }
       try {
+        // Its team's own fields come back with the types, so the record must be one the caller sees.
+        if (recordId && !(await placeFor(serviceClient, callerId, record, recordId))?.seen) {
+          return jsonResponse({ error: "Record not found." }, request, 404);
+        }
         const allowed = await allowedDocumentTypes(serviceClient, record, recordId || null);
         return jsonResponse({
           types: allowed.types.map((name) => ({ name, binding: allowed.binding.includes(name), fields: allowed.fields?.[name] ?? [] })),
@@ -502,20 +506,8 @@ Deno.serve((request) =>
     if (teamErr) return internalError(request, teamErr, "teams");
 
     const teamIds = teams.map((t) => t.id as string);
-    const { data: memberRows, error: countErr } = await selectForIds(teamIds, (chunk) =>
-      serviceClient.from("team_members").select("team_id, user_id, role").in("team_id", chunk).order("team_id")
-    );
-    if (countErr) return internalError(request, countErr, "team member counts");
-    const counts = new Map<string, number>();
-    for (const m of memberRows) counts.set(m.team_id as string, (counts.get(m.team_id as string) ?? 0) + 1);
-    // A team's owners are its team admins, by name.
-    const adminRows = memberRows.filter((m) => m.role === "team_admin");
-    const ownerNames = await buildDisplayNameMap(serviceClient, adminRows.map((m) => String(m.user_id)));
-    const owners = new Map<string, string[]>();
-    for (const m of adminRows) {
-      owners.set(String(m.team_id), [...(owners.get(String(m.team_id)) ?? []), ownerNames.get(String(m.user_id)) ?? "Unknown"]);
-    }
-    // Each team's default approvers.
+    // Each team's default approvers. (How many members a team has and who owns it are not sent: the app
+    // shows neither here, and reading every member of every team for them cost each start-up a trip.)
     const { data: approverRows, error: approverErr } = await selectForIds(teamIds, (chunk) =>
       serviceClient.from("team_approvers").select("team_id, profile_id").in("team_id", chunk).order("team_id")
     );
@@ -564,8 +556,6 @@ Deno.serve((request) =>
           // organisation's default.
           defaultEntityId: t.default_entity_id ?? null,
           defaultEntityName: String((t.legal_entities as { registered_name?: unknown } | null)?.registered_name ?? ""),
-          memberCount: counts.get(t.id as string) ?? 0,
-          ownerNames: (owners.get(String(t.id)) ?? []).sort((a, b) => a.localeCompare(b)),
           countryCode: String(t.country_code ?? ""),
           businessUnitId: t.business_unit_id ?? null,
           defaultCurrency: String(t.default_currency ?? ""),
@@ -582,18 +572,16 @@ Deno.serve((request) =>
   }
 
   // Mutations
-  let payload: Record<string, unknown> = {};
-  try {
-    payload = await request.json();
-  } catch {
-    payload = {};
-  }
+  const payload = await readPayload(request);
   const action = typeof payload.action === "string" ? payload.action.trim().toLowerCase() : "";
 
   const allowed = await takeRateLimitToken(serviceClient, `teams:${callerId}`, 30, 0.5);
   if (!allowed) return jsonResponse(RATE_LIMIT_RESPONSE, request, 429);
 
   const GLOBAL_ONLY = "Only a global admin can do that.";
+  // A global admin may name any team, so one that isn't there is said plainly, not left to the database.
+  const teamExists = async (teamId: string) =>
+    !!(await serviceClient.from("teams").select("id").eq("id", teamId).maybeSingle()).data;
 
   const createTeam = async (): Promise<Response> => {
     if (!globalAdmin) return jsonResponse({ error: GLOBAL_ONLY }, request, 403);
@@ -640,15 +628,16 @@ Deno.serve((request) =>
       if (unitErr) return internalError(request, unitErr, "business unit");
       if (!unit) return jsonResponse({ error: "That business unit no longer exists." }, request, 400);
     }
+    // Inactive: out of the switcher and new work, but kept as it is.
+    const active = "isActive" in payload ? { is_active: payload.isActive !== false } : {};
     const { data, error } = await serviceClient
       .from("teams")
-      // Inactive: out of the switcher and new work, but kept as it is.
       .update({
         name: details.name,
         country_code: countryCode,
-        is_active: payload.isActive !== false,
-        // Business unit and currency: only the ones the caller sent, so the
-        // active switch alone leaves them be.
+        // The switch, business unit and currency: only the ones the caller
+        // sent, so a save without one leaves it be.
+        ...active,
         ...profile.value,
         updated_at: new Date().toISOString(),
         updated_by: callerId,
@@ -665,7 +654,7 @@ Deno.serve((request) =>
       targetKind: "team",
       targetId: teamId,
       teamId,
-      detail: { name: details.name, country_code: countryCode, is_active: payload.isActive !== false, ...profile.value },
+      detail: { name: details.name, country_code: countryCode, ...active, ...profile.value },
     });
     return jsonResponse({ message: "Team updated." }, request);
   };
@@ -692,6 +681,7 @@ Deno.serve((request) =>
     if (!canManageMembers(globalAdmin, await roleInTeam(serviceClient, teamId, callerId))) {
       return jsonResponse({ error: "Only a team admin or a global admin can change this team's members." }, request, 403);
     }
+    if (!(await teamExists(teamId))) return jsonResponse({ error: "Team not found." }, request, 404);
     const normalized = normalizeMembers(payload.members);
     if ("error" in normalized) return jsonResponse({ error: normalized.error }, request, 400);
     const lockout = selfLockoutError(callerId, globalAdmin, normalized.rows);
@@ -735,7 +725,8 @@ Deno.serve((request) =>
   // their drawer. The caller must run every team involved. Teams they're
   // already in are left as they are.
   const updatePersonTeams = async (): Promise<Response> => {
-    const personId = typeof payload.personId === "string" ? payload.personId : "";
+    // Lower case, as the caller's own id is, so "is this me?" can't be dodged with capitals.
+    const personId = typeof payload.personId === "string" ? payload.personId.trim().toLowerCase() : "";
     if (!isUuid(personId)) return jsonResponse({ error: "A valid person id is required." }, request, 400);
     const adding = normalizeTeamIds(payload.addTeamIds);
     if ("error" in adding) return jsonResponse({ error: adding.error }, request, 400);
@@ -764,17 +755,9 @@ Deno.serve((request) =>
     if (add.length > 0 && !person.data) return jsonResponse({ error: "Only an active person can join a team." }, request, 400);
     if (teams.data.length !== add.length) return jsonResponse({ error: "One of those teams is inactive or does not exist." }, request, 400);
 
-    if (remove.length > 0) {
-      const { error } = await serviceClient.from("team_members").delete().eq("user_id", personId).in("team_id", remove);
-      if (error) return internalError(request, error, "remove from teams");
-    }
-    if (add.length > 0) {
-      const { error } = await serviceClient.from("team_members").upsert(
-        add.map((teamId) => ({ team_id: teamId, user_id: personId, role: "member", created_by: callerId })),
-        { onConflict: "team_id,user_id", ignoreDuplicates: true },
-      );
-      if (error) return internalError(request, error, "add to teams");
-    }
+    // Out of some and into others together, or not at all.
+    const { error } = await serviceClient.rpc("change_person_teams", { p_user: personId, p_add: add, p_remove: remove, p_actor: callerId });
+    if (error) return internalError(request, error, "change person teams");
     if (add.length > 0 || remove.length > 0) {
       await history({ action: "person_teams_changed", targetKind: "person", targetId: personId, detail: { addedTo: add, removedFrom: remove } });
     }
@@ -833,43 +816,7 @@ Deno.serve((request) =>
       if ("error" in term) return jsonResponse({ error: term.error }, request, 400);
       terms[`${key}_term`] = term.value;
     }
-    const { error: nameError } = await serviceClient
-      .from("organisations")
-      .update({
-        name,
-        ...terms,
-        time_zone: timeZone,
-        date_format: dateFormat,
-        clients_enabled: clientsEnabled,
-        engagements_enabled: engagementsEnabled,
-        folders_enabled: foldersEnabled,
-        allow_self_approval: allowSelfApproval,
-        bin_retention_days: binDays.days,
-        opened_events_keep_months: openedMonths.months,
-        updated_at: new Date().toISOString(),
-        updated_by: callerId,
-      })
-      .eq("id", org.id);
-    if (nameError) return internalError(request, nameError, "organisation update");
-    if (upload?.ok) {
-      // The storage buckets are set to the same limits in the same transaction.
-      const { error: uploadError } = await serviceClient.rpc("save_upload_rules", {
-        p_organisation_id: org.id,
-        p_types: upload.rules.types,
-        p_max_mb: upload.rules.maxMb,
-        p_mime_types: uploadMimeTypes(upload.rules.types),
-      });
-      if (uploadError) return internalError(request, uploadError, "upload rules");
-    }
-    const { error } = await serviceClient.rpc("save_organisation_locale", {
-      p_country: country,
-      p_lock_country: lockCountry,
-      p_currency: currency,
-      p_lock_currency: lockCurrency,
-      p_actor: callerId,
-    });
-    if (error) return internalError(request, error, "organisation locale");
-    const saved: Record<string, unknown> = {
+    const settings = {
       name,
       ...terms,
       time_zone: timeZone,
@@ -880,6 +827,24 @@ Deno.serve((request) =>
       allow_self_approval: allowSelfApproval,
       bin_retention_days: binDays.days,
       opened_events_keep_months: openedMonths.months,
+    };
+    // Its own row, what may be uploaded (the storage buckets too) and the country and currency with
+    // their locks, in one transaction: all of it is saved, or none.
+    const { error } = await serviceClient.rpc("save_organisation", {
+      p_organisation_id: org.id,
+      p_settings: settings,
+      p_upload: upload?.ok ? { types: upload.rules.types, max_mb: upload.rules.maxMb, mime_types: uploadMimeTypes(upload.rules.types) } : null,
+      p_country: country,
+      p_lock_country: lockCountry,
+      p_currency: currency,
+      p_lock_currency: lockCurrency,
+      p_actor: callerId,
+    });
+    // The settings kept by this running function are read afresh; the others catch up within half a minute.
+    forgetOrgLocale();
+    if (error) return internalError(request, error, "organisation save");
+    const saved: Record<string, unknown> = {
+      ...settings,
       default_country_code: country,
       lock_country: lockCountry,
       default_currency: currency,
@@ -973,10 +938,11 @@ Deno.serve((request) =>
     if ("error" in details) return jsonResponse({ error: details.error }, request, 400);
     const update: Record<string, unknown> = {
       name: details.name,
-      is_active: payload.isActive !== false,
       updated_at: new Date().toISOString(),
       updated_by: callerId,
     };
+    // Not sent, it stays as it is: a rename must not switch a type back on.
+    if ("isActive" in payload) update.is_active = payload.isActive !== false;
     if (details.sortOrder !== undefined) update.sort_order = details.sortOrder;
     const { data, error } = await serviceClient.from("engagement_types").update(update).eq("id", typeId).select("id");
     if (error) {
@@ -990,7 +956,7 @@ Deno.serve((request) =>
       action: "setting_saved",
       targetKind: "engagement_type",
       targetId: typeId,
-      detail: { name: details.name, isActive: payload.isActive !== false, businessUnitIds: details.unitIds },
+      detail: { name: details.name, ...("isActive" in payload ? { isActive: payload.isActive !== false } : {}), businessUnitIds: details.unitIds },
     });
     return jsonResponse({ message: "Engagement type updated." }, request);
   };
@@ -1031,9 +997,11 @@ Deno.serve((request) =>
     if (!isUuid(unitId)) return jsonResponse({ error: "A valid business unit id is required." }, request, 400);
     const details = unitName();
     if ("error" in details) return jsonResponse({ error: details.error }, request, 400);
+    // Not sent, it stays as it is: a rename must not switch a unit back on.
+    const active = "isActive" in payload ? { is_active: payload.isActive !== false } : {};
     const { data, error } = await serviceClient
       .from("business_units")
-      .update({ name: details.name, is_active: payload.isActive !== false, updated_at: new Date().toISOString(), updated_by: callerId })
+      .update({ name: details.name, ...active, updated_at: new Date().toISOString(), updated_by: callerId })
       .eq("id", unitId)
       .select("id");
     if (error) {
@@ -1041,7 +1009,7 @@ Deno.serve((request) =>
       return internalError(request, error, "business unit update");
     }
     if ((data ?? []).length === 0) return jsonResponse({ error: "Business unit not found." }, request, 404);
-    await history({ action: "setting_saved", targetKind: "business_unit", targetId: unitId, detail: { name: details.name, isActive: payload.isActive !== false } });
+    await history({ action: "setting_saved", targetKind: "business_unit", targetId: unitId, detail: { name: details.name, ...active } });
     return jsonResponse({ message: "Business unit updated." }, request);
   };
 
@@ -1097,6 +1065,7 @@ Deno.serve((request) =>
     if (!canManageMembers(globalAdmin, await roleInTeam(serviceClient, teamId, callerId))) {
       return jsonResponse({ error: "Only a team admin or a global admin can change this team's settings." }, request, 403);
     }
+    if (!(await teamExists(teamId))) return jsonResponse({ error: "Team not found." }, request, 404);
     const settings = normalizeTeamSettings(payload);
     if ("error" in settings) return jsonResponse({ error: settings.error }, request, 400);
     const { defaultEntityId, email, approverIds } = settings.value;
@@ -1173,13 +1142,20 @@ Deno.serve((request) =>
 
     if (categoryId) {
       if (!isUuid(categoryId)) return jsonResponse({ error: "Invalid category id." }, request, 400);
+      // The two switches stay as they are unless sent.
+      const { data: now, error: nowError } = await serviceClient
+        .from("document_categories").select("is_active, is_binding").eq("id", categoryId).maybeSingle();
+      if (nowError) return internalError(request, nowError, "category read");
+      if (!now) return jsonResponse({ error: "Category not found." }, request, 404);
+      const isActive = "isActive" in payload ? payload.isActive !== false : now.is_active === true;
+      const isBinding = "isBinding" in payload ? payload.isBinding === true : now.is_binding === true;
       // Files name their category by id, so a rename is this one row.
       const { data: found, error } = await serviceClient.rpc("update_document_category", {
         p_category_id: categoryId,
         p_name: details.name,
         p_code: code,
-        p_is_active: payload.isActive !== false,
-        p_is_binding: payload.isBinding === true,
+        p_is_active: isActive,
+        p_is_binding: isBinding,
         p_actor: callerId,
       });
       if (error) return isUniqueViolation(error) ? duplicate() : internalError(request, error, "category update");
@@ -1199,8 +1175,8 @@ Deno.serve((request) =>
         targetId: categoryId,
         detail: {
           name: details.name,
-          isActive: payload.isActive !== false,
-          isBinding: payload.isBinding === true,
+          isActive,
+          isBinding,
           ...(retention?.ok ? { retentionYears: retention.years } : {}),
         },
       });
