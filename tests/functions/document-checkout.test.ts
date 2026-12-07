@@ -3,6 +3,7 @@ import {
   CHECKOUT_HOURS,
   checkedOutMessage,
   checkInRefusal,
+  checkOutRightRefusal,
   checkoutCutoff,
   checkoutMarks,
   checkOutRefusal,
@@ -82,5 +83,14 @@ describe('checkoutMarks', () => {
     expect(checkoutMarks('u1', thandi)).toEqual({ checkedOutBy: 'Thandi Nkosi', checkedOutByMe: true })
     expect(checkoutMarks('u2', thandi)).toEqual({ checkedOutBy: 'Thandi Nkosi', checkedOutByMe: false })
     expect(checkoutMarks('u2', null)).toEqual({ checkedOutBy: null, checkedOutByMe: false })
+  })
+})
+
+describe('checkOutRightRefusal', () => {
+  it('is for whoever can add a version through the file\'s record', () => {
+    expect(checkOutRightRefusal(2, false)).toBeNull()
+    expect(checkOutRightRefusal(1, true)).toBeNull()
+    expect(checkOutRightRefusal(1, false)).toMatch(/add a version/)
+    expect(checkOutRightRefusal(0, true)).toMatch(/add a version/)
   })
 })

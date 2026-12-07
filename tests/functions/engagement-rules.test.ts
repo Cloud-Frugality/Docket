@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 // The REAL server rulebook: every path that writes an engagement or a client
 // goes through these rules, team checks included.
 import {
+  switchedOffTypeRefusal,
   clientCreateError,
   clientDeleteError,
   clientDetailsError,
@@ -13,7 +14,18 @@ import {
   engagementArchiveRefusal,
   engagementInputError,
   normalizeEngagementStatus,
+  restoresClient,
 } from '../../supabase/functions/_shared/engagement-rules.ts'
+
+describe('restoresClient', () => {
+  it('goes by Clients write, so Own restores only what the caller created', () => {
+    expect(restoresClient(true, 2, false)).toBe(true)
+    expect(restoresClient(true, 1, true)).toBe(true)
+    expect(restoresClient(true, 1, false)).toBe(false)
+    expect(restoresClient(true, 0, true)).toBe(false)
+    expect(restoresClient(false, 2, true)).toBe(false)
+  })
+})
 
 describe('normalizeEngagementStatus', () => {
   it('canonicalises case-insensitively', () => {
@@ -206,5 +218,14 @@ describe('addressBlock', () => {
       '1 Main Road\nCape Town\nWestern Cape 8001',
     )
     expect(addressBlock({ line1: '', line2: '', city: '', province: '', postalCode: '' })).toBe('')
+  })
+})
+
+describe('switchedOffTypeRefusal', () => {
+  it('lets an engagement keep a type that has since been switched off, but not take one afresh', () => {
+    expect(switchedOffTypeRefusal(false, 'audit', 'audit')).toBeNull()
+    expect(switchedOffTypeRefusal(false, 'audit', 'tax')).toMatch(/no longer in use/)
+    expect(switchedOffTypeRefusal(false, 'audit', null)).toMatch(/no longer in use/)
+    expect(switchedOffTypeRefusal(true, 'audit', null)).toBeNull()
   })
 })

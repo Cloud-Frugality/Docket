@@ -37,9 +37,9 @@ const BATCH_WORDS: Record<string, string> = {
 export function jobTitle(kind: string, payload: Record<string, unknown>, total: number): string {
   const name = typeof payload.name === "string" ? payload.name : "";
   const count = (noun: string) => `${total.toLocaleString("en-GB")} ${noun}${total === 1 ? "" : "s"}`;
-  if (kind === "delete_client") return `Deleting ${name || "a client"}`;
+  if (kind === "delete_client") return name ? `Deleting "${name}"` : "Deleting a client";
   if (kind === "batch") return `${BATCH_WORDS[String(payload.do)] ?? "Changing"} ${count("file")}`;
-  if (kind === "inspect_uploads") return `Checking ${count("upload")}${name ? ` to ${name}` : ""}`;
+  if (kind === "inspect_uploads") return `Checking ${count("upload")}${name ? ` to "${name}"` : ""}`;
   return "Working";
 }
 

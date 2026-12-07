@@ -23,6 +23,11 @@ describe('safeFileName', () => {
     expect(safeFileName('.env')).toBe('env')
   })
 
+  it('keeps a name with two dots in a row out of a path register would refuse', () => {
+    expect(safeFileName('Contract Acme Inc..pdf')).toBe('Contract-Acme-Inc.pdf')
+    expect(documentStoragePath('eng-1', 'abc', 'a...b..pdf')).not.toContain('..')
+  })
+
   it('replaces separators, spaces and non-ASCII rather than dropping them', () => {
     expect(safeFileName('purchase order 2026.pdf')).toBe('purchase-order-2026.pdf')
     expect(safeFileName('contrat_signé.pdf')).toBe('contrat_sign-.pdf')

@@ -94,3 +94,9 @@ describe('byPerson', () => {
     expect(grouped.get(PERSON)?.map((r) => r.file_name)).toEqual(['a', 'b'])
   })
 })
+
+describe('a file moved out of a place', () => {
+  it('is told to that place as moved away', () => {
+    expect(digestEmail([row({ action: 'moved_away', change: 'changed' })], 'now', 'UTC').text).toContain('Moved away: Lease <draft>.pdf')
+  })
+})

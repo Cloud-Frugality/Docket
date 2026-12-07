@@ -8,7 +8,7 @@ import { buildDisplayNameMap } from "../_shared/display-names.ts";
 import { loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { listArgs } from "../_shared/document-list.ts";
 import { inspectionRefusal } from "../_shared/document-rules.ts";
-import { APPROVAL_DECISIONS, APPROVAL_STATES, approvalRight, isHeld, MAX_DECISION_COMMENT, nextApprovalFor, outstandingApprovers, retainUntil, submitRefusal, type ApprovalRight } from "../_shared/file-approval.ts";
+import { APPROVAL_DECISIONS, APPROVAL_STATES, approvalRight, approveCounts, isHeld, MAX_DECISION_COMMENT, nextApprovalFor, outstandingApprovers, retainUntil, submitRefusal, type ApprovalRight } from "../_shared/file-approval.ts";
 import { loadRouting, type Routing } from "../_shared/approval-routing.ts";
 import { pathInReach } from "../_shared/document-access.ts";
 import { placeHold } from "../_shared/document-access-load.ts";
@@ -32,7 +32,7 @@ interface Standing {
 
 /** The file waits on something this caller can give now. */
 const waitsOn = (standing: Standing | null | undefined) =>
-  !!standing?.right.ok && (!standing.routing.requiresAll || standing.givesFor !== null);
+  !!standing?.right.ok && approveCounts({ ...standing.routing, givesFor: standing.givesFor });
 
 /**
  * Where each waiting file stands for the caller, by file id. A file goes to
@@ -183,15 +183,20 @@ export async function handleApproval(reader: Reader, request: Request, params: U
   if (error) return internalError(request, error, "read document");
   if (!row) return jsonResponse({ error: "Document not found." }, request, 404);
 
-  const [standing, writeLevel, deleteLevel, today, given, above] = await Promise.all([
+  const [standing, writeLevel, deleteLevel, today, given, above, kept] = await Promise.all([
     standingOn(serviceClient, callerId, row),
     callerLevel(serviceClient, callerId, ENTITY, "write"),
     callerLevel(serviceClient, callerId, ENTITY, "delete"),
     orgToday(serviceClient),
     serviceClient.from("document_approvals").select("profile_id").eq("record", record).eq("document_id", documentId),
     placeHold(serviceClient, record, String(row.record_id)),
+    // A hold and retention are the file's: held if any version is, retained until the latest day any version is.
+    serviceClient.from("files").select("on_hold, retain_until").eq("id", String(row.family_id)).maybeSingle(),
   ]);
   if (given.error) return internalError(request, given.error, "read approvals");
+  if (kept.error) return internalError(request, kept.error, "read file hold");
+  const onHold = kept.data?.on_hold === true || row.on_hold === true;
+  const retainedUntil = typeof kept.data?.retain_until === "string" ? kept.data.retain_until : (row.retain_until ?? null);
   const right = standing?.right ?? null;
   const routing = standing?.routing ?? null;
   // A file not yet waiting: who it would go to, worked out by the same routing a sent one uses.
@@ -259,12 +264,12 @@ export async function handleApproval(reader: Reader, request: Request, params: U
       // Approve gives one approval; for the group settles it without the rest.
       canApprove: waitsOn(standing),
       canApproveForGroup: right?.ok === true && outstanding.some((id) => id !== standing?.givesFor),
-      onHold: row.on_hold === true,
+      onHold,
       // On hold itself, or through its client or engagement.
-      held: isHeld({ onHold: row.on_hold === true }, above),
+      held: isHeld({ onHold }, above),
       canHold: deleteLevel >= LEVEL_ALL && !row.archived_at,
-      retainUntil: row.retain_until ?? null,
-      retained: typeof row.retain_until === "string" && row.retain_until > today,
+      retainUntil: retainedUntil,
+      retained: typeof retainedUntil === "string" && retainedUntil > today,
     },
   }, request);
 }
@@ -303,7 +308,7 @@ export async function handleDecide(ctx: MutationContext): Promise<Response> {
   let settledForGroup = false;
   if (decision === "approved" && routing.requiresAll) {
     if (forGroup && !comment) return jsonResponse({ error: "Say why you are approving for the group." }, request, 400);
-    if (!forGroup && givesFor === null) return jsonResponse({ error: "You have already approved this file." }, request, 400);
+    if (!forGroup && !approveCounts({ ...routing, givesFor })) return jsonResponse({ error: "You have already approved this file." }, request, 400);
     if (givesFor !== null) {
       const { error } = await serviceClient.from("document_approvals").upsert(
         { ...fileApprovals, profile_id: givesFor, approved_by: callerId },

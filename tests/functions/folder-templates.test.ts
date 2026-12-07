@@ -20,6 +20,8 @@ describe('parseTemplateFolders', () => {
     expect(parseTemplateFolders('Contracts').ok).toBe(false)
     expect(parseTemplateFolders(['Contracts//Signed']).ok).toBe(false)
     expect(parseTemplateFolders(['a/b/c/d/e/f']).ok).toBe(false)
+    expect(parseTemplateFolders([])).toEqual({ ok: false, error: 'A template needs at least one folder.' })
+    expect(parseTemplateFolders(['', '  ']).ok).toBe(false)
   })
 })
 

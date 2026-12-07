@@ -9,7 +9,7 @@ import { storedUploadRules } from "../_shared/upload-rules.ts";
 import { parseChecksOff } from "../_shared/file-inspection.ts";
 import { parseListColumns, storedListColumns } from "../_shared/list-columns.ts";
 import { changedKeys } from "../_shared/admin-events.ts";
-import { canManageMembers, cleanTeamDetails, normalizeTeamProfile, normalizeTeamSettings, normalizeMembers, normalizeTeamIds, personTeamsError, selfLockoutError, type TeamRole } from "../_shared/team-rules.ts";
+import { canManageMembers, cleanTeamDetails, joiningIds, newTeamChoices, normalizeTeamProfile, normalizeTeamSettings, normalizeMembers, normalizeTeamIds, personTeamsError, selfLockoutError, type TeamRole } from "../_shared/team-rules.ts";
 import { GLOBAL_ONLY, roleInTeam, type TeamContext, teamExists, theOrganisation } from "./context.ts";
 
 // Teams: who is in them, their profile (a global admin's) and their settings (their team admins').
@@ -111,6 +111,8 @@ return jsonResponse({
     foldersEnabled: org.folders_enabled !== false,
     // On: someone may approve a document they wrote.
     allowSelfApproval: org.allow_self_approval === true,
+    // On: a folder with files in it can be deleted, its files going to the recycle bin.
+    foldersDeletedWithFiles: org.folders_deleted_with_files === true,
     binRetentionDays: typeof org.bin_retention_days === "number" ? org.bin_retention_days : null,
     openedEventsKeepMonths: typeof org.opened_events_keep_months === "number" ? org.opened_events_keep_months : null,
     // The kinds of file that may be uploaded, and how big one may be.
@@ -253,20 +255,21 @@ export const saveMembers = async (ctx: TeamContext): Promise<Response> => {
   const lockout = selfLockoutError(callerId, globalAdmin, normalized.rows);
   if (lockout) return jsonResponse({ error: lockout }, request, 400);
 
-  // Every member must be a real, active person.
-  const ids = normalized.rows.map((r) => r.user_id);
+  // Who was in the team and as what, so the history says who came, went or changed role.
+  const { data: before, error: beforeErr } = await selectAllRows(() =>
+    serviceClient.from("team_members").select("user_id, role").eq("team_id", teamId).order("user_id")
+  );
+  if (beforeErr) return internalError(request, beforeErr, "member read");
+
+  // Everyone joining must be a real, active person.
+  const ids = joiningIds(normalized.rows, before.map((m) => String(m.user_id)));
   const { data: found, error: findErr } = await selectForIds(ids, (chunk) =>
     serviceClient.from("profiles").select("id").in("id", chunk).eq("status", "active").order("id")
   );
   if (findErr) return internalError(request, findErr, "member lookup");
   if (found.length !== ids.length) {
-    return jsonResponse({ error: "Every member must be an active person." }, request, 400);
+    return jsonResponse({ error: "Everyone added to the team must be an active person." }, request, 400);
   }
-
-  // Who was in the team and as what, so the history says who came, went or changed role.
-  const { data: before } = await selectAllRows(() =>
-    serviceClient.from("team_members").select("user_id, role").eq("team_id", teamId).order("user_id")
-  );
   const { error } = await serviceClient.rpc("replace_team_members", {
     p_team_id: teamId,
     p_rows: normalized.rows,
@@ -345,14 +348,24 @@ export const saveTeamSettings = async (ctx: TeamContext): Promise<Response> => {
   const settings = normalizeTeamSettings(payload);
   if ("error" in settings) return jsonResponse({ error: settings.error }, request, 400);
   const { defaultEntityId, email, approverIds } = settings.value;
-  if (defaultEntityId && !(await isLiveEntityOf(serviceClient, defaultEntityId, null))) {
-    return jsonResponse({ error: "That is not one of our live entities." }, request, 400);
+  // What the team already has stays allowed; only a new pick must be in use.
+  const [savedTeam, savedApprovers] = await Promise.all([
+    serviceClient.from("teams").select("default_entity_id").eq("id", teamId).maybeSingle(),
+    serviceClient.from("team_approvers").select("profile_id").eq("team_id", teamId),
+  ]);
+  if (savedTeam.error || savedApprovers.error) return internalError(request, savedTeam.error ?? savedApprovers.error, "team settings lookup");
+  const fresh = newTeamChoices(settings.value, {
+    defaultEntityId: typeof savedTeam.data?.default_entity_id === "string" ? savedTeam.data.default_entity_id : null,
+    approverIds: (savedApprovers.data ?? []).map((a) => String(a.profile_id)),
+  });
+  if (fresh.entityId && !(await isLiveEntityOf(serviceClient, fresh.entityId, null))) {
+    return jsonResponse({ error: "That is not one of our companies in use." }, request, 400);
   }
-  const people = await selectForIds(approverIds, (chunk) =>
+  const people = await selectForIds(fresh.approverIds, (chunk) =>
     serviceClient.from("profiles").select("id").in("id", chunk).eq("status", "active").order("id")
   );
   if (people.error) return internalError(request, people.error, "team settings lookup");
-  if (people.data.length !== approverIds.length) return jsonResponse({ error: "Every approver must be an active person." }, request, 400);
+  if (people.data.length !== fresh.approverIds.length) return jsonResponse({ error: "Every approver added must be an active person." }, request, 400);
   const { error } = await serviceClient.rpc("save_team_settings", {
     p_team_id: teamId,
     p_default_entity_id: defaultEntityId,

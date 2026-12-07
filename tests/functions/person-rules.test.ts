@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { changesOthersDelegate, normalizePersonDetails, normalizeSigning, touchesSigning } from '../../supabase/functions/_shared/person-rules.ts'
+import { accountDetails, changesOthersDelegate, normalizePersonDetails, normalizeSigning, touchesSigning } from '../../supabase/functions/_shared/person-rules.ts'
 
 const ME = '11111111-1111-4111-8111-111111111111'
 const YOU = '22222222-2222-4222-8222-222222222222'
@@ -67,5 +67,13 @@ describe('changesOthersDelegate', () => {
 
   it('flags a delegate on a person being invited', () => {
     expect(changesOthersDelegate({ callerId: ME, personId: null, current: null, next: YOU })).toBe(true)
+  })
+})
+
+describe('accountDetails', () => {
+  const details = { roleIds: ['r1'], expiresAt: '2027-01-01', lastSignInAtUtc: '2026-12-01T08:00:00Z' }
+  it('sends roles, expiry and last sign-in only to a reader of Users & Access Roles', () => {
+    expect(accountDetails(2, details)).toEqual(details)
+    expect(accountDetails(0, details)).toEqual({ roleIds: [], expiresAt: null, lastSignInAtUtc: null })
   })
 })

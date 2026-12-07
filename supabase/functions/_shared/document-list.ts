@@ -18,11 +18,11 @@ export const MAX_CUSTOM_FILTERS = 12;
 export const MAX_CUSTOM_VALUES = 100;
 
 /**
- * Free text as it goes into a filter. PostgREST's or() syntax gives commas,
- * brackets and quotes meaning, so they're dropped.
+ * Free text as it goes into a filter, kept as typed: the SQL quotes it and
+ * reads % and _ literally (private.find_like), so O'Brien finds O'Brien.
  */
 export function searchText(raw: string | null): string {
-  return (raw ?? "").replace(/[,()"'\\*%:]/g, " ").trim().slice(0, 100);
+  return (raw ?? "").trim().slice(0, 100);
 }
 
 /** The list's filters, as sent and checked. An empty list or text means no filter. */

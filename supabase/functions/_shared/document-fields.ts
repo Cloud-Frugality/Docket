@@ -72,16 +72,16 @@ export function parseCustomValues(
   for (const field of fields) {
     const value = typeof sent[field.key] === "number" ? String(sent[field.key]) : text(sent[field.key]);
     if (!value) {
-      if (field.required) return { ok: false, error: `${field.label} is required.` };
+      if (field.required) return { ok: false, error: `"${field.label}" is required.` };
       continue;
     }
-    if (value.length > MAX_FIELD_VALUE) return { ok: false, error: `${field.label} must be ${MAX_FIELD_VALUE} characters or fewer.` };
-    if (field.type === "number" && !Number.isFinite(Number(value))) return { ok: false, error: `${field.label} must be a number.` };
+    if (value.length > MAX_FIELD_VALUE) return { ok: false, error: `"${field.label}" must be ${MAX_FIELD_VALUE} characters or fewer.` };
+    if (field.type === "number" && !Number.isFinite(Number(value))) return { ok: false, error: `"${field.label}" must be a number.` };
     if (field.type === "date" && !(ISO_DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)))) {
-      return { ok: false, error: `${field.label} must be a date.` };
+      return { ok: false, error: `"${field.label}" must be a date.` };
     }
     if (field.type === "choice" && !field.options.includes(value)) {
-      return { ok: false, error: `${field.label} must be one of: ${field.options.join(", ")}.` };
+      return { ok: false, error: `"${field.label}" must be one of: ${field.options.join(", ")}.` };
     }
     values[field.key] = value;
   }

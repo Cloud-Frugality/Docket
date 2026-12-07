@@ -71,7 +71,7 @@ export function parseFormAnswers(
   for (const field of fields) {
     const value = sent[field.key];
     if (value !== undefined && value !== null && typeof value !== "string" && typeof value !== "number") {
-      return { ok: false, error: `${field.label} has an answer of the wrong kind.` };
+      return { ok: false, error: `"${field.label}" has an answer of the wrong kind.` };
     }
   }
   const checked = parseCustomValues(fields, sent);

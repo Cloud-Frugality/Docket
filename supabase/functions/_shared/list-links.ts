@@ -31,7 +31,7 @@ export function categoryOfferError(
   unitId: string | null,
   checkUnit: boolean,
 ): string | null {
-  if (typeId !== null && !isOffered(category.typeIds, typeId)) return `${category.name} is not offered for that engagement type.`;
-  if (checkUnit && !isOffered(category.unitIds, unitId)) return `${category.name} is not offered to that team's business unit.`;
+  if (typeId !== null && !isOffered(category.typeIds, typeId)) return `"${category.name}" is not offered for that engagement type.`;
+  if (checkUnit && !isOffered(category.unitIds, unitId)) return `"${category.name}" is not offered to that team's business unit.`;
   return null;
 }

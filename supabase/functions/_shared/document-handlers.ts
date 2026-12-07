@@ -974,6 +974,48 @@ export async function handleDeleteDocument(
   request: Request,
   payload: Record<string, unknown>,
 ): Promise<Response> {
+  const found = await removable(ctx, cfg, request, payload);
+  if (found instanceof Response) return found;
+  const { doc } = found;
+  if (doc.archived_at) return jsonResponse({ message: "Document removed." }, request);
+  const documentId = doc.id;
+
+  const { error: archiveError } = await ctx.serviceClient
+    .from(cfg.table)
+    .update({ archived_at: new Date().toISOString(), archived_by: ctx.callerId })
+    .eq("id", documentId);
+  // Without this version the file goes by its earlier version's name, which another file here may now have.
+  if (clashOf(archiveError) === "name") {
+    return jsonResponse({ error: "Another file here now has the name this file's earlier version had, so it can't be deleted. Rename or move that file first." }, request, 409);
+  }
+  if (archiveError) return internalError(request, archiveError, `remove ${cfg.entityLabel} document`);
+  await logDocumentEvent(ctx.serviceClient, historyOf(cfg, doc), "removed", ctx.callerId);
+
+  return jsonResponse({ message: "Document removed." }, request);
+}
+
+/**
+ * Whether a version could be removed now, answered as handleDeleteDocument
+ * would refuse it, without removing it. Deleting a folder with its files asks
+ * this for every version first, so the folder goes only if all of them can.
+ */
+export async function handleRemovalCheck(
+  ctx: DocumentHandlerContext,
+  cfg: DocumentEntityConfig,
+  request: Request,
+  payload: Record<string, unknown>,
+): Promise<Response> {
+  const found = await removable(ctx, cfg, request, payload);
+  return found instanceof Response ? found : jsonResponse({ message: "It can be removed." }, request);
+}
+
+/** The version named, when the caller may remove it (or it is already removed), or the response that refuses it. */
+async function removable(
+  ctx: DocumentHandlerContext,
+  cfg: DocumentEntityConfig,
+  request: Request,
+  payload: Record<string, unknown>,
+): Promise<{ doc: DocumentRow } | Response> {
   const { serviceClient, callerId } = ctx;
 
   const documentId = typeof payload.documentId === "string" ? payload.documentId.trim() : "";
@@ -984,7 +1026,7 @@ export async function handleDeleteDocument(
   const { doc, error } = await readDocument(ctx, cfg, documentId);
   if (error) return internalError(request, error, `read ${cfg.entityLabel} document`);
   if (!doc) return jsonResponse({ error: "Document not found." }, request, 404);
-  if (doc.archived_at) return jsonResponse({ message: "Document removed." }, request);
+  if (doc.archived_at) return { doc };
 
   const deleteLevel = await documentsDeleteLevel(ctx);
   // The uploader's route needs write on the record, as uploading did; the
@@ -1010,15 +1052,7 @@ export async function handleDeleteDocument(
     deleteLevel,
   });
   if (refusal) return jsonResponse({ error: refusal }, request, 403);
-
-  const { error: archiveError } = await serviceClient
-    .from(cfg.table)
-    .update({ archived_at: new Date().toISOString(), archived_by: callerId })
-    .eq("id", documentId);
-  if (archiveError) return internalError(request, archiveError, `remove ${cfg.entityLabel} document`);
-  await logDocumentEvent(serviceClient, historyOf(cfg, doc), "removed", callerId);
-
-  return jsonResponse({ message: "Document removed." }, request);
+  return { doc };
 }
 
 /** POST { documentId }: restore a removed file. Needs Documents delete (All,

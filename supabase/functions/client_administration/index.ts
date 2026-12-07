@@ -12,6 +12,7 @@ import {
   clientCreateError,
   clientDetailsError,
   duplicateNameError,
+  restoresClient,
 } from "../_shared/engagement-rules.ts";
 import { clientsFor, placesFor, teamParam } from "../_shared/document-access-load.ts";
 import { clientDocumentConfig, clientRefusal, type RecordContext } from "../_shared/record-documents.ts";
@@ -272,7 +273,7 @@ async function handleArchivedClients(ctx: RecordContext, request: Request, teamI
       archivedAtUtc: c.archived_at,
       archivedByDisplayName: typeof c.archived_by === "string" ? (names.get(c.archived_by) ?? "Unknown") : null,
       // Bringing it back is set_archived, for whoever may change it.
-      canRestore: writeLevel > 0 && canEdit.has(String(c.id)) && (!ctx.ownOnly || c.created_by === callerId),
+      canRestore: restoresClient(canEdit.has(String(c.id)), writeLevel, c.created_by === callerId),
     })),
   }, request);
 }

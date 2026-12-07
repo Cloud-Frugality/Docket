@@ -5,9 +5,9 @@ import type { ServiceClient } from "../_shared/service-client.ts";
 import { buildDisplayNameMap } from "../_shared/display-names.ts";
 import { appToday } from "../_shared/app-date.ts";
 import { expiryForSave, isEmail, isIsoDateString, isMissingReference, isPersonName, isUuid, likeExact, MAX_NAME, overMaxLength } from "../_shared/validation.ts";
-import { LEVEL_OWN, requirePermission, type AccessAction } from "../_shared/permissions.ts";
+import { callerLevel, LEVEL_OWN, requirePermission, type AccessAction } from "../_shared/permissions.ts";
 import { selectAllRows, selectForIds } from "../_shared/paging.ts";
-import { changesOthersDelegate, inviteRefusal, normalizePersonDetails, normalizeSigning, touchesSigning } from "../_shared/person-rules.ts";
+import { accountDetails, changesOthersDelegate, inviteRefusal, normalizePersonDetails, normalizeSigning, touchesSigning } from "../_shared/person-rules.ts";
 import { isLiveEntityOf } from "../_shared/legal-entities.ts";
 import { effectiveCountry, loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { logAdminEvent } from "../_shared/admin-events.ts";
@@ -64,6 +64,11 @@ async function rolesKeepAdministrator(serviceClient: ServiceClient, roleIds: str
 const LAST_ADMIN_ERROR =
   "This is the last administrator. Give somebody else Access Roles write first, or there will be nobody left who can restore access.";
 
+const LAST_ADMIN_EXPIRY_ERROR =
+  "This is the last administrator without an end date, so their access can't be given one. Give somebody else Access Roles write first, or there will be nobody left who can restore access.";
+
+const KEPT_RECORDS_ERROR = "This person has created records that must be kept. Disable them instead.";
+
 const NO_PERSON = "Person not found.";
 const NO_SUCH_ROLE = "One of those access roles no longer exists.";
 
@@ -113,8 +118,10 @@ Deno.serve((request) =>
       const creatorIds = (people ?? [])
         .flatMap((p) => [p.created_by, p.delegate_id])
         .filter((id): id is string => typeof id === "string");
+      // Roles, expiry and last sign-in go only to a reader of Users & Access Roles.
+      const accountLevel = await callerLevel(serviceClient, callerId, ACCOUNT_ENTITY, "read");
       const [roleResult, displayNameById] = await Promise.all([
-        ids.length > 0
+        ids.length > 0 && accountLevel > 0
           ? selectForIds(ids, (chunk) => serviceClient.from("user_access_roles").select("user_id, role_id").in("user_id", chunk))
           : Promise.resolve({ data: [], error: null }),
         buildDisplayNameMap(serviceClient, creatorIds),
@@ -149,13 +156,15 @@ Deno.serve((request) =>
           lastName: typeof p.last_name === "string" ? p.last_name : "",
           email: typeof p.email === "string" ? p.email : "",
           status: p.status === "disabled" ? "disabled" : "active",
-          expiresAt: typeof p.expires_at === "string" ? p.expires_at : null,
-          roleIds: roleIdsByUser.get(String(p.id)) ?? [],
+          ...accountDetails(accountLevel, {
+            roleIds: roleIdsByUser.get(String(p.id)) ?? [],
+            expiresAt: typeof p.expires_at === "string" ? p.expires_at : null,
+            lastSignInAtUtc: lastSignInById.get(String(p.id)) ?? null,
+          }),
           createdAtUtc: typeof p.created_at === "string" ? p.created_at : "",
           createdByDisplayName: typeof p.created_by === "string"
             ? (displayNameById.get(p.created_by) ?? "Unknown")
             : "Unknown",
-          lastSignInAtUtc: lastSignInById.get(String(p.id)) ?? null,
           invitePending: invitePending.has(String(p.id)),
           // What documents and approvals need.
           phone: typeof p.phone === "string" ? p.phone : "",
@@ -357,6 +366,19 @@ Deno.serve((request) =>
         // A lapsed date sent back unchanged is dropped, or re-enabling would be
         // undone by the next hourly run.
         update.expires_at = expiryForSave(current.status === "disabled", expiresAt, appToday(new Date(), (await loadOrgLocale(serviceClient)).timeZone));
+        // An administrator with an end date isn't counted as one who remains, so the last one can't be given one:
+        // when it passed, nobody would be left who can restore access.
+        if (typeof update.expires_at === "string" && (await wouldStrandTheSystem(serviceClient, personId))) {
+          let roleIds = wantsRoles ? (cleanRoleIds(payload.roleIds) ?? []) : null;
+          if (!roleIds) {
+            const { data: held, error: heldError } = await serviceClient.from("user_access_roles").select("role_id").eq("user_id", personId);
+            if (heldError) return internalError(request, heldError);
+            roleIds = ((held ?? []) as Array<{ role_id: string }>).map((r) => r.role_id);
+          }
+          if (roleIds.length > 0 && (await rolesKeepAdministrator(serviceClient, roleIds))) {
+            return jsonResponse({ error: LAST_ADMIN_EXPIRY_ERROR }, request, 400);
+          }
+        }
       }
 
       let roles: { from: string[]; to: string[] } | null = null;
@@ -481,7 +503,7 @@ Deno.serve((request) =>
 
     // Deleting the login cascades the profile. created_by columns reference
     // auth.users ON DELETE RESTRICT, so someone who authored records can't be
-    // deleted; disable them instead.
+    // deleted, and nor can someone in a file's history; disable them instead.
     async function handleDelete(): Promise<Response> {
       if (personId === callerId) {
         return jsonResponse({ error: "You can't delete your own account." }, request, 400);
@@ -491,12 +513,16 @@ Deno.serve((request) =>
       if (await wouldStrandTheSystem(serviceClient, personId)) {
         return jsonResponse({ error: LAST_ADMIN_ERROR }, request, 400);
       }
+      // Their files' history, uploads and decisions would lose who did them, so they are kept.
+      const { data: worked, error: workedError } = await serviceClient.rpc("person_has_file_work", { p_user: personId });
+      if (workedError) return internalError(request, workedError, "check file history");
+      if (worked === true) return jsonResponse({ error: KEPT_RECORDS_ERROR }, request, 409);
       // Read before it goes: the history keeps the name, since the profile won't.
       const { data: leaving } = await serviceClient.from("profiles").select("full_name").eq("id", personId).maybeSingle();
       const { error } = await serviceClient.auth.admin.deleteUser(personId);
       if (error) {
         if (/foreign key|violates|database error|unexpected failure/i.test(String(error.message))) {
-          return jsonResponse({ error: "This person has created records that must be kept. Disable them instead." }, request, 409);
+          return jsonResponse({ error: KEPT_RECORDS_ERROR }, request, 409);
         }
         return internalError(request, error);
       }

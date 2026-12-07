@@ -12,6 +12,7 @@ import {
   engagementArchiveRefusal,
   engagementInputError,
   normalizeEngagementStatus,
+  switchedOffTypeRefusal,
 } from "../_shared/engagement-rules.ts";
 import { engagementsFor, placeFor, placesFor, teamParam } from "../_shared/document-access-load.ts";
 import { placeRefusal } from "../_shared/document-access.ts";
@@ -38,11 +39,14 @@ import { checkFormAnswers } from "../_shared/form-field-sets.ts";
 
 /** The client and type an engagement points at exist and are usable; else
  *  the refusal message. A new engagement also needs its client's team active.
+ *  The type an engagement already has (`keptTypeId`) passes even if since
+ *  switched off, so an unrelated edit doesn't trip on it.
  *  Returns the client's team, which the engagement takes. */
 async function referencesError(
   serviceClient: ServiceClient,
   input: { clientId: string; engagementTypeId: string },
   creating: boolean,
+  keptTypeId: string | null = null,
 ): Promise<{ error: string; statusCode: number } | { teamId: string }> {
   const [client, type] = await Promise.all([
     serviceClient.from("clients").select("archived_at, team_id, teams(is_active)").eq("id", input.clientId).maybeSingle(),
@@ -55,7 +59,8 @@ async function referencesError(
   if (!client.data) return { error: "Client not found.", statusCode: 404 };
   if (client.data.archived_at) return { error: ARCHIVED_CLIENT, statusCode: 400 };
   if (!type.data) return { error: "That engagement type does not exist.", statusCode: 400 };
-  if (!type.data.is_active) return { error: "That engagement type is no longer in use.", statusCode: 400 };
+  const switchedOff = switchedOffTypeRefusal(type.data.is_active === true, input.engagementTypeId, keptTypeId);
+  if (switchedOff) return { error: switchedOff, statusCode: 400 };
   if (creating && (client.data.teams as { is_active?: unknown } | null)?.is_active === false) {
     return { error: "That client's team is inactive.", statusCode: 400 };
   }
@@ -312,10 +317,11 @@ async function handleUpdateEngagement(
 
   const refused = await recordPlaceError(ctx, "engagement", engagementId, "write");
   if (refused) return jsonResponse({ error: refused.error }, request, refused.status);
-  const refs = await referencesError(serviceClient, { clientId: existing.clientId, ...fields }, false);
-  if ("error" in refs) return jsonResponse({ error: refs.error }, request, refs.statusCode);
   const { data: chosen } = await serviceClient
     .from("engagements").select("our_entity_id, client_entity_id, engagement_type_id, custom").eq("id", engagementId).maybeSingle();
+  const keptTypeId = typeof chosen?.engagement_type_id === "string" ? chosen.engagement_type_id : null;
+  const refs = await referencesError(serviceClient, { clientId: existing.clientId, ...fields }, false, keptTypeId);
+  if ("error" in refs) return jsonResponse({ error: refs.error }, request, refs.statusCode);
   // The type it already has stays allowed; a new type is held to the business unit's list.
   if (chosen?.engagement_type_id !== fields.engagementTypeId) {
     const offerError = await typeOfferError(serviceClient, fields.engagementTypeId, existing.teamId);

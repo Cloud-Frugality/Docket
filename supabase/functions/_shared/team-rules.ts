@@ -103,6 +103,14 @@ export function selfLockoutError(callerId: string, isGlobalAdmin: boolean, rows:
     : "You cannot remove yourself as a team admin. Ask another team admin or a global admin to do it.";
 }
 
+/**
+ * Who a members save adds to the team. Only they must be active: someone
+ * disabled since they joined stays as they are, so the rest can still be saved.
+ */
+export function joiningIds(rows: MemberRow[], currentIds: readonly string[]): string[] {
+  return rows.map((r) => r.user_id).filter((id) => !currentIds.includes(id));
+}
+
 /** A name and description, trimmed, or why they're refused. `noun` names the
  *  thing in the message: teams and the other named lists (engagement types,
  *  templates, categories) share the same caps. */
@@ -178,4 +186,20 @@ export function normalizeTeamSettings(payload: Record<string, unknown>): { value
   if (!approverIds) return { error: "Approvers must be a list of people." };
   if (approverIds.length > 50) return { error: "A team can have at most 50 default approvers." };
   return { value: { defaultEntityId: entity, email, approverIds } };
+}
+
+/**
+ * What a settings save newly picks, so only that must be active: a company
+ * switched off or an approver disabled since it was saved stays as it is,
+ * and the email can still be changed.
+ */
+export function newTeamChoices(
+  sent: TeamSettings,
+  saved: { defaultEntityId: string | null; approverIds: readonly string[] },
+): { entityId: string | null; approverIds: string[] } {
+  const same = (a: string | null, b: string | null) => (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
+  return {
+    entityId: sent.defaultEntityId && !same(sent.defaultEntityId, saved.defaultEntityId) ? sent.defaultEntityId : null,
+    approverIds: sent.approverIds.filter((id) => !saved.approverIds.some((s) => same(s, id))),
+  };
 }

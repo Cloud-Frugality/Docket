@@ -23,12 +23,12 @@ import { BULK_ACTIONS, takeBulkToken } from '../../supabase/functions/_shared/ra
 
 describe('jobTitle', () => {
   it('says what a job is doing in a few words', () => {
-    expect(jobTitle('delete_client', { name: 'Northwind Health' }, 4200)).toBe('Deleting Northwind Health')
+    expect(jobTitle('delete_client', { name: 'Northwind Health' }, 4200)).toBe('Deleting "Northwind Health"')
     expect(jobTitle('delete_client', {}, 4200)).toBe('Deleting a client')
     expect(jobTitle('batch', { do: 'remove' }, 1200)).toBe('Removing 1,200 files')
     expect(jobTitle('batch', { do: 'dispose' }, 1)).toBe('Disposing of 1 file')
     expect(jobTitle('batch', { do: 'extend_retention' }, 300)).toBe('Extending retention on 300 files')
-    expect(jobTitle('inspect_uploads', { name: 'Audit 2026' }, 40)).toBe('Checking 40 uploads to Audit 2026')
+    expect(jobTitle('inspect_uploads', { name: 'Audit 2026' }, 40)).toBe('Checking 40 uploads to "Audit 2026"')
     expect(jobTitle('inspect_uploads', {}, 1)).toBe('Checking 1 upload')
   })
 })

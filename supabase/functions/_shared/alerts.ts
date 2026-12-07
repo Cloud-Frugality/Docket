@@ -154,6 +154,8 @@ const ACTION_WORDS: Record<string, string> = {
   details_changed: "Details changed",
   renamed: "Renamed",
   moved: "Moved here",
+  // Told to the place a file was moved out of.
+  moved_away: "Moved away",
   approved: "Approved",
   sent_back: "Sent back",
   checked_in: "Checked in",

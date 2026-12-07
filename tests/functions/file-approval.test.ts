@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   approvalRight,
+  approveCounts,
   approverPool,
   groupPool,
   MAX_GROUP_NAME,
@@ -130,6 +131,14 @@ describe('groups where everyone must approve', () => {
   })
   it('gives nothing for someone outside the group', () => {
     expect(nextApprovalFor({ callerId: 'me', pool: ['a'], delegatorIds: ['elsewhere'], approvedIds: [] })).toBeNull()
+  })
+  it('lets an approver settle a file once nobody left in the group has an approval to give', () => {
+    // Cara left the group: Ann and Ben have both approved, so either one's Approve settles it.
+    expect(approveCounts({ requiresAll: true, givesFor: null, pool: ['ann', 'ben'], approvedIds: ['ann', 'ben'] })).toBe(true)
+    // While someone else is still to approve, a second Approve from Ann counts for nothing.
+    expect(approveCounts({ requiresAll: true, givesFor: null, pool: ['ann', 'ben', 'cara'], approvedIds: ['ann', 'ben'] })).toBe(false)
+    expect(approveCounts({ requiresAll: true, givesFor: 'cara', pool: ['ann', 'ben', 'cara'], approvedIds: ['ann', 'ben'] })).toBe(true)
+    expect(approveCounts({ requiresAll: false, givesFor: null, pool: ['ann'], approvedIds: [] })).toBe(true)
   })
 })
 

@@ -6,7 +6,7 @@ import { isUuid } from "../_shared/validation.ts";
 import { buildDisplayNameMap } from "../_shared/display-names.ts";
 import { loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { readCheckout, updateDocumentMetadata } from "../_shared/document-handlers.ts";
-import { checkInRefusal, checkoutCutoff, checkOutRefusal, liveCheckout, parseCheckoutNote } from "../_shared/document-checkout.ts";
+import { checkInRefusal, checkoutCutoff, checkOutRefusal, checkOutRightRefusal, liveCheckout, parseCheckoutNote } from "../_shared/document-checkout.ts";
 import { batchSummary, MAX_BATCH_ITEMS, parseBatch } from "../_shared/document-list.ts";
 import { cancelRefusal, MAX_JOB_BATCH_ITEMS, mayManageJob } from "../_shared/jobs.ts";
 import { cancelJob, queueJob } from "../_shared/job-store.ts";
@@ -43,10 +43,11 @@ export async function handleSetHold(ctx: MutationContext): Promise<Response> {
   if (file instanceof Response) return file;
   const viewOnly = await viewOnlyRefusal(ctx, file.row);
   if (viewOnly) return viewOnly;
+  // A hold is the file's, so it is set or lifted on every version of it.
   const { error } = await serviceClient
     .from(file.table)
     .update({ on_hold: payload.onHold, hold_by: payload.onHold ? callerId : null, hold_at: payload.onHold ? new Date().toISOString() : null })
-    .eq("id", file.row.id);
+    .eq("file_id", file.row.family_id);
   if (error) return internalError(request, error, "hold document");
   await logDocumentEvent(serviceClient, file.row, payload.onHold ? "hold_set" : "hold_lifted", callerId);
   return jsonResponse({ message: payload.onHold ? "On hold." : "Hold lifted." }, request);
@@ -69,6 +70,17 @@ export async function handleCheckOut(ctx: MutationContext): Promise<Response> {
   if (viewOnly) return viewOnly;
   const familyId = String(file.row.family_id);
   try {
+    // Edit by where it sits is capped by the access role, as a new version is.
+    const onClient = file.row.record === "client";
+    const writeLevel = await callerLevel(serviceClient, callerId, onClient ? "Clients" : "Engagements", "write");
+    let theirs = !onClient && ctx.caller.teamIds.includes(String(file.row.team_id));
+    if (onClient && writeLevel === LEVEL_OWN) {
+      const { data, error } = await serviceClient.from("clients").select("created_by").eq("id", String(file.row.record_id)).maybeSingle();
+      if (error) throw error;
+      theirs = data?.created_by === callerId;
+    }
+    const noRight = checkOutRightRefusal(writeLevel, theirs);
+    if (noRight) return jsonResponse({ error: noRight }, request, 403);
     const [current, { timeZone, dateFormat }, names] = await Promise.all([
       readCheckout(serviceClient, familyId),
       loadOrgLocale(serviceClient),

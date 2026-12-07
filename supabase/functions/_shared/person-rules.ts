@@ -112,3 +112,15 @@ export function inviteRefusal(error: { status?: unknown; message?: unknown }): {
 export function touchesSigning(payload: Record<string, unknown>): boolean {
   return "canSign" in payload || "signingLimit" in payload;
 }
+
+/**
+ * A person's access roles, Access Expires date and last sign-in, for the
+ * people list: only someone with Users & Access Roles read is sent them, as
+ * the person panel and the save already assume. Others get empty ones.
+ */
+export function accountDetails(
+  accountReadLevel: number,
+  details: { roleIds: string[]; expiresAt: string | null; lastSignInAtUtc: string | null },
+): { roleIds: string[]; expiresAt: string | null; lastSignInAtUtc: string | null } {
+  return accountReadLevel > 0 ? details : { roleIds: [], expiresAt: null, lastSignInAtUtc: null };
+}

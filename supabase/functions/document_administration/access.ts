@@ -15,6 +15,8 @@ import { type Reader } from "./reading.ts";
 
 // The column that names each kind of item in document_access and document_shares.
 const ITEM_COLUMN: Record<string, string> = { client: "client_id", engagement: "engagement_id", folder: "folder_id", file: "family_id" };
+// Every item column, sent empty, so an upsert names the whole unique key.
+const SHARE_ITEM_NONE = { client_id: null, engagement_id: null, folder_id: null, family_id: null };
 
 export const ITEM_TABLE: Record<string, string> = { client: "clients", engagement: "engagements", folder: "document_folders" };
 
@@ -270,14 +272,14 @@ export async function handleAddShare(ctx: MutationContext): Promise<Response> {
   if (!who.data) return jsonResponse({ error: personId ? "Share with an active person." : "That team does not exist." }, request, 400);
 
   const column = ITEM_COLUMN[target.kind];
-  const { data: existing, error: existingError } = await serviceClient
-    .from("document_shares").select("id").eq(column, target.id).eq(personId ? "profile_id" : "team_id", personId ?? teamId).limit(1).maybeSingle();
-  if (existingError) return internalError(request, existingError, "read share");
-  const { data: saved, error } = existing
-    ? await serviceClient.from("document_shares").update({ expires_at: expiry.expiresAt, shared_by: callerId }).eq("id", existing.id).select("id").single()
-    : await serviceClient.from("document_shares")
-      .insert({ [column]: target.id, profile_id: personId, team_id: teamId, expires_at: expiry.expiresAt, shared_by: callerId })
-      .select("id").single();
+  // One share an item and recipient (document_shares_one_each), so two shares
+  // sent at once end as one row, and a second share changes the end date.
+  const { data: saved, error } = await serviceClient.from("document_shares")
+    .upsert(
+      { ...SHARE_ITEM_NONE, [column]: target.id, profile_id: personId, team_id: teamId, expires_at: expiry.expiresAt, shared_by: callerId },
+      { onConflict: "client_id,engagement_id,folder_id,family_id,profile_id,team_id" },
+    )
+    .select("id").single();
   if (error || !saved) return internalError(request, error, "save share");
   if (item.file) {
     const name = personId ? ((await buildDisplayNameMap(serviceClient, new Set([personId]))).get(personId) ?? "Unknown") : String(who.data.name);

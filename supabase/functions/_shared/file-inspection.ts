@@ -176,20 +176,45 @@ function xmlPlain(text: string): string {
   });
 }
 
-// What runs when double-clicked, wherever it is inside a document.
-const PROGRAM = /\.(exe|dll|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|jar|msi|lnk)$/i;
+// What runs when double-clicked, wherever it is inside a document: most of Outlook's own blocked list.
+// The two-letter vb and ws are left out, as they turn up by chance in a packaged object's bytes.
+const PROGRAM_ENDINGS =
+  "exe|dll|scr|com|pif|bat|cmd|ps1|ps1xml|ps2|psc1|psc2|psm1|vbs|vbe|js|jse|wsc|wsf|wsh|sct|hta|jar|msi|msp|mst|msc|lnk|cpl|reg|" +
+  "inf|ins|isp|chm|hlp|scf|shb|shs|url|xll|gadget|application|appref-ms|settingcontent-ms|appx|appxbundle|msix|msixbundle";
+const PROGRAM = new RegExp(`\\.(${PROGRAM_ENDINGS})$`, "i");
 
-// A program's name as a packaged object keeps it: one-byte characters, then a zero.
-// eslint-disable-next-line no-control-regex
-const PACKED_PROGRAM = /\.(exe|dll|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|jar|msi|lnk)\0/i;
+// A program's name as a packaged object keeps it: one-byte characters, then a zero. Windows drops
+// full stops and spaces from the end of a name, so a few may come between the ending and the zero.
+const PACKED_PROGRAM = new RegExp(`\\.(${PROGRAM_ENDINGS})[. ]{0,16}\\0`, "i");
 /** Whether a packaged object's bytes name a program. Read a piece at a time, so a large one is never one long string. */
 function namesProgram(data: Uint8Array): boolean {
   const PIECE = 4 * 1024 * 1024;
   // Each piece starts a little before the last ended, so a name across the join is still seen.
-  for (let at = 0; at < data.length; at += PIECE - 16) {
+  for (let at = 0; at < data.length; at += PIECE - 64) {
     if (PACKED_PROGRAM.test(latin1(data.subarray(at, at + PIECE)))) return true;
   }
   return false;
+}
+
+const RELATIONSHIP_START = /<(?:[\w.-]{1,64}:)?Relationship\b/iy;
+const MAX_TAG = 8 * 1024;
+
+/**
+ * Every Relationship tag in a .rels part, found by hand: a pattern reading from each start to the next ">"
+ * took minutes on a crafted file with no ">" in it. Null when a tag never closes or is longer than any real
+ * one, so the file is refused as unreadable.
+ */
+export function relationshipTags(text: string): string[] | null {
+  const tags: string[] = [];
+  for (let at = text.indexOf("<"); at >= 0; at = text.indexOf("<", at + 1)) {
+    RELATIONSHIP_START.lastIndex = at;
+    if (!RELATIONSHIP_START.test(text)) continue;
+    const end = text.indexOf(">", at);
+    if (end < 0 || end - at > MAX_TAG) return null;
+    tags.push(text.slice(at, end + 1));
+    at = end;
+  }
+  return tags;
 }
 
 // What a relationship may not bring in from somewhere else: a linked object, a frame, a sub-document or the template.
@@ -269,7 +294,12 @@ async function inspectZip(bytes: Uint8Array, ending: string): Promise<Finding[]>
     }
     relsLeft -= read.data.length;
     // The tag may carry a prefix, and its values may be written in character references.
-    for (const relationship of textOf(read.data).match(/<(?:[\w.-]+:)?Relationship\b[^>]*>/gi) ?? []) {
+    const relationships = relationshipTags(textOf(read.data));
+    if (!relationships) {
+      found.push("unreadable");
+      continue;
+    }
+    for (const relationship of relationships) {
       const target = /\bTarget\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(relationship);
       const plain = xmlPlain(relationship);
       if (FETCHED_KIND.test(plain) && isElsewhere(xmlPlain(target?.[1] ?? target?.[2] ?? ""))) found.push("template");
@@ -544,8 +574,10 @@ const PDF_UNPACK_LIMIT = 64 * 1024 * 1024;
 
 const PDF_NAME_END = new Set([0, 9, 10, 12, 13, 32, 37, 40, 41, 47, 60, 62, 91, 93, 123, 125]);
 
+const DICT_START = ascii("<<");
+
 /** The names (/Like /This) between two points, with #xx escapes read as the characters they stand for. */
-function pdfNames(bytes: Uint8Array, from: number, end: number, into: Set<string>): void {
+function plainNames(bytes: Uint8Array, from: number, end: number, into: Set<string>): void {
   for (let at = bytes.indexOf(0x2f, from); at >= 0 && at < end; at = bytes.indexOf(0x2f, at + 1)) {
     let name = "";
     for (let i = at + 1; i < end && name.length < 16 && !PDF_NAME_END.has(bytes[i]); i++) {
@@ -561,6 +593,50 @@ function pdfNames(bytes: Uint8Array, from: number, end: number, into: Set<string
     }
     into.add(name);
   }
+}
+
+/**
+ * The names between two points, leaving out text in brackets: that is a string, so a link to
+ * ".../JavaScript/..." or a title "HTML/CSS/JS" is not read as names. A "string" that never closes, or that
+ * holds a dictionary or an object, is read as names after all, so brackets can't hide an object that a reader
+ * goes straight to by its offset.
+ */
+function pdfNames(bytes: Uint8Array, from: number, end: number, into: Set<string>): void {
+  let comment = false;
+  let at = from;
+  for (let i = from; i < end; i++) {
+    const b = bytes[i];
+    // A "(" in a comment starts no string.
+    if (b === 0x25) comment = true;
+    else if (b === 10 || b === 13) comment = false;
+    // A bracket inside a name ends the name, so it opens a string here too.
+    if (b !== 0x28 || comment) continue;
+    const close = pdfStringEnd(bytes, i, end);
+    if (close < 0) break;
+    // One holding a dictionary or object is read whole later, never searched for strings again, so each
+    // byte is looked at a few times at most.
+    if (find(bytes, DICT_START, i, close) < 0 && !holdsObjects(bytes, i, close)) {
+      plainNames(bytes, at, i, into);
+      at = close + 1;
+    }
+    i = close;
+  }
+  plainNames(bytes, at, end, into);
+}
+
+/** Where the string opened at `open` closes, counting nested brackets and backslash escapes; -1 when it doesn't close before `end`. */
+function pdfStringEnd(bytes: Uint8Array, open: number, end: number): number {
+  let depth = 0;
+  for (let i = open; i < end; i++) {
+    if (bytes[i] === 0x5c) {
+      i++;
+    } else if (bytes[i] === 0x28) {
+      depth++;
+    } else if (bytes[i] === 0x29 && --depth === 0) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 const PDF_SPACE = new Set([0, 9, 10, 12, 13, 32]);
@@ -596,6 +672,19 @@ function holdsObjects(bytes: Uint8Array, start: number, stop: number): boolean {
     if (at >= 2 && PDF_SPACE.has(bytes[at - 1]) && bytes[at - 2] >= 0x30 && bytes[at - 2] <= 0x39) return true;
   }
   return false;
+}
+
+/**
+ * A PDF stream's bytes unpacked. The line break before "endstream" isn't part of the data, and Deno's unpacker
+ * throws on bytes past the end before giving anything back, so it is dropped first. The data itself can end in
+ * one of those bytes, so the whole stream is tried too.
+ */
+async function inflateStream(data: Uint8Array, limit: number): Promise<Uint8Array | null> {
+  let end = data.length;
+  if (data[end - 1] === 10) end--;
+  if (data[end - 1] === 13) end--;
+  const trimmed = end < data.length ? await inflate(data.subarray(0, end), "deflate", limit) : null;
+  return trimmed ?? await inflate(data, "deflate", limit);
 }
 
 async function inspectPdf(bytes: Uint8Array): Promise<Finding[]> {
@@ -635,7 +724,7 @@ async function inspectPdf(bytes: Uint8Array): Promise<Finding[]> {
       } else {
         const objects = !before.has("FlateDecode") || unpacked >= PDF_UNPACK_LIMIT
           ? null
-          : await inflate(bytes.subarray(start, stop), "deflate", PDF_UNPACK_LIMIT - unpacked);
+          : await inflateStream(bytes.subarray(start, stop), PDF_UNPACK_LIMIT - unpacked);
         if (objects) {
           unpacked += objects.length;
           pdfNames(objects, 0, objects.length, names);

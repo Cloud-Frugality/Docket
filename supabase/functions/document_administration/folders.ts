@@ -3,10 +3,15 @@
 import { internalError, jsonResponse } from "../_shared/http.ts";
 import { callerLevel, LEVEL_ALL } from "../_shared/permissions.ts";
 import { isUuid } from "../_shared/validation.ts";
-import { folderDeleteRefusal, folderMoveRefusal, parseFolderName } from "../_shared/document-folders.ts";
+import { folderDeleteRefusal, folderFilesRefusal, folderMoveRefusal, parseFolderName } from "../_shared/document-folders.ts";
 import { addTemplateFolders } from "../_shared/folder-template-apply.ts";
 import { checkFormAnswers } from "../_shared/form-field-sets.ts";
-import { ENTITY, folderOwner, foldersOffRefusal, isRegister, namedFolder, namedPlace, type MutationContext, type Row } from "../_shared/document-actions.ts";
+import { selectAllRows, selectForIds } from "../_shared/paging.ts";
+import { loadOrgLocale } from "../_shared/organisation-locale.ts";
+import { checkOutRefusal, liveCheckout } from "../_shared/document-checkout.ts";
+import { clashOf, handleRemovalCheck } from "../_shared/document-handlers.ts";
+import { logDocumentEvent } from "../_shared/document-events-log.ts";
+import { ENTITY, folderOwner, foldersOffRefusal, isRegister, namedFolder, namedPlace, onRecord, type MutationContext, type Row } from "../_shared/document-actions.ts";
 
 /** Folders are kept by whoever may change every document. Null to proceed. */
 async function folderKeeperRefusal(ctx: MutationContext): Promise<Response | null> {
@@ -127,31 +132,97 @@ export async function handleMoveFolder(ctx: MutationContext): Promise<Response> 
   return jsonResponse({ message: "Folder moved." }, request);
 }
 
-/** POST { folderId }: only an empty folder goes. A removed file still counts,
- *  so it comes back into its folder and under the folder's lock. */
+/**
+ * POST { folderId }: delete a folder. Its files already in the recycle bin
+ * never keep it: they move up to the folder it was in (or its record), so a
+ * restore brings them back there. Folders under it go with it. A live file
+ * under it refuses the delete, unless the organisation lets a folder go with
+ * its files: then every live
+ * file under it goes to the recycle bin the same way and its folders go too,
+ * all or nothing, and only when each file could be deleted on its own.
+ */
 export async function handleDeleteFolder(ctx: MutationContext): Promise<Response> {
-  const { serviceClient, request, payload } = ctx;
+  const { serviceClient, callerId, request, payload } = ctx;
   const refused = await folderKeeperRefusal(ctx);
   if (refused) return refused;
   const folder = await namedFolder(ctx, payload.folderId);
   if (folder instanceof Response) return folder;
-  // A file with a live version counts as a file; one whose every version is in the bin as removed.
-  const [folders, files, removed] = await Promise.all([
-    serviceClient.from("document_folders").select("id", { count: "exact", head: true }).eq("parent_id", folder.id),
-    serviceClient.from("files").select("id", { count: "exact", head: true }).eq("folder_id", folder.id).is("archived_at", null),
-    serviceClient.from("files").select("id", { count: "exact", head: true }).eq("folder_id", folder.id).not("archived_at", "is", null),
-  ]);
-  const failed = folders.error ?? files.error ?? removed.error;
-  if (failed) return internalError(request, failed, "read folder contents");
-  const refusal = folderDeleteRefusal({ folders: folders.count ?? 0, files: files.count ?? 0, removedFiles: removed.count ?? 0 });
+  const record = folder.engagement_id ? "engagement" : "client";
+
+  // Read fresh, not from the kept settings: it decides whether files are removed.
+  const org = await serviceClient.from("organisations").select("folders_deleted_with_files").order("created_at").limit(1).maybeSingle();
+  if (org.error) return internalError(request, org.error, "read organisation");
+  const withFiles = org.data?.folders_deleted_with_files === true;
+
+  // The folder and every folder under it, then their files that still have a live version, then those versions.
+  const tree = await selectAllRows(() => serviceClient.from("document_folders").select("id").contains("path", [folder.id]).order("id"));
+  if (tree.error) return internalError(request, tree.error, "read folder contents");
+  const treeIds = tree.data.map((row) => String(row.id));
+  const files = await selectForIds(treeIds, (chunk) =>
+    serviceClient.from("files").select("id").in("folder_id", chunk).is("archived_at", null).order("id"));
+  if (files.error) return internalError(request, files.error, "read folder contents");
+  const fileIds = files.data.map((row) => String(row.id));
+  const versions = await selectForIds(fileIds, (chunk) =>
+    serviceClient.from("file_versions").select("id, file_id, file_name").in("file_id", chunk).is("archived_at", null).order("id"));
+  if (versions.error) return internalError(request, versions.error, "read folder contents");
+
+  const refusal = folderDeleteRefusal({ folders: treeIds.length - 1, files: fileIds.length, versions: versions.data.length }, withFiles);
   if (refusal) return jsonResponse({ error: refusal }, request, 400);
-  const { error } = await serviceClient.from("document_folders").delete().eq("id", folder.id);
-  // Something was put in it between the count and now: the database keeps the folder.
-  if ((error as { code?: string } | null)?.code === "23503") {
-    return jsonResponse({ error: folderDeleteRefusal({ folders: 0, files: 1, removedFiles: 0 }) }, request, 400);
+
+  // Each file has to pass what deleting it alone would ask, and not be checked out by someone else.
+  if (fileIds.length > 0) {
+    const reasons = new Map<string, string>();
+    try {
+      const { timeZone, dateFormat } = await loadOrgLocale(serviceClient);
+      const outs = await selectForIds(fileIds, (chunk) =>
+        serviceClient.from("document_checkouts").select("family_id, by, by_name, at").in("family_id", chunk).order("family_id"));
+      if (outs.error) throw outs.error;
+      for (const row of outs.data) {
+        const live = liveCheckout({ by: String(row.by), byName: String(row.by_name), at: String(row.at) }, new Date());
+        const busy = checkOutRefusal(callerId, live, timeZone, dateFormat);
+        if (busy) reasons.set(String(row.family_id), busy);
+      }
+    } catch (checkoutError) {
+      return internalError(request, checkoutError, "read check-outs");
+    }
+    // A few at a time, as each check reads the database several times.
+    const toCheck = versions.data.filter((v) => !reasons.has(String(v.file_id)));
+    for (let i = 0; i < toCheck.length; i += 10) {
+      const answers = await Promise.all(toCheck.slice(i, i + 10).map(async (v) => {
+        const response = await onRecord({ ...ctx, payload: { record, documentId: v.id } }, handleRemovalCheck);
+        if (response.ok) return null;
+        if (response.status >= 500) return { fileId: String(v.file_id), failed: true, reason: "" };
+        const body = await response.json().catch(() => null);
+        // A file the caller can't see reads as not there; that is said plainly, without naming it.
+        const reason = response.status === 404 ? "Some of its files are hidden from you." : typeof body?.error === "string" ? body.error : "One of its files can't be deleted.";
+        return { fileId: String(v.file_id), failed: false, reason };
+      }));
+      for (const answer of answers) {
+        if (!answer) continue;
+        if (answer.failed) return internalError(request, null, "check folder files");
+        if (!reasons.has(answer.fileId)) reasons.set(answer.fileId, answer.reason);
+      }
+    }
+    const stuck = folderFilesRefusal([...reasons.values()]);
+    if (stuck) return jsonResponse({ error: stuck }, request, 400);
+  }
+
+  // One transaction: the versions checked go to the recycle bin, every file under the folder moves up, and the
+  // folders go. False when a live version under it is not one of those checked: something was filed meanwhile.
+  const { data: done, error } = await serviceClient.rpc("delete_folder_with_files", {
+    p_folder: folder.id,
+    p_versions: versions.data.map((v) => String(v.id)),
+    p_by: callerId,
+  });
+  if (clashOf(error) === "name") {
+    return jsonResponse({ error: "A file in this folder has the same name as one already where its files would go. Rename or move it first." }, request, 409);
   }
   if (error) return internalError(request, error, "delete folder");
-  return jsonResponse({ message: "Folder deleted." }, request);
+  if (done !== true) return jsonResponse({ error: "Something was added to this folder just now. Try again." }, request, 409);
+  for (const v of versions.data) {
+    await logDocumentEvent(serviceClient, { record, id: v.id, family_id: v.file_id, file_name: v.file_name }, "removed", callerId, `With the folder "${folder.name}"`);
+  }
+  return jsonResponse({ message: "Folder deleted.", removed: fileIds.length }, request);
 }
 
 /** POST { record, recordId }: give a client or engagement the folders of its

@@ -74,6 +74,7 @@ export function toDocument(row: Row, names: Map<string, string>) {
     fileName: row.file_name,
     contentType: row.content_type,
     sizeBytes: Number(row.size_bytes ?? 0),
+    uploadedBy: row.uploaded_by ?? null,
     uploadedByDisplayName: nameOf(row.uploaded_by) ?? "Unknown",
     createdAtUtc: row.created_at,
     documentType: row.document_type,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inspectFile, parseChecksOff, REFUSED, UPLOAD_CHECKS } from '../../supabase/functions/_shared/file-inspection.ts'
+import { inspectFile, parseChecksOff, REFUSED, relationshipTags, UPLOAD_CHECKS } from '../../supabase/functions/_shared/file-inspection.ts'
 
 const text = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0))
 const join = (...parts: Uint8Array[]) => {
@@ -257,6 +257,72 @@ describe('PDFs', () => {
     const packed = await pack('5 0 << /Type /Page /Parent 2 0 R >>', 'deflate')
     const file = join(text('%PDF-1.7\n4 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode >>\nstream\r\n'), packed, text('\r\nendstream\nendobj\n%%EOF'))
     expect(await inspectFile(file, 'a.pdf')).toBeNull()
+  })
+
+  it('takes packed objects where the unpacker throws on bytes past the end, as Deno does', async () => {
+    // Deno's unpacker gives nothing back when bytes follow the data; Node's gives what it read first.
+    const { inflateSync } = await import('node:zlib')
+    const real = globalThis.DecompressionStream
+    class Strict {
+      readable: ReadableStream<Uint8Array>
+      writable: WritableStream<Uint8Array>
+      constructor() {
+        const parts: Uint8Array[] = []
+        let done!: (value: Uint8Array | Error) => void
+        const out = new Promise<Uint8Array | Error>((resolve) => { done = resolve })
+        this.writable = new WritableStream({
+          write: (chunk) => { parts.push(chunk) },
+          close: () => {
+            const data = Buffer.concat(parts)
+            const { buffer, engine } = inflateSync(data, { info: true }) as unknown as { buffer: Buffer, engine: { bytesWritten: number } }
+            done(engine.bytesWritten < data.length ? new Error('Junk found after end of compressed data.') : new Uint8Array(buffer))
+          },
+        })
+        this.readable = new ReadableStream({
+          pull: async (controller) => {
+            const result = await out
+            if (result instanceof Error) controller.error(result)
+            else { controller.enqueue(result); controller.close() }
+          },
+        })
+      }
+    }
+    globalThis.DecompressionStream = Strict as unknown as typeof DecompressionStream
+    try {
+      const clean = await pack('5 0 << /Type /Page /Parent 2 0 R >>', 'deflate')
+      for (const eol of ['\n', '\r\n', '\r']) {
+        const file = join(text('%PDF-1.7\n4 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode >>\nstream\n'), clean, text(`${eol}endstream\nendobj\n%%EOF`))
+        expect(await inspectFile(file, 'a.pdf')).toBeNull()
+      }
+      const script = await pack('5 0 << /S /JavaScript /JS (x) >>', 'deflate')
+      const file = join(text('%PDF-1.7\n4 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode >>\nstream\r\n'), script, text('\r\nendstream\nendobj\n%%EOF'))
+      expect(await inspectFile(file, 'a.pdf')).toBe(REFUSED.pdfActive)
+    } finally {
+      globalThis.DecompressionStream = real
+    }
+  })
+
+  it('does not read words in a link or a title as names', async () => {
+    const link = pdf('5 0 obj\n<< /Type /Annot /Subtype /Link /A << /S /URI /URI (https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference) >> >>\nendobj')
+    expect(await inspectFile(link, 'a.pdf')).toBeNull()
+    const title = pdf('1 0 obj\n<< /Title (Skills: HTML/CSS/JS \\(and /Launch plan\\) (nested /XFA/ text)) /Subject (a/EmbeddedFiles/b) >>\nendobj')
+    expect(await inspectFile(title, 'a.pdf')).toBeNull()
+    // The same in a packed object stream.
+    const packed = await pack('5 0 << /S /URI /URI (https://x.test/JavaScript/Launch) >>', 'deflate')
+    const file = join(text('%PDF-1.7\n4 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode >>\nstream\n'), packed, text('\nendstream\nendobj\n%%EOF'))
+    expect(await inspectFile(file, 'a.pdf')).toBeNull()
+  })
+
+  it('still finds a script that brackets try to hide', async () => {
+    // A "(" in a comment opens no string.
+    expect(await inspectFile(pdf('1 0 obj\n<< /S % (\n/JavaScript /JS 2 0 R % )\n>>\nendobj'), 'a.pdf')).toBe(REFUSED.pdfActive)
+    // A bracket that never closes hides nothing.
+    expect(await inspectFile(pdf('(\n1 0 obj\n<< /S /JavaScript /JS 2 0 R >>\nendobj'), 'a.pdf')).toBe(REFUSED.pdfActive)
+    // Nor do brackets round a whole object, which a reader goes straight to.
+    expect(await inspectFile(pdf('(\n1 0 obj\n<< /S /JavaScript /JS 2 0 R >>\nendobj\n)'), 'a.pdf')).toBe(REFUSED.pdfActive)
+    expect(await inspectFile(pdf('1 0 obj\n(x) endobj (2 0 obj /Launch) '), 'a.pdf')).toBe(REFUSED.pdfActive)
+    // A real script still counts, whatever strings sit beside it.
+    expect(await inspectFile(pdf('1 0 obj\n<< /Title (a/b) /S /JavaScript /JS (app.alert\\(1\\)) >>\nendobj'), 'a.pdf')).toBe(REFUSED.pdfActive)
   })
 
   it('does not read image data as names', async () => {
@@ -608,5 +674,45 @@ describe('Excel 4.0 macro sheets in the newer workbooks', () => {
   it('takes an ordinary workbook', async () => {
     const types = '<Types><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'
     expect(await inspectFile(await zip({ ...XLSX, '[Content_Types].xml': types, 'xl/worksheets/sheet1.xml': '<worksheet/>' }), 'a.xlsx')).toBeNull()
+  })
+})
+
+describe('relationship tags, found by hand', () => {
+  it('reads each tag, prefixed or not, and passes over the list around them', () => {
+    expect(relationshipTags('<Relationships><Relationship Id="a" Target="x"/><r:Relationship Id="b"/></Relationships>'))
+      .toEqual(['<Relationship Id="a" Target="x"/>', '<r:Relationship Id="b"/>'])
+    expect(relationshipTags('<Relationships/>')).toEqual([])
+  })
+
+  it('gives up at once on a tag that never closes or runs on too long', () => {
+    const started = Date.now()
+    expect(relationshipTags('<Relationship '.repeat(300_000))).toBeNull()
+    expect(Date.now() - started).toBeLessThan(1000)
+    expect(relationshipTags(`<Relationship Target="${'a'.repeat(10_000)}">`)).toBeNull()
+  })
+
+  it('refuses a document whose relationships never close as unreadable', async () => {
+    const started = Date.now()
+    const found = await inspectFile(await zip({ ...DOCX, 'word/_rels/document.xml.rels': '<Relationship '.repeat(300_000) }, true), 'a.docx')
+    expect(found).toBe(REFUSED.unreadable)
+    expect(Date.now() - started).toBeLessThan(5000)
+  })
+})
+
+describe('more kinds of program', () => {
+  const eml = (name: string) => text(`Received: from mail\r\nSubject: Scope\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Disposition: attachment; filename="${name}"\r\n\r\nAAAA\r\n--b--`)
+  const wrapped = (name: string) => `\x01Ole10Native....${name}\0C:\\Temp\\${name}\0`
+
+  it('refuses the ones Windows runs on a double-click that the list once missed', async () => {
+    for (const name of ['setup.pif', 'tool.cpl', 'fix.reg', 'console.msc', 'guide.chm', 'x.settingcontent-ms', 'go.application']) {
+      expect(await inspectFile(eml(name), 'a.eml')).toBe(REFUSED.program)
+      expect(await inspectFile(await zip({ ...DOCX, 'word/embeddings/oleObject1.bin': wrapped(name) }), 'a.docx')).toBe(REFUSED.program)
+    }
+  })
+
+  it('sees a packaged program through the full stops and spaces Windows drops', async () => {
+    expect(await inspectFile(await zip({ ...DOCX, 'word/embeddings/oleObject1.bin': '\x01Ole10Native....evil.exe.\0' }), 'a.docx')).toBe(REFUSED.program)
+    expect(await inspectFile(await zip({ ...DOCX, 'word/embeddings/oleObject1.bin': '\x01Ole10Native....evil.exe . \0' }), 'a.docx')).toBe(REFUSED.program)
+    expect(await inspectFile(await zip({ ...DOCX, 'word/embeddings/oleObject1.bin': wrapped('terms.pdf') }), 'a.docx')).toBeNull()
   })
 })

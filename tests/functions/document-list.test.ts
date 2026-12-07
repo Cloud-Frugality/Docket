@@ -29,9 +29,11 @@ const filtersOf = (query: string) => {
 }
 
 describe('searchText', () => {
-  it("drops what PostgREST's or() would read as syntax, and trims", () => {
-    expect(searchText('  lease, (final) "v2"  ')).toBe('lease   final   v2')
-    expect(searchText('100%*:')).toBe('100')
+  it('keeps the text as typed, trimmed, since the SQL quotes it', () => {
+    expect(searchText("  O'Brien  ")).toBe("O'Brien")
+    expect(searchText('Smith, Jones (2) "v2" 10:30 100%')).toBe('Smith, Jones (2) "v2" 10:30 100%')
+    expect(filtersOf('search=Contract+(2)&nameContains=a%5Cb').search).toBe('Contract (2)')
+    expect(filtersOf('nameContains=a%5Cb').nameContains).toBe('a\\b')
     expect(searchText(null)).toBe('')
     expect(searchText('x'.repeat(300))).toHaveLength(100)
   })
@@ -88,7 +90,7 @@ describe('parseListFilters', () => {
   })
 
   it('cleans the name filter as it cleans the search', () => {
-    expect(filtersOf('nameContains=lease,(v2)')).toMatchObject({ nameContains: 'lease  v2' })
+    expect(filtersOf('nameContains=lease,(v2)')).toMatchObject({ nameContains: 'lease,(v2)' })
     expect(filtersOf('search= rent ')).toMatchObject({ search: 'rent' })
   })
 

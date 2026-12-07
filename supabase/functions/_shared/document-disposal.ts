@@ -13,6 +13,11 @@ interface Kept {
   retainUntil: string | null;
 }
 
+/** The latest day any version is retained until: the file's retention, as a newer unapproved version has none of its own. */
+export function latestRetention(versions: readonly Kept[]): string | null {
+  return versions.map((v) => v.retainUntil).filter((d): d is string => !!d).sort().pop() ?? null;
+}
+
 /**
  * Why a file can't be disposed of today, or null when it can. `versions` is
  * every version of it, since they all go together.
@@ -24,9 +29,9 @@ export function disposalRefusal(
 ): string | null {
   if (file.archived) return "This file has been removed. Delete it from the Recycle Bin instead.";
   if (!file.isLatest) return "Dispose of the latest version; the older ones go with it.";
-  if (!file.retainUntil) return "This file has no retention period, so there is nothing to dispose of. Remove it instead.";
+  const latest = latestRetention([file, ...versions]);
+  if (!latest) return "This file has no retention period, so there is nothing to dispose of. Remove it instead.";
   if ([file, ...versions].some((v) => v.onHold)) return "This file, or a version of it, is on hold and can't be disposed of.";
-  const latest = [file, ...versions].map((v) => v.retainUntil ?? "").sort().pop() ?? "";
   if (latest > today) return `This file is retained until ${latest} and can't be disposed of before then.`;
   return null;
 }

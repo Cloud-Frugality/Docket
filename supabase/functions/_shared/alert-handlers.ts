@@ -280,6 +280,8 @@ export async function handleMyAlerts(serviceClient: ServiceClient, callerId: str
           placeId: a.place_id,
           record: at.record,
           recordId: at.recordId,
+          // The team the place is in: the list reaches across all the caller's teams, and the app opens a place within one.
+          teamId: a.team_id,
           where: at.names.filter((n) => n.length > 0),
           recipientKind: a.recipient_kind,
           // The team or group it comes through; blank when it names the caller.

@@ -18,7 +18,7 @@ import { documentStoragePath } from "./documents.ts";
 import { type BatchAction, type BatchItem } from "./document-list.ts";
 import { inspectionRefusal, SAME_FILE_NAME, type DocumentRecord } from "./document-rules.ts";
 import { placeHoldRefusal, submitRefusal } from "./file-approval.ts";
-import { disposalRefusal, extensionRefusal, MAX_DISPOSAL_REASON } from "./document-disposal.ts";
+import { disposalRefusal, extensionRefusal, latestRetention, MAX_DISPOSAL_REASON } from "./document-disposal.ts";
 import { pathInReach, placeRefusal, VIEW_ONLY } from "./document-access.ts";
 import { fileCanEdit, loadReach, placeFor, placeHold, registerFor, type Place } from "./document-access-load.ts";
 import { logDocumentEvent } from "./document-events-log.ts";
@@ -206,6 +206,8 @@ export async function handleDispose(ctx: MutationContext): Promise<Response> {
   );
   if (refusal) return jsonResponse({ error: refusal }, request, 400);
 
+  const retainedUntil = latestRetention([kept(row), ...((versions.data ?? []) as Row[]).map(kept)]);
+
   const names = await buildDisplayNameMap(serviceClient, new Set([callerId]));
   // The rows and the disposal line go together; the database still refuses a held or retained version.
   const { data: paths, error } = await serviceClient.rpc("dispose_document_family", {
@@ -215,7 +217,7 @@ export async function handleDispose(ctx: MutationContext): Promise<Response> {
     p_document_type: row.document_type,
     p_client_name: row.client_name,
     p_record_name: row.record_name,
-    p_retained_until: row.retain_until,
+    p_retained_until: retainedUntil,
     p_reason: reason,
     p_by: callerId,
     p_by_name: names.get(callerId) ?? "Unknown",
@@ -238,15 +240,17 @@ export async function handleExtendRetention(ctx: MutationContext): Promise<Respo
   const { row, table } = file;
   const viewOnly = await viewOnlyRefusal(ctx, row);
   if (viewOnly) return viewOnly;
-  const refusal = extensionRefusal(
-    { archived: !!row.archived_at, retainUntil: typeof row.retain_until === "string" ? row.retain_until : null },
-    payload.retainUntil,
-    await orgToday(serviceClient),
-  );
+  // Retention is the file's: an older approved version keeps it when a newer one has none yet.
+  const versions = await serviceClient.from(table).select("retain_until").eq("file_id", row.family_id);
+  if (versions.error) return internalError(request, versions.error, "read document versions");
+  const until = latestRetention(((versions.data ?? []) as Row[]).map((v) => ({ onHold: false, retainUntil: typeof v.retain_until === "string" ? v.retain_until : null })));
+  const refusal = extensionRefusal({ archived: !!row.archived_at, retainUntil: until }, payload.retainUntil, await orgToday(serviceClient));
   if (refusal) return jsonResponse({ error: refusal }, request, 400);
-  const { error } = await serviceClient.from(table).update({ retain_until: payload.retainUntil }).eq("id", row.id);
+  // Every retained version is kept to the new day, so none comes due before the file does.
+  const { error } = await serviceClient.from(table).update({ retain_until: payload.retainUntil })
+    .eq("file_id", row.family_id).not("retain_until", "is", null);
   if (error) return internalError(request, error, "extend retention");
-  await logDocumentEvent(serviceClient, row, "retention_extended", callerId, `From ${row.retain_until} to ${payload.retainUntil}`);
+  await logDocumentEvent(serviceClient, row, "retention_extended", callerId, `From ${until} to ${payload.retainUntil}`);
   return jsonResponse({ message: "Retention extended." }, request);
 }
 
@@ -355,7 +359,7 @@ export async function handleMoveDocument(ctx: MutationContext): Promise<Response
     // Another file took the name there between the check and now.
     if (clashOf(error) === "name") return jsonResponse({ error: SAME_FILE_NAME }, request, 409);
     if (error) return internalError(request, error, "move document");
-    await logDocumentEvent(serviceClient, row, "moved", callerId, folderName ? `To ${folderName}` : "Out of its folder");
+    await logDocumentEvent(serviceClient, row, "moved", callerId, folderName ? `To "${folderName}"` : "Out of its folder");
     return jsonResponse({ message: "Document moved." }, request);
   }
 
@@ -382,7 +386,7 @@ export async function handleMoveDocument(ctx: MutationContext): Promise<Response
     return internalError(request, typesError, "read document categories");
   }
   if (!offered.includes(String(row.document_type))) {
-    return jsonResponse({ error: `${row.document_type} is not a category offered on ${target.name}. Change the file's category first, then move it.` }, request, 400);
+    return jsonResponse({ error: `"${row.document_type}" is not a category offered on "${target.name}". Change the file's category first, then move it.` }, request, 400);
   }
 
   // A client's files and an engagement's are kept in different buckets, so
@@ -428,7 +432,7 @@ export async function handleMoveDocument(ctx: MutationContext): Promise<Response
     { ...row, record: toRecord },
     "moved",
     callerId,
-    `From ${row.record_name} to ${target.name}${folderName ? `, ${folderName}` : ""}. Approval starts again.`,
+    `From "${row.record_name}" to "${target.name}"${folderName ? `, "${folderName}"` : ""}. Approval starts again.`,
   );
   return jsonResponse({ message: "Document moved." }, request);
 }
@@ -553,7 +557,7 @@ export async function handleCopyDocument(ctx: MutationContext): Promise<Response
     return internalError(request, typesError, "read document categories");
   }
   if (!offered.includes(String(source.document_type))) {
-    return jsonResponse({ error: `${source.document_type} is not a category offered on ${target.name}. Change the file's category first, then copy it.` }, request, 400);
+    return jsonResponse({ error: `"${source.document_type}" is not a category offered on "${target.name}". Change the file's category first, then copy it.` }, request, 400);
   }
   const dest = REGISTER[toRecord];
   try {
@@ -597,13 +601,13 @@ export async function handleCopyDocument(ctx: MutationContext): Promise<Response
     if (clashOf(insertError) === "name") return jsonResponse({ error: SAME_FILE_NAME }, request, 409);
     return internalError(request, insertError, "copy document");
   }
-  const where = `${target.name}${folderName ? `, ${folderName}` : ""}`;
+  const where = `"${target.name}"${folderName ? `, "${folderName}"` : ""}`;
   await logDocumentEvent(
     serviceClient,
     { record: toRecord, id: inserted.id, family_id: inserted.family_id, file_name: source.file_name },
     "copied",
     callerId,
-    `From ${source.record_name}`,
+    `From "${source.record_name}"`,
   );
   await logDocumentEvent(serviceClient, source, "copied", callerId, `To ${where}`);
   return jsonResponse({ message: "Document copied.", id: inserted.id }, request);

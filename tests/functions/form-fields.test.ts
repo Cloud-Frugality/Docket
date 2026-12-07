@@ -79,17 +79,17 @@ describe('parseFormAnswers', () => {
   })
 
   it("needs every required field, the organisation's and the team's", () => {
-    expect(parseFormAnswers(fields, { fee: 10 })).toEqual({ ok: false, error: 'Sector is required.' })
-    expect(parseFormAnswers(fields, { sector: 'Public' })).toEqual({ ok: false, error: 'Fee is required.' })
+    expect(parseFormAnswers(fields, { fee: 10 })).toEqual({ ok: false, error: '"Sector" is required.' })
+    expect(parseFormAnswers(fields, { sector: 'Public' })).toEqual({ ok: false, error: '"Fee" is required.' })
     expect(parseFormAnswers(fields, {})).toMatchObject({ ok: false })
   })
 
   it('refuses an answer of the wrong kind, naming the field', () => {
-    expect(parseFormAnswers(fields, { sector: 'Public', fee: 'lots' })).toEqual({ ok: false, error: 'Fee must be a number.' })
-    expect(parseFormAnswers(fields, { sector: 'Other', fee: 1 })).toMatchObject({ ok: false, error: expect.stringMatching(/^Sector must be one of/) })
-    expect(parseFormAnswers(fields, { sector: 'Public', fee: 1, 'year-end': '31/12' })).toEqual({ ok: false, error: 'Year End must be a date.' })
-    expect(parseFormAnswers(fields, { sector: 'Public', fee: 1, partner: true })).toEqual({ ok: false, error: 'Partner has an answer of the wrong kind.' })
-    expect(parseFormAnswers(fields, { sector: ['Public'], fee: 1 })).toMatchObject({ ok: false, error: expect.stringMatching(/^Sector/) })
+    expect(parseFormAnswers(fields, { sector: 'Public', fee: 'lots' })).toEqual({ ok: false, error: '"Fee" must be a number.' })
+    expect(parseFormAnswers(fields, { sector: 'Other', fee: 1 })).toMatchObject({ ok: false, error: expect.stringMatching(/^"Sector" must be one of/) })
+    expect(parseFormAnswers(fields, { sector: 'Public', fee: 1, 'year-end': '31/12' })).toEqual({ ok: false, error: '"Year End" must be a date.' })
+    expect(parseFormAnswers(fields, { sector: 'Public', fee: 1, partner: true })).toEqual({ ok: false, error: '"Partner" has an answer of the wrong kind.' })
+    expect(parseFormAnswers(fields, { sector: ['Public'], fee: 1 })).toMatchObject({ ok: false, error: expect.stringMatching(/^"Sector"/) })
   })
 
   it('refuses custom that is not an object', () => {

@@ -11,6 +11,14 @@ export type EngagementStatus = (typeof ENGAGEMENT_STATUSES)[number];
 export const MAX_REFERENCE = 100;
 export const MAX_SHORT_NAME = 50;
 
+/**
+ * Why an engagement can't take a type that is switched off, or null. The type
+ * it already has stays allowed, so an unrelated edit still saves.
+ */
+export function switchedOffTypeRefusal(active: boolean, typeId: string, keptTypeId: string | null): string | null {
+  return active || typeId === keptTypeId ? null : "That engagement type is no longer in use.";
+}
+
 /** Case-insensitive match to the canonical spelling; null if invalid. */
 export function normalizeEngagementStatus(value: unknown): EngagementStatus | null {
   if (typeof value !== "string") return null;
@@ -178,6 +186,14 @@ export const ARCHIVED_ENGAGEMENT = "This engagement is archived. Restore it from
  */
 export function editsEngagement(canEdit: boolean, writeLevel: number, ofMyTeam: boolean): boolean {
   return canEdit && (writeLevel >= 2 || (writeLevel > 0 && ofMyTeam));
+}
+
+/**
+ * Whether Archived offers Restore on a client. The restore goes by Clients
+ * write, so the list does too: at Own only a client the caller created.
+ */
+export function restoresClient(canEdit: boolean, writeLevel: number, createdByCaller: boolean): boolean {
+  return canEdit && (writeLevel >= 2 || (writeLevel > 0 && createdByCaller));
 }
 
 /**

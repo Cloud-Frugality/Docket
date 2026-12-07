@@ -102,6 +102,10 @@ export const updateOrganisation = async (ctx: TeamContext): Promise<Response> =>
     clientsEnabled && (typeof payload.engagementsEnabled === "boolean" ? payload.engagementsEnabled : org.engagements_enabled !== false);
   const foldersEnabled = typeof payload.foldersEnabled === "boolean" ? payload.foldersEnabled : org.folders_enabled !== false;
   const allowSelfApproval = typeof payload.allowSelfApproval === "boolean" ? payload.allowSelfApproval : org.allow_self_approval === true;
+  // On: deleting a folder with files in it sends them to the recycle bin, instead of being refused.
+  const foldersDeletedWithFiles = typeof payload.foldersDeletedWithFiles === "boolean"
+    ? payload.foldersDeletedWithFiles
+    : org.folders_deleted_with_files === true;
   // Kept unless sent; null switches the automatic delete off.
   const binDays = payload.binRetentionDays === undefined
     ? { ok: true as const, days: typeof org.bin_retention_days === "number" ? org.bin_retention_days : null }
@@ -135,6 +139,7 @@ export const updateOrganisation = async (ctx: TeamContext): Promise<Response> =>
     engagements_enabled: engagementsEnabled,
     folders_enabled: foldersEnabled,
     allow_self_approval: allowSelfApproval,
+    folders_deleted_with_files: foldersDeletedWithFiles,
     bin_retention_days: binDays.days,
     opened_events_keep_months: openedMonths.months,
   };

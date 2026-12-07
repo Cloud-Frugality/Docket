@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   canManageMembers,
   cleanTeamDetails,
+  joiningIds,
+  newTeamChoices,
   normalizeMembers,
   normalizeTeamIds,
   personTeamsError,
@@ -130,5 +132,24 @@ describe('normalizeTeamSettings', () => {
   it('refuses a bad email and ids that are not ids', () => {
     expect(normalizeTeamSettings({ email: 'not an email' })).toHaveProperty('error')
     expect(normalizeTeamSettings({ approverIds: ['x'] })).toHaveProperty('error')
+  })
+})
+
+describe('joiningIds', () => {
+  it('names only the people not already in the team, so a member disabled since stays without blocking the save', () => {
+    const rows = [{ user_id: A, role: 'member' as const }, { user_id: B, role: 'team_admin' as const }]
+    expect(joiningIds(rows, [A])).toEqual([B])
+    expect(joiningIds(rows, [A, B])).toEqual([])
+    expect(joiningIds(rows, [])).toEqual([A, B])
+  })
+})
+
+describe('newTeamChoices', () => {
+  const E = '33333333-3333-4333-8333-333333333333'
+  it('checks only a newly picked company and approvers, so what is saved stays allowed', () => {
+    const saved = { defaultEntityId: E, approverIds: [A] }
+    expect(newTeamChoices({ defaultEntityId: E, email: 'x@y.co', approverIds: [A] }, saved)).toEqual({ entityId: null, approverIds: [] })
+    expect(newTeamChoices({ defaultEntityId: E.toUpperCase(), email: '', approverIds: [A.toUpperCase(), B] }, saved)).toEqual({ entityId: null, approverIds: [B] })
+    expect(newTeamChoices({ defaultEntityId: B, email: '', approverIds: [] }, { defaultEntityId: null, approverIds: [] })).toEqual({ entityId: B, approverIds: [] })
   })
 })
