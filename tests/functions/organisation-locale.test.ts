@@ -2,12 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   FALLBACK_LOCALE,
   effectiveCountry,
-  effectiveCurrency,
   switchedOffError,
 } from '../../supabase/functions/_shared/organisation-locale.ts'
 
-const open = { ...FALLBACK_LOCALE, defaultCountryCode: 'ZA', defaultCurrency: 'ZAR' }
-const locked = { ...open, lockCountry: true, lockCurrency: true }
+const open = { ...FALLBACK_LOCALE, defaultCountryCode: 'ZA' }
+const locked = { ...open, lockCountry: true }
 
 describe('effectiveCountry', () => {
   it('keeps what was asked for while unlocked', () => {
@@ -17,23 +16,6 @@ describe('effectiveCountry', () => {
   it('saves the default whatever was asked for while locked', () => {
     expect(effectiveCountry('GB', locked)).toBe('ZA')
     expect(effectiveCountry('', locked)).toBe('ZA')
-  })
-})
-
-describe('effectiveCurrency', () => {
-  it('keeps what was asked for, or the default for nothing, while unlocked', () => {
-    expect(effectiveCurrency('USD', open)).toBe('USD')
-    expect(effectiveCurrency('', open)).toBe('ZAR')
-  })
-
-  it('saves the default while locked', () => {
-    expect(effectiveCurrency('USD', locked)).toBe('ZAR')
-  })
-
-  it("leaves a team's blank (the organisation's) as blank", () => {
-    expect(effectiveCurrency('', open, true)).toBe('')
-    expect(effectiveCurrency('USD', open, true)).toBe('USD')
-    expect(effectiveCurrency('USD', locked, true)).toBe('')
   })
 })
 

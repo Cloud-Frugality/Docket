@@ -1,5 +1,5 @@
-// A person's working details: phone, country, employing entity,
-// approval delegate and signing authority. Only imports import-free modules so
+// A person's working details: phone, country, approval delegate and
+// signing authority. Only imports import-free modules so
 // the tests run this file. The caller checks that the ids it's given exist.
 import { isCountryCode, isUuid } from "./validation.ts";
 
@@ -9,7 +9,6 @@ export const MAX_SIGNING_LIMIT = 1_000_000_000_000;
 export interface PersonDetails {
   phone: string;
   country_code: string;
-  employing_entity_id: string | null;
   delegate_id: string | null;
 }
 
@@ -39,11 +38,6 @@ export function normalizePersonDetails(
     const country = text("countryCode").toUpperCase();
     if (country && !isCountryCode(country)) return { error: "countryCode must be two letters." };
     value.country_code = country;
-  }
-  if ("employingEntityId" in payload) {
-    const entity = id("employingEntityId");
-    if (entity === false) return { error: "Invalid employing entity." };
-    value.employing_entity_id = entity;
   }
   if ("delegateId" in payload) {
     const delegate = id("delegateId");

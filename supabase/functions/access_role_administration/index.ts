@@ -3,9 +3,9 @@ import { withAuthorizedCaller } from "../_shared/serve.ts";
 import type { ServiceClient } from "../_shared/service-client.ts";
 import {
   ACCESS_ENTITIES as ENTITIES,
+  ACCESS_NO_DELETE_ENTITIES,
   ACCESS_NO_OWN_ENTITIES,
   ACCESS_READONLY_ENTITIES,
-  LANDING_ENTITY,
 } from "../_shared/vocabularies.ts";
 import { MAX_NAME, isUuid, overMaxLength } from "../_shared/validation.ts";
 import { requirePermission } from "../_shared/permissions.ts";
@@ -16,27 +16,12 @@ import { changedKeys, logAdminEvent } from "../_shared/admin-events.ts";
 // the Windows app.
 const READONLY_ENTITIES = new Set<string>(ACCESS_READONLY_ENTITIES);
 const NO_OWN_ENTITIES = new Set<string>(ACCESS_NO_OWN_ENTITIES);
+const NO_DELETE_ENTITIES = new Set<string>(ACCESS_NO_DELETE_ENTITIES);
 
 /** Own (1) on an entity that can't scope becomes All (2): access is what was
  *  meant, and a stored 1 would look like a narrower grant no code honours. */
 function scopeFor(entity: string, value: number): number {
   return NO_OWN_ENTITIES.has(entity) && value === 1 ? 2 : value;
-}
-
-// LANDING_ENTITY also comes from _shared/vocabularies.ts, kept in step with
-// LANDING_PAGES client-side.
-
-// Keep a landing path only if it's known and the role can read its entity;
-// else null (the app default), so nobody lands on a locked screen.
-function resolveLandingPath(
-  raw: unknown,
-  permRows: Array<{ entity: string; read_level: number }>,
-): string | null {
-  const path = typeof raw === "string" ? raw.trim() : "";
-  const entity = LANDING_ENTITY[path];
-  if (!entity) return null;
-  const row = permRows.find((r) => r.entity === entity);
-  return row && row.read_level > 0 ? path : null;
 }
 
 // Managing roles (and seeing who holds them) needs write on this entity. The
@@ -58,7 +43,8 @@ function level(value: unknown): number {
 }
 
 // One clean row per known entity, with the non-read columns of read-only
-// entities zeroed so the store matches the greyed-out form.
+// entities zeroed so the store matches the greyed-out form, and Delete where
+// no role but the Administrator holds it.
 function normalizePermissions(raw: unknown): Array<{
   entity: string;
   read_level: number;
@@ -80,7 +66,7 @@ function normalizePermissions(raw: unknown): Array<{
       entity,
       read_level: scopeFor(entity, level(p.readLevel)),
       write_level: readonly ? 0 : scopeFor(entity, level(p.writeLevel)),
-      delete_level: readonly ? 0 : scopeFor(entity, level(p.deleteLevel)),
+      delete_level: readonly || NO_DELETE_ENTITIES.has(entity) ? 0 : scopeFor(entity, level(p.deleteLevel)),
     });
   }
   return rows;
@@ -134,8 +120,8 @@ async function rolePermissionRows(serviceClient: ServiceClient, roleId: string) 
 Deno.serve((request) =>
   withAuthorizedCaller(request, async ({ request, serviceClient, callerId }) => {
 
-  // The caller's own effective access (max across their enabled roles) and
-  // landing page. Before the manage gate on purpose: everyone may read their own
+  // The caller's own effective access (max across their enabled roles).
+  // Before the manage gate on purpose: everyone may read their own
   // access (the UI locks nav with it), and it shows nothing about anyone else.
   if (request.method === "GET" && new URL(request.url).searchParams.get("resource") === "me") {
     const { data: assignments, error: asgErr } = await serviceClient
@@ -146,7 +132,7 @@ Deno.serve((request) =>
     const { data: myRoles, error: rolesErr } = roleIds.length === 0
       ? { data: [], error: null }
       : await serviceClient
-          .from("access_roles").select("id, name, landing_path").eq("enabled", true).in("id", roleIds);
+          .from("access_roles").select("id").eq("enabled", true).in("id", roleIds);
     if (rolesErr) return internalError(request, rolesErr, "my access roles");
     const enabledIds = (myRoles ?? []).map((r: { id: string }) => r.id);
 
@@ -173,23 +159,7 @@ Deno.serve((request) =>
     if (!locale.clientsEnabled) merged.delete("Clients");
     if (!locale.engagementsEnabled) merged.delete("Engagements");
     const permissions = [...merged].map(([entity, levels]) => ({ entity, ...levels }));
-
-    // The landing page: the first enabled role (by name) whose page the caller can
-    // actually read, rechecked so a stale role edit can't land them on a locked page.
-    const sortedRoles = [...(myRoles ?? [])].sort((a, b) =>
-      String(a.name ?? "").localeCompare(String(b.name ?? "")),
-    );
-    let landingPath: string | null = null;
-    for (const role of sortedRoles) {
-      const path = typeof role.landing_path === "string" ? role.landing_path : "";
-      const entity = LANDING_ENTITY[path];
-      if (entity && (merged.get(entity)?.readLevel ?? 0) > 0) {
-        landingPath = path;
-        break;
-      }
-    }
-
-    return jsonResponse({ permissions, landingPath }, request);
+    return jsonResponse({ permissions }, request);
   }
 
   // Everything else here is the roles themselves: reading them needs read on
@@ -228,7 +198,7 @@ Deno.serve((request) =>
     // Default: every role with its permission matrix.
     const { data: roles, error: rolesErr } = await serviceClient
       .from("access_roles")
-      .select("id, name, is_system, enabled, landing_path, created_at")
+      .select("id, name, is_system, enabled, created_at")
       .order("is_system", { ascending: false })
       .order("name", { ascending: true });
     if (rolesErr) return internalError(request, rolesErr, "access role list");
@@ -255,7 +225,6 @@ Deno.serve((request) =>
       name: r.name,
       isSystem: r.is_system,
       enabled: r.enabled,
-      landingPath: r.landing_path,
       createdAt: r.created_at,
       permissions: permsByRole.get(r.id as string) ?? [],
     }));
@@ -276,13 +245,11 @@ Deno.serve((request) =>
 
     const enabled = payload.enabled !== false; // default enabled
     const permRows = normalizePermissions(payload.permissions);
-    const landingPath = resolveLandingPath(payload.landingPath, permRows);
     // The role and its permissions in one transaction, so a role is never left granting nothing.
     const { data: id, error } = await serviceClient.rpc("save_access_role", {
       p_role_id: null,
       p_name: name,
       p_enabled: enabled,
-      p_landing_path: landingPath,
       p_rows: permRows,
       p_actor: callerId,
     });
@@ -319,7 +286,6 @@ Deno.serve((request) =>
     if (overMaxLength(name, MAX_NAME)) return jsonResponse({ error: `Name must be ${MAX_NAME} characters or fewer.` }, request, 400);
 
     const permRows = normalizePermissions(payload.permissions);
-    const landingPath = resolveLandingPath(payload.landingPath, permRows);
     const before = await rolePermissionRows(serviceClient, id);
     // A role that would stop granting administration (grant removed, or role
     // switched off) must not be the last one doing so.
@@ -333,7 +299,6 @@ Deno.serve((request) =>
       p_role_id: id,
       p_name: name,
       p_enabled: enabled,
-      p_landing_path: landingPath,
       p_rows: permRows,
       p_actor: callerId,
     });

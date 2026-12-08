@@ -198,16 +198,14 @@ describe('legal entities', () => {
 })
 
 describe('entityDeleteError', () => {
-  const unused = { engagements: 0, teams: 0, people: 0 }
   it('lets an entity nothing names be deleted', () => {
-    expect(entityDeleteError(false, unused)).toBeNull()
+    expect(entityDeleteError(false, 0)).toBeNull()
   })
   it('refuses the default', () => {
-    expect(entityDeleteError(true, unused)).toMatch(/default/)
+    expect(entityDeleteError(true, 0)).toMatch(/default/)
   })
-  it('refuses one in use, naming what uses it', () => {
-    expect(entityDeleteError(false, { ...unused, engagements: 2 })).toMatch(/engagements/)
-    expect(entityDeleteError(false, { engagements: 0, teams: 1, people: 3 })).toMatch(/teams and people/)
+  it('refuses one engagements use', () => {
+    expect(entityDeleteError(false, 2)).toMatch(/engagements/)
   })
 })
 

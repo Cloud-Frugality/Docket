@@ -32,7 +32,7 @@ const PEOPLE = [
 ]
 
 // Read everything a member works with; change nothing.
-const MEMBER_READS = ['Clients', 'Engagements', 'Users', 'Documents', 'Bug Reports', 'Feature Requests']
+const MEMBER_READS = ['Clients', 'Engagements', 'Users', 'Documents']
 
 async function sql(query) {
   const res = await fetch(`https://api.supabase.com/v1/projects/${REF}/database/query`, {

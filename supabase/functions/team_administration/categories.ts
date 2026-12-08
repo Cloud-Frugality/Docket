@@ -38,11 +38,10 @@ export async function readCategories(ctx: TeamContext, url: URL): Promise<Respon
     if (useErr) return internalError(request, useErr, "category use");
     for (const u of (uses ?? []) as Record<string, unknown>[]) counts.set(String(u.document_type), Number(u.files ?? 0));
   }
-  const [typeLinks, unitLinks] = await Promise.all([
-    selectAllRows(() => serviceClient.from("document_category_engagement_types").select("category_id, engagement_type_id").order("category_id").order("engagement_type_id")),
-    selectAllRows(() => serviceClient.from("document_category_business_units").select("category_id, business_unit_id").order("category_id").order("business_unit_id")),
-  ]);
-  if (typeLinks.error || unitLinks.error) return internalError(request, typeLinks.error ?? unitLinks.error, "category links");
+  const typeLinks = await selectAllRows(() =>
+    serviceClient.from("document_category_engagement_types").select("category_id, engagement_type_id").order("category_id").order("engagement_type_id")
+  );
+  if (typeLinks.error) return internalError(request, typeLinks.error, "category links");
   return jsonResponse({
     categories: categories.map((c) => ({
       id: c.id,
@@ -55,7 +54,6 @@ export async function readCategories(ctx: TeamContext, url: URL): Promise<Respon
       fields: storedFields(c.fields),
       fileCount: counts.get(String(c.name)) ?? 0,
       engagementTypeIds: typeLinks.data.filter((l) => l.category_id === c.id).map((l) => String(l.engagement_type_id)),
-      businessUnitIds: unitLinks.data.filter((l) => l.category_id === c.id).map((l) => String(l.business_unit_id)),
     })),
   }, request);
 }
@@ -93,8 +91,7 @@ export const saveDocumentCategory = async (ctx: TeamContext): Promise<Response> 
   const code = typeof payload.code === "string" ? payload.code.trim().toUpperCase() : "";
   if (!/^[A-Z0-9]{0,10}$/.test(code)) return jsonResponse({ error: "A code is up to 10 capital letters or digits." }, request, 400);
   const typeIds = idList(payload.engagementTypeIds);
-  const unitIds = idList(payload.businessUnitIds);
-  if (!typeIds || !unitIds) return jsonResponse({ error: "Engagement types and business units must be lists." }, request, 400);
+  if (!typeIds) return jsonResponse({ error: "Engagement types must be a list." }, request, 400);
   // Years an approved file is kept. Not sent means unchanged.
   const retention = "retentionYears" in payload ? parseRetentionYears(payload.retentionYears) : null;
   if (retention && !retention.ok) return jsonResponse({ error: retention.error }, request, 400);
@@ -111,9 +108,9 @@ export const saveDocumentCategory = async (ctx: TeamContext): Promise<Response> 
   }
   // Saved with the category; one that has since gone refuses the lot.
   const saveLinks = async (id: string): Promise<Response | null> => {
-    const { error } = await serviceClient.rpc("replace_document_category_links", { p_category_id: id, p_type_ids: typeIds, p_unit_ids: unitIds });
+    const { error } = await serviceClient.rpc("replace_document_category_links", { p_category_id: id, p_type_ids: typeIds });
     if (!error) return null;
-    if (error.code === "23503") return jsonResponse({ error: "One of those engagement types or business units no longer exists." }, request, 400);
+    if (error.code === "23503") return jsonResponse({ error: "One of those engagement types no longer exists." }, request, 400);
     return internalError(request, error, "category links");
   };
   const duplicate = () => jsonResponse({ error: "A category with that name already exists." }, request, 409);

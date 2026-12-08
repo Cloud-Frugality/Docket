@@ -6,8 +6,8 @@ import { deleteApproverGroup, readApprovalRules, readApproverGroups, saveApprove
 import { deleteDocumentCategory, readCategories, readDocumentTypes, saveDocumentCategory } from "./categories.ts";
 import { isGlobalAdmin, type TeamContext } from "./context.ts";
 import { readFormFields, saveFormFields } from "./form-fields.ts";
-import { createBusinessUnit, createEngagementType, deleteBusinessUnit, deleteEngagementType, readBusinessUnits, readEngagementTypes, updateBusinessUnit, updateEngagementType } from "./lists.ts";
-import { deleteOurEntity, readAdmins, readLocaleDrift, readModuleDrift, readOurEntities, saveOurEntity, saveUploadChecks, updateOrganisation } from "./organisation.ts";
+import { createEngagementType, deleteEngagementType, readEngagementTypes, updateEngagementType } from "./lists.ts";
+import { readLocaleDrift, readModuleDrift, saveUploadChecks, updateOrganisation } from "./organisation.ts";
 import { createTeam, deleteTeam, readMembers, readOrganisationAndTeams, readPersonTeams, saveListColumns, saveMembers, saveTeamSettings, updatePersonTeams, updateTeam } from "./teams.ts";
 import { deleteFolderTemplate, readFolderTemplates, saveFolderTemplate } from "./templates.ts";
 
@@ -21,8 +21,6 @@ const READS: Record<string, (ctx: TeamContext, url: URL) => Promise<Response>> =
   person: readPersonTeams,
   locale_drift: readLocaleDrift,
   module_drift: readModuleDrift,
-  our_entities: readOurEntities,
-  business_units: readBusinessUnits,
   engagement_types: readEngagementTypes,
   categories: readCategories,
   document_types: readDocumentTypes,
@@ -31,7 +29,6 @@ const READS: Record<string, (ctx: TeamContext, url: URL) => Promise<Response>> =
   approval_rules: readApprovalRules,
   approval_rule_options: readApprovalRules,
   form_fields: readFormFields,
-  admins: readAdmins,
 };
 
 // One table binds each mutation to its handler; each handler checks its own
@@ -49,16 +46,11 @@ const MUTATIONS: Record<string, (ctx: TeamContext) => Promise<Response>> = {
   update_person_teams: updatePersonTeams,
   update_organisation: updateOrganisation,
   save_upload_checks: saveUploadChecks,
-  create_business_unit: createBusinessUnit,
-  update_business_unit: updateBusinessUnit,
-  delete_business_unit: deleteBusinessUnit,
   create_engagement_type: createEngagementType,
   update_engagement_type: updateEngagementType,
   delete_engagement_type: deleteEngagementType,
   save_document_category: saveDocumentCategory,
   delete_document_category: deleteDocumentCategory,
-  save_our_entity: saveOurEntity,
-  delete_our_entity: deleteOurEntity,
   save_team_settings: saveTeamSettings,
   save_form_fields: saveFormFields,
   save_list_columns: saveListColumns,

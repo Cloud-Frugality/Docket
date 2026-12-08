@@ -8,7 +8,6 @@ import { expiryForSave, isEmail, isIsoDateString, isMissingReference, isPersonNa
 import { callerLevel, LEVEL_OWN, requirePermission, type AccessAction } from "../_shared/permissions.ts";
 import { selectAllRows, selectForIds } from "../_shared/paging.ts";
 import { accountDetails, changesOthersDelegate, inviteRefusal, normalizePersonDetails, normalizeSigning, touchesSigning } from "../_shared/person-rules.ts";
-import { isLiveEntityOf } from "../_shared/legal-entities.ts";
 import { effectiveCountry, loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { logAdminEvent } from "../_shared/admin-events.ts";
 
@@ -107,7 +106,7 @@ Deno.serve((request) =>
       const { data: people, error } = await selectAllRows(() => {
         let query = serviceClient
           .from("profiles")
-          .select("id, first_name, last_name, email, status, expires_at, created_at, created_by, phone, country_code, employing_entity_id, can_sign, signing_limit, delegate_id, legal_entities(registered_name)");
+          .select("id, first_name, last_name, email, status, expires_at, created_at, created_by, phone, country_code, can_sign, signing_limit, delegate_id");
         if (perm.level === LEVEL_OWN) query = query.eq("id", callerId);
         return query.order("last_name").order("first_name").order("id");
       });
@@ -169,8 +168,6 @@ Deno.serve((request) =>
           // What documents and approvals need.
           phone: typeof p.phone === "string" ? p.phone : "",
           countryCode: typeof p.country_code === "string" ? p.country_code : "",
-          employingEntityId: typeof p.employing_entity_id === "string" ? p.employing_entity_id : null,
-          employingEntityName: String((p.legal_entities as { registered_name?: unknown } | null)?.registered_name ?? ""),
           canSign: p.can_sign === true,
           signingLimit: p.signing_limit === null || p.signing_limit === undefined ? null : Number(p.signing_limit),
           delegateId: typeof p.delegate_id === "string" ? p.delegate_id : null,
@@ -225,8 +222,7 @@ Deno.serve((request) =>
     /**
      * The working details and signing authority a payload carries, checked:
      * signing needs Users & Access Roles write, as does naming somebody
-     * else's delegate; the employing entity must be one of ours, and a
-     * delegate another active person. Returns the columns to write, or the
+     * else's delegate, and a delegate must be another active person. Returns the columns to write, or the
      * refusal.
      */
     async function detailsUpdate(forPersonId: string | null): Promise<Record<string, unknown> | Response> {
@@ -244,17 +240,10 @@ Deno.serve((request) =>
           return jsonResponse({ error: "Changing signing authority needs Access Roles write." }, request, 403);
         }
       }
-      const entity = details.value.employing_entity_id;
       const { data: current, error: currentError } = forPersonId
-        ? await serviceClient.from("profiles").select("employing_entity_id, delegate_id").eq("id", forPersonId).maybeSingle()
+        ? await serviceClient.from("profiles").select("delegate_id").eq("id", forPersonId).maybeSingle()
         : { data: null, error: null };
       if (currentError) return internalError(request, currentError, "read person");
-      if (entity) {
-        // One already set passes even if since switched off.
-        if (current?.employing_entity_id !== entity && !(await isLiveEntityOf(serviceClient, entity, null))) {
-          return jsonResponse({ error: "The employing entity must be one of our live entities." }, request, 400);
-        }
-      }
       const delegate = details.value.delegate_id;
       if ("delegate_id" in details.value && changesOthersDelegate({
         callerId,

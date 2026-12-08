@@ -24,16 +24,13 @@ describe('idList', () => {
 })
 
 describe('categoryOfferError', () => {
-  const sow = { name: 'SOW', typeIds: [A], unitIds: [B] }
-  it('holds a template to the category\'s engagement types and business units', () => {
-    expect(categoryOfferError(sow, A, B, true)).toBeNull()
-    expect(categoryOfferError(sow, B, B, true)).toContain('engagement type')
-    expect(categoryOfferError(sow, A, A, true)).toContain('business unit')
-    expect(categoryOfferError(sow, A, null, true)).toContain('business unit')
+  const sow = { name: 'SOW', typeIds: [A] }
+  it("holds a template to the category's engagement types", () => {
+    expect(categoryOfferError(sow, A)).toBeNull()
+    expect(categoryOfferError(sow, B)).toContain('engagement type')
   })
 
-  it('lets a template for any type through, and an organisation template skip the business unit', () => {
-    expect(categoryOfferError(sow, null, B, true)).toBeNull()
-    expect(categoryOfferError(sow, A, null, false)).toBeNull()
+  it('lets a template for any type through', () => {
+    expect(categoryOfferError(sow, null)).toBeNull()
   })
 })

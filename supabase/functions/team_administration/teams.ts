@@ -3,16 +3,15 @@ import { buildDisplayNameMap } from "../_shared/display-names.ts";
 import { isCountryCode, isUniqueViolation, isUuid } from "../_shared/validation.ts";
 import { LEVEL_ALL, callerLevel } from "../_shared/permissions.ts";
 import { selectAllRows, selectForIds } from "../_shared/paging.ts";
-import { isLiveEntityOf } from "../_shared/legal-entities.ts";
-import { effectiveCountry, effectiveCurrency, loadOrgLocale } from "../_shared/organisation-locale.ts";
+import { effectiveCountry, loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { storedUploadRules } from "../_shared/upload-rules.ts";
 import { parseChecksOff } from "../_shared/file-inspection.ts";
 import { parseListColumns, storedListColumns } from "../_shared/list-columns.ts";
 import { changedKeys } from "../_shared/admin-events.ts";
-import { canManageMembers, cleanTeamDetails, joiningIds, newTeamChoices, normalizeTeamProfile, normalizeTeamSettings, normalizeMembers, normalizeTeamIds, personTeamsError, selfLockoutError, type TeamRole } from "../_shared/team-rules.ts";
+import { canManageMembers, cleanTeamDetails, joiningIds, newTeamChoices, normalizeTeamSettings, normalizeMembers, normalizeTeamIds, personTeamsError, selfLockoutError, type TeamRole } from "../_shared/team-rules.ts";
 import { GLOBAL_ONLY, roleInTeam, type TeamContext, teamExists, theOrganisation } from "./context.ts";
 
-// Teams: who is in them, their profile (a global admin's) and their settings (their team admins').
+// Teams: who is in them, their name, country and switch (a global admin's) and their settings (their team admins').
 
 // One team's members: for its own members and global admins.
 export async function readMembers(ctx: TeamContext, url: URL): Promise<Response> {
@@ -72,10 +71,10 @@ const myRole = new Map<string, TeamRole>((mine ?? []).map((m) => [String(m.team_
 
 const { data: teams, error: teamErr } = globalAdmin
   ? await selectAllRows(() =>
-    serviceClient.from("teams").select("id, name, country_code, is_active, created_at, default_entity_id, business_unit_id, default_currency, email, list_columns, legal_entities(registered_name)").order("name")
+    serviceClient.from("teams").select("id, name, country_code, is_active, created_at, email, list_columns").order("name")
   )
   : await selectForIds([...myRole.keys()], (chunk) =>
-    serviceClient.from("teams").select("id, name, country_code, is_active, created_at, default_entity_id, business_unit_id, default_currency, email, list_columns, legal_entities(registered_name)").in("id", chunk).order("name")
+    serviceClient.from("teams").select("id, name, country_code, is_active, created_at, email, list_columns").in("id", chunk).order("name")
   );
 if (teamErr) return internalError(request, teamErr, "teams");
 
@@ -97,12 +96,9 @@ return jsonResponse({
   organisation: {
     id: org.id,
     name: org.name,
-    // The defaults every country and currency field starts on, and whether
-    // they're locked.
+    // The country every country field starts on, and whether it's locked.
     defaultCountryCode: org.default_country_code,
     lockCountry: org.lock_country === true,
-    defaultCurrency: org.default_currency,
-    lockCurrency: org.lock_currency === true,
     timeZone: org.time_zone,
     dateFormat: org.date_format,
     // Off: the organisation works without them, and they're hidden.
@@ -121,20 +117,23 @@ return jsonResponse({
     // The checks on an uploaded file that are switched off.
     uploadChecksOff: parseChecksOff(org.upload_checks_off) ?? [],
     // What the organisation calls a client and an engagement.
-    terms: { client: org.client_term, clients: org.clients_term, engagement: org.engagement_term, engagements: org.engagements_term },
+    terms: {
+      client: org.client_term,
+      clients: org.clients_term,
+      engagement: org.engagement_term,
+      engagements: org.engagements_term,
+      folder: org.folder_term,
+      folders: org.folders_term,
+    },
+    // The icon each level is drawn with, a Segoe Fluent Icons code.
+    icons: { client: org.client_icon, engagement: org.engagement_icon, folder: org.folder_icon },
   },
   isGlobalAdmin: globalAdmin,
   teams: teams
     .map((t) => ({
       id: t.id,
       name: t.name,
-      // The team's default entity for its documents; null falls back to the
-      // organisation's default.
-      defaultEntityId: t.default_entity_id ?? null,
-      defaultEntityName: String((t.legal_entities as { registered_name?: unknown } | null)?.registered_name ?? ""),
       countryCode: String(t.country_code ?? ""),
-      businessUnitId: t.business_unit_id ?? null,
-      defaultCurrency: String(t.default_currency ?? ""),
       email: String(t.email ?? ""),
       approvers: (approvers.get(String(t.id)) ?? []).sort((a, b) => a.name.localeCompare(b.name)),
       // The columns its file lists start with; null is Docket's usual.
@@ -182,18 +181,6 @@ export const updateTeam = async (ctx: TeamContext): Promise<Response> => {
   const locale = await loadOrgLocale(serviceClient);
   const countryCode = effectiveCountry(typeof payload.countryCode === "string" ? payload.countryCode.trim().toUpperCase() : "", locale);
   if (!isCountryCode(countryCode)) return jsonResponse({ error: "A team needs its country." }, request, 400);
-  const profile = normalizeTeamProfile(payload);
-  if ("error" in profile) return jsonResponse({ error: profile.error }, request, 400);
-  // Locked to one currency, a team's stays '' (the organisation's).
-  if ("default_currency" in profile.value) {
-    profile.value.default_currency = effectiveCurrency(profile.value.default_currency ?? "", locale, true);
-  }
-  if (profile.value.business_unit_id) {
-    const { data: unit, error: unitErr } = await serviceClient
-      .from("business_units").select("id").eq("id", profile.value.business_unit_id).maybeSingle();
-    if (unitErr) return internalError(request, unitErr, "business unit");
-    if (!unit) return jsonResponse({ error: "That business unit no longer exists." }, request, 400);
-  }
   // Inactive: out of the switcher and new work, but kept as it is.
   const active = "isActive" in payload ? { is_active: payload.isActive !== false } : {};
   const { data, error } = await serviceClient
@@ -201,10 +188,8 @@ export const updateTeam = async (ctx: TeamContext): Promise<Response> => {
     .update({
       name: details.name,
       country_code: countryCode,
-      // The switch, business unit and currency: only the ones the caller
-      // sent, so a save without one leaves it be.
+      // Only when sent, so a save without it leaves it be.
       ...active,
-      ...profile.value,
       updated_at: new Date().toISOString(),
       updated_by: callerId,
     })
@@ -220,7 +205,7 @@ export const updateTeam = async (ctx: TeamContext): Promise<Response> => {
     targetKind: "team",
     targetId: teamId,
     teamId,
-    detail: { name: details.name, country_code: countryCode, ...active, ...profile.value },
+    detail: { name: details.name, country_code: countryCode, ...active },
   });
   return jsonResponse({ message: "Team updated." }, request);
 };
@@ -334,9 +319,8 @@ export const updatePersonTeams = async (ctx: TeamContext): Promise<Response> => 
   return jsonResponse({ message: "Teams saved." }, request);
 };
 
-// A team's working settings: default entity (null falls back to the
-// organisation's), email, default approvers and categories. Its team admins
-// keep them, as global admins can; all four save together.
+// A team's working settings: email and default approvers. Its team admins
+// keep them, as global admins can; both save together.
 export const saveTeamSettings = async (ctx: TeamContext): Promise<Response> => {
   const { request, serviceClient, callerId, globalAdmin, payload, history } = ctx;
   const teamId = typeof payload.teamId === "string" ? payload.teamId : "";
@@ -347,20 +331,11 @@ export const saveTeamSettings = async (ctx: TeamContext): Promise<Response> => {
   if (!(await teamExists(ctx, teamId))) return jsonResponse({ error: "Team not found." }, request, 404);
   const settings = normalizeTeamSettings(payload);
   if ("error" in settings) return jsonResponse({ error: settings.error }, request, 400);
-  const { defaultEntityId, email, approverIds } = settings.value;
-  // What the team already has stays allowed; only a new pick must be in use.
-  const [savedTeam, savedApprovers] = await Promise.all([
-    serviceClient.from("teams").select("default_entity_id").eq("id", teamId).maybeSingle(),
-    serviceClient.from("team_approvers").select("profile_id").eq("team_id", teamId),
-  ]);
-  if (savedTeam.error || savedApprovers.error) return internalError(request, savedTeam.error ?? savedApprovers.error, "team settings lookup");
-  const fresh = newTeamChoices(settings.value, {
-    defaultEntityId: typeof savedTeam.data?.default_entity_id === "string" ? savedTeam.data.default_entity_id : null,
-    approverIds: (savedApprovers.data ?? []).map((a) => String(a.profile_id)),
-  });
-  if (fresh.entityId && !(await isLiveEntityOf(serviceClient, fresh.entityId, null))) {
-    return jsonResponse({ error: "That is not one of our companies in use." }, request, 400);
-  }
+  const { email, approverIds } = settings.value;
+  // Approvers the team already has stay allowed; only a new one must be active.
+  const savedApprovers = await serviceClient.from("team_approvers").select("profile_id").eq("team_id", teamId);
+  if (savedApprovers.error) return internalError(request, savedApprovers.error, "team settings lookup");
+  const fresh = newTeamChoices(settings.value, { approverIds: (savedApprovers.data ?? []).map((a) => String(a.profile_id)) });
   const people = await selectForIds(fresh.approverIds, (chunk) =>
     serviceClient.from("profiles").select("id").in("id", chunk).eq("status", "active").order("id")
   );
@@ -368,13 +343,12 @@ export const saveTeamSettings = async (ctx: TeamContext): Promise<Response> => {
   if (people.data.length !== fresh.approverIds.length) return jsonResponse({ error: "Every approver added must be an active person." }, request, 400);
   const { error } = await serviceClient.rpc("save_team_settings", {
     p_team_id: teamId,
-    p_default_entity_id: defaultEntityId,
     p_email: email,
     p_approver_ids: approverIds,
     p_actor: callerId,
   });
   if (error) return internalError(request, error, "team settings");
-  await history({ action: "team_settings_saved", targetKind: "team", targetId: teamId, teamId, detail: { defaultEntityId, email, approverIds } });
+  await history({ action: "team_settings_saved", targetKind: "team", targetId: teamId, teamId, detail: { email, approverIds } });
   return jsonResponse({ message: "Team settings saved." }, request);
 };
 

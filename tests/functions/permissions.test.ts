@@ -140,12 +140,12 @@ describe('the entities Own cannot scope', () => {
   // Pinned so adding an entity here without access_role_administration's own
   // list fails, rather than silently granting a scope no code honours.
   it('is the pinned list', () => {
-    expect([...NO_OWN]).toEqual(['Bug Reports', 'Users & Access Roles'])
+    expect([...NO_OWN]).toEqual(['Users & Access Roles'])
   })
 
   it('covers only entities with nothing to resolve ownership through', () => {
     // The scoped entities must NOT appear: each has a real owner to resolve to.
-    for (const scoped of ['Clients', 'Engagements', 'Users', 'Feature Requests', 'Documents']) {
+    for (const scoped of ['Clients', 'Engagements', 'Users', 'Documents']) {
       expect(NO_OWN).not.toContain(scoped)
     }
   })

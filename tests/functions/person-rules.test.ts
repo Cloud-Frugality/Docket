@@ -24,8 +24,8 @@ describe('normalizePersonDetails', () => {
     expect(normalizePersonDetails({ delegateId: ME }, ME)).toHaveProperty('error')
   })
 
-  it('refuses a malformed entity id', () => {
-    expect(normalizePersonDetails({ employingEntityId: 'nope' }, ME)).toHaveProperty('error')
+  it('ignores an employing entity, which people no longer have', () => {
+    expect(normalizePersonDetails({ employingEntityId: 'nope' }, ME)).toEqual({ value: {} })
   })
 })
 

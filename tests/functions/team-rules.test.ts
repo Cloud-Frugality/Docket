@@ -8,7 +8,6 @@ import {
   normalizeTeamIds,
   personTeamsError,
   selfLockoutError,
-  normalizeTeamProfile,
   normalizeTeamSettings,
 } from '../../supabase/functions/_shared/team-rules.ts'
 
@@ -101,31 +100,10 @@ describe('cleanTeamDetails', () => {
   })
 })
 
-describe('normalizeTeamProfile', () => {
-  it('checks and returns only the keys given', () => {
-    expect(normalizeTeamProfile({ defaultCurrency: 'gbp' })).toEqual({ value: { default_currency: 'GBP' } })
-    expect(normalizeTeamProfile({})).toEqual({ value: {} })
-  })
-
-  it('ignores the reference prefix and region, which teams no longer have', () => {
-    expect(normalizeTeamProfile({ referencePrefix: 'CXD', region: 'Africa' })).toEqual({ value: {} })
-  })
-
-  it('takes a business unit id, and none when cleared', () => {
-    expect(normalizeTeamProfile({ businessUnitId: A })).toEqual({ value: { business_unit_id: A } })
-    expect(normalizeTeamProfile({ businessUnitId: '' })).toEqual({ value: { business_unit_id: null } })
-    expect(normalizeTeamProfile({ businessUnitId: 'Consulting' })).toHaveProperty('error')
-  })
-
-  it('refuses a bad currency', () => {
-    expect(normalizeTeamProfile({ defaultCurrency: 'XYZ' })).toHaveProperty('error')
-  })
-})
-
 describe('normalizeTeamSettings', () => {
   it('cleans the email and drops repeated ids', () => {
     expect(normalizeTeamSettings({ email: ' CX@NTT.example ', approverIds: [A, A] })).toEqual({
-      value: { defaultEntityId: null, email: 'cx@ntt.example', approverIds: [A] },
+      value: { email: 'cx@ntt.example', approverIds: [A] },
     })
   })
 
@@ -145,11 +123,9 @@ describe('joiningIds', () => {
 })
 
 describe('newTeamChoices', () => {
-  const E = '33333333-3333-4333-8333-333333333333'
-  it('checks only a newly picked company and approvers, so what is saved stays allowed', () => {
-    const saved = { defaultEntityId: E, approverIds: [A] }
-    expect(newTeamChoices({ defaultEntityId: E, email: 'x@y.co', approverIds: [A] }, saved)).toEqual({ entityId: null, approverIds: [] })
-    expect(newTeamChoices({ defaultEntityId: E.toUpperCase(), email: '', approverIds: [A.toUpperCase(), B] }, saved)).toEqual({ entityId: null, approverIds: [B] })
-    expect(newTeamChoices({ defaultEntityId: B, email: '', approverIds: [] }, { defaultEntityId: null, approverIds: [] })).toEqual({ entityId: B, approverIds: [] })
+  it('checks only newly added approvers, so what is saved stays allowed', () => {
+    const saved = { approverIds: [A] }
+    expect(newTeamChoices({ email: 'x@y.co', approverIds: [A] }, saved)).toEqual({ approverIds: [] })
+    expect(newTeamChoices({ email: '', approverIds: [A.toUpperCase(), B] }, saved)).toEqual({ approverIds: [B] })
   })
 })

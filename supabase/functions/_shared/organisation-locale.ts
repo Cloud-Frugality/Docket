@@ -1,14 +1,11 @@
-// The organisation's default country and currency, their locks, and its time
-// zone. Unlocked,
-// a default only starts a field; locked, it's the only value a function saves,
-// whatever it's sent. Pure, so the tests run this file.
+// The organisation's default country, its lock, and its time zone. Unlocked,
+// the default only starts a field; locked, it's the only value a function
+// saves, whatever it's sent. Pure, so the tests run this file.
 import type { ServiceClient } from "./service-client.ts";
 
 export interface OrgLocale {
   defaultCountryCode: string;
   lockCountry: boolean;
-  defaultCurrency: string;
-  lockCurrency: boolean;
   /** Decides what "today" is. */
   timeZone: string;
   /** How documents print dates. */
@@ -25,8 +22,6 @@ export interface OrgLocale {
 export const FALLBACK_LOCALE: OrgLocale = {
   defaultCountryCode: "ZA",
   lockCountry: false,
-  defaultCurrency: "ZAR",
-  lockCurrency: false,
   timeZone: "Africa/Johannesburg",
   dateFormat: "dd MMM yyyy",
   clientsEnabled: true,
@@ -48,17 +43,6 @@ export function switchedOffError(
 /** The country to save: the default when locked, else what was asked for. */
 export function effectiveCountry(requested: string, locale: OrgLocale): string {
   return locale.lockCountry ? locale.defaultCountryCode : requested;
-}
-
-/**
- * A currency to save. Locked, the default; unlocked, what was asked for, or
- * the default when nothing was. `blankMeansDefault` is for a team's currency,
- * where '' already says "the organisation's", so locked it stays ''.
- */
-export function effectiveCurrency(requested: string, locale: OrgLocale, blankMeansDefault = false): string {
-  if (locale.lockCurrency) return blankMeansDefault ? "" : locale.defaultCurrency;
-  if (!requested) return blankMeansDefault ? "" : locale.defaultCurrency;
-  return requested;
 }
 
 // Every list, folder and count request reads these, and they change a few times a year, so each running
@@ -83,7 +67,7 @@ export async function loadOrgLocale(serviceClient: Pick<ServiceClient, "from">):
 async function readOrgLocale(serviceClient: Pick<ServiceClient, "from">): Promise<OrgLocale> {
   const { data, error } = await serviceClient
     .from("organisations")
-    .select("default_country_code, lock_country, default_currency, lock_currency, time_zone, date_format, clients_enabled, engagements_enabled, folders_enabled")
+    .select("default_country_code, lock_country, time_zone, date_format, clients_enabled, engagements_enabled, folders_enabled")
     .order("created_at")
     .limit(1)
     .maybeSingle();
@@ -94,8 +78,6 @@ async function readOrgLocale(serviceClient: Pick<ServiceClient, "from">): Promis
   return {
     defaultCountryCode: String(data.default_country_code ?? "ZA"),
     lockCountry: data.lock_country === true,
-    defaultCurrency: String(data.default_currency ?? "ZAR"),
-    lockCurrency: data.lock_currency === true,
     timeZone: String(data.time_zone ?? FALLBACK_LOCALE.timeZone),
     dateFormat: String(data.date_format ?? FALLBACK_LOCALE.dateFormat),
     clientsEnabled: data.clients_enabled !== false,

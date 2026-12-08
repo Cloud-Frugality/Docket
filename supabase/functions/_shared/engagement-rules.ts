@@ -138,16 +138,11 @@ export function entityDeactivateError(isDefault: boolean, willBeActive: boolean)
   return isDefault && !willBeActive ? "Make another entity the default before switching this one off." : null;
 }
 
-/** Why an entity can't be deleted, or null. Only one nothing names can go:
- *  the rest are switched off instead, so what points at them keeps its entity. */
-export function entityDeleteError(isDefault: boolean, uses: { engagements: number; teams: number; people: number }): string | null {
+/** Why an entity can't be deleted, or null. Only one no engagement names can
+ *  go: the rest are switched off instead, so those engagements keep their entity. */
+export function entityDeleteError(isDefault: boolean, engagements: number): string | null {
   if (isDefault) return "Make another entity the default before deleting this one.";
-  const named = [
-    uses.engagements > 0 ? "engagements" : "",
-    uses.teams > 0 ? "teams" : "",
-    uses.people > 0 ? "people" : "",
-  ].filter(Boolean);
-  return named.length > 0 ? `This entity is in use by ${named.join(" and ")}. Switch it off instead.` : null;
+  return engagements > 0 ? "This entity is in use by engagements. Switch it off instead." : null;
 }
 
 // Team rules, checked after the access role has said yes

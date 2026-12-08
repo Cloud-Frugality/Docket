@@ -24,7 +24,6 @@ import { callerLevel, callerTeams, LEVEL_OWN, requirePermission, type AccessActi
 import { BULK_ACTIONS, DOWNLOADS_AN_HOUR, RATE_LIMIT_RESPONSE, takeBulkToken, takeDownloadToken, takeRateLimitToken } from "../_shared/rate-limit.ts";
 import { downloadCeilingReached } from "../_shared/admin-events.ts";
 import { isLiveEntityOf } from "../_shared/legal-entities.ts";
-import { isOffered } from "../_shared/list-links.ts";
 import { applyFolderTemplate } from "../_shared/folder-template-apply.ts";
 import { effectiveCountry, loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { checkFormAnswers } from "../_shared/form-field-sets.ts";
@@ -67,33 +66,17 @@ async function referencesError(
   return { teamId: String(client.data.team_id) };
 }
 
-/** Why this type can't be used by this team, or null. Nothing listed for a
- *  type means every business unit. */
-async function typeOfferError(serviceClient: ServiceClient, typeId: string, teamId: string): Promise<string | null> {
-  const [links, team] = await Promise.all([
-    serviceClient.from("engagement_type_business_units").select("business_unit_id").eq("engagement_type_id", typeId),
-    serviceClient.from("teams").select("business_unit_id").eq("id", teamId).maybeSingle(),
-  ]);
-  if (links.error || team.error) return "Unable to check the engagement type against the team's business unit.";
-  const limit = (links.data ?? []).map((l: { business_unit_id: string }) => l.business_unit_id);
-  const unitId = typeof team.data?.business_unit_id === "string" ? team.data.business_unit_id : null;
-  return isOffered(limit, unitId) ? null : "That engagement type is not offered to that team's business unit.";
-}
-
-/** The entities an engagement names are live and on the right side: ours, and
- *  one of this client's. One it already names passes even if since switched
- *  off, so an unrelated edit doesn't trip on it. */
+/** The client entity an engagement names is one of this client's live ones.
+ *  One it already names passes even if since switched off, so an unrelated
+ *  edit doesn't trip on it. */
 async function entityChoiceError(
   serviceClient: ServiceClient,
   clientId: string,
-  fields: { ourEntityId: string; clientEntityId: string },
-  current: { our: string | null; theirs: string | null } = { our: null, theirs: null },
+  fields: { clientEntityId: string },
+  current: string | null = null,
 ): Promise<string | null> {
-  if (fields.ourEntityId && fields.ourEntityId !== current.our && !(await isLiveEntityOf(serviceClient, fields.ourEntityId, null))) {
-    return "That is not one of our live entities.";
-  }
   if (
-    fields.clientEntityId && fields.clientEntityId !== current.theirs &&
+    fields.clientEntityId && fields.clientEntityId !== current &&
     !(await isLiveEntityOf(serviceClient, fields.clientEntityId, clientId))
   ) {
     return "That entity is not one of this client's live entities.";
@@ -111,8 +94,7 @@ function fieldsFrom(payload: Record<string, unknown>) {
     countryCode: text("countryCode").toUpperCase(),
     reference: text("reference"),
     description: text("description"),
-    // Who the contract is between; "" means the default.
-    ourEntityId: text("ourEntityId"),
+    // The client's side of the contract; "" means the client's default.
     clientEntityId: text("clientEntityId"),
   };
 }
@@ -135,7 +117,7 @@ async function handleListEngagements(ctx: RecordContext, request: Request, url: 
     let query = engagementsFor(
       serviceClient,
       ctx.callerId,
-      "id, client_id, name, status, start_date, end_date, country_code, reference, description, created_at, created_by, engagement_type_id, team_id, restricted, on_hold, engagement_types!inner(name), teams!inner(name), clients!inner(archived_at), custom, our_entity_id, client_entity_id, our:legal_entities!engagements_our_entity_id_fkey(registered_name), theirs:legal_entities!engagements_client_entity_id_fkey(registered_name)",
+      "id, client_id, name, status, start_date, end_date, country_code, reference, description, created_at, created_by, engagement_type_id, team_id, restricted, on_hold, engagement_types!inner(name), teams!inner(name), clients!inner(archived_at), custom, client_entity_id, theirs:legal_entities!engagements_client_entity_id_fkey(registered_name)",
     )
       // Archived engagements are history, never listed.
       .is("archived_at", null);
@@ -168,9 +150,7 @@ async function handleListEngagements(ctx: RecordContext, request: Request, url: 
       teamName: str((e.teams as { name?: unknown } | null)?.name),
       restricted: e.restricted === true,
       onHold: e.on_hold === true,
-      // Null: the team's default (ours) and the client's default (theirs).
-      ourEntityId: typeof e.our_entity_id === "string" ? e.our_entity_id : null,
-      ourEntityName: str((e.our as { registered_name?: unknown } | null)?.registered_name),
+      // Null: the client's default.
       clientEntityId: typeof e.client_entity_id === "string" ? e.client_entity_id : null,
       clientEntityName: str((e.theirs as { registered_name?: unknown } | null)?.registered_name),
       countryCode: str(e.country_code).trim(),
@@ -221,8 +201,6 @@ async function handleCreateEngagement(
   if (ctx.ownOnly && !ctx.teams.teamIds.includes(refs.teamId)) {
     return jsonResponse({ error: "That client is not one of your teams'." }, request, 403);
   }
-  const offerError = await typeOfferError(serviceClient, fields.engagementTypeId, refs.teamId);
-  if (offerError) return jsonResponse({ error: offerError }, request, 400);
   const entityError = await entityChoiceError(serviceClient, clientId, fields);
   if (entityError) return jsonResponse({ error: entityError }, request, 400);
   // Checked even when nothing is sent, since a field may be required.
@@ -252,7 +230,6 @@ async function handleCreateEngagement(
       end_date: fields.endDate,
       country_code: fields.countryCode,
       reference: fields.reference,
-      our_entity_id: fields.ourEntityId || null,
       client_entity_id: fields.clientEntityId || null,
       description: fields.description,
       custom: answers.values,
@@ -318,19 +295,11 @@ async function handleUpdateEngagement(
   const refused = await recordPlaceError(ctx, "engagement", engagementId, "write");
   if (refused) return jsonResponse({ error: refused.error }, request, refused.status);
   const { data: chosen } = await serviceClient
-    .from("engagements").select("our_entity_id, client_entity_id, engagement_type_id, custom").eq("id", engagementId).maybeSingle();
+    .from("engagements").select("client_entity_id, engagement_type_id, custom").eq("id", engagementId).maybeSingle();
   const keptTypeId = typeof chosen?.engagement_type_id === "string" ? chosen.engagement_type_id : null;
   const refs = await referencesError(serviceClient, { clientId: existing.clientId, ...fields }, false, keptTypeId);
   if ("error" in refs) return jsonResponse({ error: refs.error }, request, refs.statusCode);
-  // The type it already has stays allowed; a new type is held to the business unit's list.
-  if (chosen?.engagement_type_id !== fields.engagementTypeId) {
-    const offerError = await typeOfferError(serviceClient, fields.engagementTypeId, existing.teamId);
-    if (offerError) return jsonResponse({ error: offerError }, request, 400);
-  }
-  const entityError = await entityChoiceError(serviceClient, existing.clientId, fields, {
-    our: chosen?.our_entity_id ?? null,
-    theirs: chosen?.client_entity_id ?? null,
-  });
+  const entityError = await entityChoiceError(serviceClient, existing.clientId, fields, chosen?.client_entity_id ?? null);
   if (entityError) return jsonResponse({ error: entityError }, request, 400);
   // Not sent, its answers stay as they are, so an older app can still save.
   let custom: Record<string, string> | null = null;
@@ -352,7 +321,6 @@ async function handleUpdateEngagement(
     end_date: fields.endDate,
     country_code: fields.countryCode,
     reference: fields.reference,
-    our_entity_id: fields.ourEntityId || null,
     client_entity_id: fields.clientEntityId || null,
     description: fields.description,
     updated_at: new Date().toISOString(),
