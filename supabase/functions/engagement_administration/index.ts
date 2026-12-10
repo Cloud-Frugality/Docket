@@ -306,7 +306,7 @@ async function handleUpdateEngagement(
   if (payload.custom !== undefined) {
     let answers;
     try {
-      answers = await checkFormAnswers(serviceClient, "engagement", existing.teamId, payload.custom, chosen?.custom);
+      answers = await checkFormAnswers(serviceClient, "engagement", existing.teamId, payload.custom, chosen?.custom, engagementId);
     } catch (fieldsError) {
       return internalError(request, fieldsError, "read engagement fields");
     }

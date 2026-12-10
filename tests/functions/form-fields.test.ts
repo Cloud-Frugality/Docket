@@ -4,6 +4,7 @@ import {
   effectiveFields,
   isFormKind,
   parseFormAnswers,
+  parseLayout,
   parseOrganisationFields,
   parseTeamFields,
 } from '../../supabase/functions/_shared/form-fields.ts'
@@ -103,5 +104,19 @@ describe('parseFormAnswers', () => {
       // Partner is today's field and was left out, so it is cleared; old-field is no field now and stays.
       values: { 'old-field': 'kept', sector: 'Public', fee: '2' },
     })
+  })
+})
+
+describe('parseLayout', () => {
+  it('takes the form own fields and its extra ones, each once', () => {
+    expect(parseLayout(['built-in:name', 'sector', 'built-in:industry'], 'client', ['sector'])).toEqual({ ok: true, layout: ['built-in:name', 'sector', 'built-in:industry'] })
+    expect(parseLayout(undefined, 'client', [])).toEqual({ ok: true, layout: [] })
+  })
+  it('refuses what the form does not have, twice over, or a category', () => {
+    expect(parseLayout(['built-in:industry'], 'folder', []).ok).toBe(false)
+    expect(parseLayout(['gone'], 'client', ['sector']).ok).toBe(false)
+    expect(parseLayout(['sector', 'sector'], 'client', ['sector']).ok).toBe(false)
+    expect(parseLayout(['built-in:name'], 'category', []).ok).toBe(false)
+    expect(parseLayout('built-in:name', 'client', []).ok).toBe(false)
   })
 })

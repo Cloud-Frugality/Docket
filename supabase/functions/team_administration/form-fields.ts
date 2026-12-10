@@ -1,8 +1,8 @@
 import { internalError, jsonResponse } from "../_shared/http.ts";
 import { isUuid } from "../_shared/validation.ts";
 import { selectAllRows } from "../_shared/paging.ts";
-import { storedFields } from "../_shared/document-fields.ts";
-import { isFormKind, parseOrganisationFields, parseTeamFields, type FormKind } from "../_shared/form-fields.ts";
+import { shapeChange, storedFields } from "../_shared/document-fields.ts";
+import { isFormKind, parseLayout, parseOrganisationFields, parseTeamFields, type FormKind } from "../_shared/form-fields.ts";
 import { loadFormFields } from "../_shared/form-field-sets.ts";
 import { canManageMembers } from "../_shared/team-rules.ts";
 import { roleInTeam, type TeamContext } from "./context.ts";
@@ -34,6 +34,7 @@ export async function readFormFields(ctx: TeamContext, url: URL): Promise<Respon
     return jsonResponse({
       organisation: sets.organisation,
       team: sets.team,
+      layout: sets.layout,
       canEditOrganisation: globalAdmin,
       canEditTeam: !!teamId && canManageMembers(globalAdmin, role),
     }, request);
@@ -54,7 +55,8 @@ export const teamKeys = async (ctx: TeamContext, kind: FormKind, categoryId: str
   return data.flatMap((r) => storedFields(r.fields).map((f) => f.key));
 };
 
-// POST { kind, teamId, categoryId?, fields }: one form's extra fields, whole.
+// POST { kind, teamId, categoryId?, fields, layout? }: one form's extra fields, whole.
+// layout, the organisation's only, places the form's own fields among them.
 // No team is the organisation's, for global admins (a category's are kept on
 // the category); a team's are its team admins' and global admins', and only
 // ever add to the organisation's.
@@ -88,26 +90,35 @@ export const saveFormFields = async (ctx: TeamContext): Promise<Response> => {
     category = { name: String(data.name) };
   }
 
+  let sets;
+  try {
+    sets = await loadFormFields(serviceClient, kind, teamId, categoryId);
+  } catch (error) {
+    return internalError(request, error, "form fields");
+  }
   let fields;
   if (teamId === null) {
     const keys = await teamKeys(ctx, kind, categoryId);
     if (keys instanceof Response) return keys;
     fields = parseOrganisationFields(payload.fields, keys);
   } else {
-    let sets;
-    try {
-      sets = await loadFormFields(serviceClient, kind, teamId, categoryId);
-    } catch (error) {
-      return internalError(request, error, "form fields");
-    }
     fields = parseTeamFields(payload.fields, sets.organisation);
   }
   if (!fields.ok) return jsonResponse({ error: fields.error }, request, 400);
+  // A saved field keeps its shape, so the answers already given still fit it.
+  const reshaped = shapeChange(teamId === null ? sets.organisation : sets.team, fields.fields);
+  if (reshaped) return jsonResponse({ error: reshaped }, request, 400);
+  // Only the organisation lays a form out; a team's fields always come after it. Not sent keeps the one there.
+  if (teamId !== null && payload.layout !== undefined && payload.layout !== null) {
+    return jsonResponse({ error: "Only the organisation's fields can be laid out among the form's own." }, request, 400);
+  }
+  const layout = parseLayout(payload.layout, kind, fields.fields.map((f) => f.key));
+  if (!layout.ok) return jsonResponse({ error: layout.error }, request, 400);
 
   // A category's own fields stay on the category, as save_document_category keeps them.
   const { error } = kind === "category" && teamId === null
     ? await serviceClient.from("document_categories").update({ fields: fields.fields, updated_at: new Date().toISOString(), updated_by: callerId }).eq("id", categoryId)
-    : await serviceClient.rpc("save_form_field_set", { p_kind: kind, p_team: teamId, p_category: categoryId, p_fields: fields.fields, p_actor: callerId });
+    : await serviceClient.rpc("save_form_field_set", { p_kind: kind, p_team: teamId, p_category: categoryId, p_fields: fields.fields, p_actor: callerId, p_layout: payload.layout === undefined || payload.layout === null ? null : layout.layout });
   if (error) return internalError(request, error, "save form fields");
   await history({
     action: "form_fields_saved",

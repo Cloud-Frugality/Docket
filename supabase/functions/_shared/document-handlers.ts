@@ -7,6 +7,7 @@
 // checks here are for friendly messages. Remove archives; rules live in
 // document-rules.ts. A held or retained file is neither removed nor erased
 // (file-approval.ts), and the database refuses the delete as well.
+import { takenAnswer } from "./form-field-sets.ts";
 import { internalError, jsonResponse } from "./http.ts";
 import { isUuid } from "./validation.ts";
 import { documentStoragePath, validateDocument } from "./documents.ts";
@@ -609,8 +610,9 @@ export async function handleRegisterDocument(
   // No details sent: Other and Final, checked like any others, so a record that doesn't offer Other or a
   // category with a required field is not got round by leaving them out.
   let metadata;
+  let allowed: Awaited<ReturnType<typeof allowedDocumentTypes>>;
   try {
-    const allowed = keep !== null || !bulk ? await allowedDocumentTypes(serviceClient, cfg.record, entityId, keep) : bulk.allowed;
+    allowed = keep !== null || !bulk ? await allowedDocumentTypes(serviceClient, cfg.record, entityId, keep) : bulk.allowed;
     const sent = payload.metadata === undefined
       ? { documentType: legacyMetadata().documentType, status: legacyMetadata().status }
       : payload.metadata && typeof payload.metadata === "object" ? payload.metadata as Record<string, unknown> : {};
@@ -619,6 +621,15 @@ export async function handleRegisterDocument(
     return internalError(request, typesError, "read document categories");
   }
   if (!metadata.ok) return jsonResponse({ error: metadata.error }, request, 400);
+  // An answer to a unique field that another file already has is refused; a new version may keep its file's own.
+  if (cfg.record !== "feature_request") {
+    try {
+      const taken = await takenAnswer(serviceClient, "file", allowed.fields?.[metadata.value.documentType] ?? [], metadata.value.custom, family?.familyId ?? null);
+      if (taken) return jsonResponse({ error: taken }, request, 400);
+    } catch (uniqueError) {
+      return internalError(request, uniqueError, "check unique answers");
+    }
+  }
 
   // A new file needs a name nothing else here has; a new version keeps its family's place.
   if (!family && cfg.record !== "feature_request") {
@@ -900,6 +911,14 @@ export async function updateDocumentMetadata(
   const allowed = await allowedDocumentTypes(ctx.serviceClient, cfg.record, entityId, String(doc.document_type ?? ""));
   const parsed = parseDocumentMetadata(allowed, rawMetadata && typeof rawMetadata === "object" ? rawMetadata as Record<string, unknown> : {});
   if (!parsed.ok) return jsonResponse({ error: parsed.error }, request, 400);
+  if (cfg.record !== "feature_request") {
+    try {
+      const taken = await takenAnswer(ctx.serviceClient, "file", allowed.fields?.[parsed.value.documentType] ?? [], parsed.value.custom, doc.family_id);
+      if (taken) return jsonResponse({ error: taken }, request, 400);
+    } catch (uniqueError) {
+      return internalError(request, uniqueError, "check unique answers");
+    }
+  }
   if (doc.archived_at) return jsonResponse({ error: "Restore this document before changing it." }, request, 400);
   if (doc.approval_state === "pending") {
     return jsonResponse({ error: "This document is waiting for approval and can't change until it's decided." }, request, 400);

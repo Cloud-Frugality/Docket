@@ -303,7 +303,7 @@ async function handleUpdateClient(
   if (payload.custom !== undefined) {
     let answers;
     try {
-      answers = await checkFormAnswers(ctx.serviceClient, "client", String(existing.team_id), payload.custom, existing.custom);
+      answers = await checkFormAnswers(ctx.serviceClient, "client", String(existing.team_id), payload.custom, existing.custom, clientId);
     } catch (fieldsError) {
       return internalError(request, fieldsError, "read client fields");
     }

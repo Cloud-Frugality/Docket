@@ -4,7 +4,7 @@ import { LEVEL_OWN, callerLevel } from "../_shared/permissions.ts";
 import { placeFor, teamParam } from "../_shared/document-access-load.ts";
 import { selectAllRows } from "../_shared/paging.ts";
 import { idList } from "../_shared/list-links.ts";
-import { parseCategoryFields, storedFields } from "../_shared/document-fields.ts";
+import { parseCategoryFields, shapeChange, showWhenRefusal, storedFields } from "../_shared/document-fields.ts";
 import { allowedDocumentTypes } from "../_shared/document-categories.ts";
 import { parseOrganisationFields } from "../_shared/form-fields.ts";
 import { parseRetentionYears } from "../_shared/file-approval.ts";
@@ -97,6 +97,8 @@ export const saveDocumentCategory = async (ctx: TeamContext): Promise<Response> 
   if (retention && !retention.ok) return jsonResponse({ error: retention.error }, request, 400);
   // The fields its files answer. Not sent means unchanged.
   let fields = "fields" in payload ? parseCategoryFields(payload.fields) : null;
+  const unshown = fields?.ok ? showWhenRefusal(fields.fields) : null;
+  if (unshown) return jsonResponse({ error: unshown }, request, 400);
   if (fields && !fields.ok) return jsonResponse({ error: fields.error }, request, 400);
   const categoryId = typeof payload.categoryId === "string" ? payload.categoryId : "";
   if (categoryId && isUuid(categoryId) && fields) {
@@ -105,6 +107,11 @@ export const saveDocumentCategory = async (ctx: TeamContext): Promise<Response> 
     if (keys instanceof Response) return keys;
     fields = parseOrganisationFields(payload.fields, keys);
     if (!fields.ok) return jsonResponse({ error: fields.error }, request, 400);
+    // A saved field keeps its shape, so the answers already given still fit it.
+    const { data: was, error: wasError } = await serviceClient.from("document_categories").select("fields").eq("id", categoryId).maybeSingle();
+    if (wasError) return internalError(request, wasError, "category fields");
+    const reshaped = shapeChange(storedFields(was?.fields), fields.fields);
+    if (reshaped) return jsonResponse({ error: reshaped }, request, 400);
   }
   // Saved with the category; one that has since gone refuses the lot.
   const saveLinks = async (id: string): Promise<Response | null> => {

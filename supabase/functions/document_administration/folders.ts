@@ -85,7 +85,7 @@ export async function handleRenameFolder(ctx: MutationContext): Promise<Response
   if (payload.custom !== undefined) {
     let answers;
     try {
-      answers = await checkFormAnswers(serviceClient, "folder", String(folder.team_id), payload.custom, folder.custom);
+      answers = await checkFormAnswers(serviceClient, "folder", String(folder.team_id), payload.custom, folder.custom, String(folder.id));
     } catch (fieldsError) {
       return internalError(request, fieldsError, "read folder fields");
     }
