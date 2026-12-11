@@ -46,10 +46,10 @@ async function referencesError(
   input: { clientId: string; engagementTypeId: string },
   creating: boolean,
   keptTypeId: string | null = null,
-): Promise<{ error: string; statusCode: number } | { teamId: string }> {
+): Promise<{ error: string; statusCode: number } | { teamId: string; clientName: string; teamName: string; typeName: string }> {
   const [client, type] = await Promise.all([
-    serviceClient.from("clients").select("archived_at, team_id, teams(is_active)").eq("id", input.clientId).maybeSingle(),
-    serviceClient.from("engagement_types").select("is_active").eq("id", input.engagementTypeId).maybeSingle(),
+    serviceClient.from("clients").select("name, archived_at, team_id, teams(is_active, name)").eq("id", input.clientId).maybeSingle(),
+    serviceClient.from("engagement_types").select("name, is_active").eq("id", input.engagementTypeId).maybeSingle(),
   ]);
   if (client.error || type.error) {
     console.error("referencesError:", client.error?.message ?? type.error?.message);
@@ -63,7 +63,26 @@ async function referencesError(
   if (creating && (client.data.teams as { is_active?: unknown } | null)?.is_active === false) {
     return { error: "That client's team is inactive.", statusCode: 400 };
   }
-  return { teamId: String(client.data.team_id) };
+  return {
+    teamId: String(client.data.team_id),
+    // Named for the extra fields that wait on the form's client, team or type.
+    clientName: String(client.data.name ?? ""),
+    teamName: String((client.data.teams as { name?: unknown } | null)?.name ?? ""),
+    typeName: String(type.data.name ?? ""),
+  };
+}
+
+/** The engagement form's own fields as the engagement will be saved, by id, for the extra fields that wait on one. */
+function engagementBuiltIns(fields: ReturnType<typeof fieldsFrom>, refs: { clientName: string; teamName: string; typeName: string }) {
+  return {
+    "client": refs.clientName,
+    "name": fields.engagementName,
+    "reference": fields.reference,
+    "team": refs.teamName,
+    "type": refs.typeName,
+    "country": fields.countryCode,
+    "description": fields.description,
+  };
 }
 
 /** The client entity an engagement names is one of this client's live ones.
@@ -206,7 +225,7 @@ async function handleCreateEngagement(
   // Checked even when nothing is sent, since a field may be required.
   let answers;
   try {
-    answers = await checkFormAnswers(serviceClient, "engagement", refs.teamId, payload.custom ?? {});
+    answers = await checkFormAnswers(serviceClient, "engagement", refs.teamId, engagementBuiltIns(fields, refs), payload.custom ?? {});
   } catch (fieldsError) {
     return internalError(request, fieldsError, "read engagement fields");
   }
@@ -306,7 +325,7 @@ async function handleUpdateEngagement(
   if (payload.custom !== undefined) {
     let answers;
     try {
-      answers = await checkFormAnswers(serviceClient, "engagement", existing.teamId, payload.custom, chosen?.custom, engagementId);
+      answers = await checkFormAnswers(serviceClient, "engagement", existing.teamId, engagementBuiltIns(fields, refs), payload.custom, chosen?.custom, engagementId);
     } catch (fieldsError) {
       return internalError(request, fieldsError, "read engagement fields");
     }

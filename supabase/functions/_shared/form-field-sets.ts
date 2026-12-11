@@ -3,7 +3,7 @@
 // category itself; every other set is a form_field_sets row.
 import type { ServiceClient } from "./service-client.ts";
 import { storedFields, type CategoryField } from "./document-fields.ts";
-import { effectiveFields, parseFormAnswers, type FormKind } from "./form-fields.ts";
+import { builtInAnswers, effectiveFields, parseFormAnswers, type FormKind } from "./form-fields.ts";
 
 type Row = Record<string, unknown>;
 
@@ -39,12 +39,15 @@ export async function loadFormFields(
 
 /**
  * The answers a client, engagement or folder save sent, checked against its
- * form as its team has it. Throws on a database error.
+ * form as its team has it. `builtIns` is the record's own fields as it will be
+ * saved, by id (BUILT_IN_FIELDS), which a field may wait on. Throws on a
+ * database error.
  */
 export async function checkFormAnswers(
   serviceClient: ServiceClient,
   kind: Exclude<FormKind, "category">,
   teamId: string,
+  builtIns: Readonly<Record<string, string | null | undefined>>,
   sent: unknown,
   stored: unknown = {},
   /** The record being changed, which may keep its own answer to a unique field. */
@@ -52,7 +55,7 @@ export async function checkFormAnswers(
 ): Promise<{ ok: true; values: Record<string, string> } | { ok: false; error: string }> {
   const sets = await loadFormFields(serviceClient, kind, teamId);
   const fields = effectiveFields(sets.organisation, sets.team);
-  const parsed = parseFormAnswers(fields, sent, stored);
+  const parsed = parseFormAnswers(fields, sent, stored, builtInAnswers(kind, builtIns));
   if (!parsed.ok) return parsed;
   const taken = await takenAnswer(serviceClient, kind, fields, parsed.values, selfId);
   return taken ? { ok: false, error: taken } : parsed;

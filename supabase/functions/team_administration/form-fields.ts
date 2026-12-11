@@ -100,9 +100,9 @@ export const saveFormFields = async (ctx: TeamContext): Promise<Response> => {
   if (teamId === null) {
     const keys = await teamKeys(ctx, kind, categoryId);
     if (keys instanceof Response) return keys;
-    fields = parseOrganisationFields(payload.fields, keys);
+    fields = parseOrganisationFields(payload.fields, keys, kind);
   } else {
-    fields = parseTeamFields(payload.fields, sets.organisation);
+    fields = parseTeamFields(payload.fields, sets.organisation, kind);
   }
   if (!fields.ok) return jsonResponse({ error: fields.error }, request, 400);
   // A saved field keeps its shape, so the answers already given still fit it.

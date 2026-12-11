@@ -5,6 +5,8 @@ import {
   isFormKind,
   parseFormAnswers,
   parseLayout,
+  builtInAnswers,
+  builtInTokens,
   parseOrganisationFields,
   parseTeamFields,
 } from '../../supabase/functions/_shared/form-fields.ts'
@@ -41,28 +43,28 @@ describe('effectiveFields', () => {
 
 describe('parseTeamFields', () => {
   it('keeps fields that add to the organisation', () => {
-    expect(parseTeamFields(TEAM, ORG)).toEqual({ ok: true, fields: TEAM })
-    expect(parseTeamFields([], ORG)).toEqual({ ok: true, fields: [] })
+    expect(parseTeamFields(TEAM, ORG, 'client')).toEqual({ ok: true, fields: TEAM })
+    expect(parseTeamFields([], ORG, 'client')).toEqual({ ok: true, fields: [] })
   })
 
   it("refuses a key or a name the organisation already has", () => {
-    const sameKey = parseTeamFields([{ key: 'sector', label: 'Industry', type: 'text' }], ORG)
+    const sameKey = parseTeamFields([{ key: 'sector', label: 'Industry', type: 'text' }], ORG, 'client')
     expect(sameKey).toMatchObject({ ok: false, error: expect.stringMatching(/"Industry" uses the key "sector"/) })
-    const sameName = parseTeamFields([{ key: 'industry', label: 'sector', type: 'text' }], ORG)
+    const sameName = parseTeamFields([{ key: 'industry', label: 'sector', type: 'text' }], ORG, 'client')
     expect(sameName).toMatchObject({ ok: false, error: expect.stringMatching(/already has a field named "sector"/) })
   })
 
   it("holds to a category field's own rules", () => {
-    expect(parseTeamFields('nope', ORG).ok).toBe(false)
-    expect(parseTeamFields([{ key: 'Bad Key', label: 'A', type: 'text' }], ORG).ok).toBe(false)
-    expect(parseTeamFields([{ key: 'a', label: 'A', type: 'choice', options: [] }], ORG).ok).toBe(false)
+    expect(parseTeamFields('nope', ORG, 'client').ok).toBe(false)
+    expect(parseTeamFields([{ key: 'Bad Key', label: 'A', type: 'text' }], ORG, 'client').ok).toBe(false)
+    expect(parseTeamFields([{ key: 'a', label: 'A', type: 'choice', options: [] }], ORG, 'client').ok).toBe(false)
   })
 })
 
 describe('parseOrganisationFields', () => {
   it('refuses a key a team already uses, and takes the rest', () => {
-    expect(parseOrganisationFields(ORG, ['partner'])).toEqual({ ok: true, fields: ORG })
-    expect(parseOrganisationFields([...ORG, { key: 'partner', label: 'Lead', type: 'text' }], ['partner'])).toMatchObject({
+    expect(parseOrganisationFields(ORG, ['partner'], 'client')).toEqual({ ok: true, fields: ORG })
+    expect(parseOrganisationFields([...ORG, { key: 'partner', label: 'Lead', type: 'text' }], ['partner'], 'client')).toMatchObject({
       ok: false,
       error: expect.stringMatching(/A team already has a field with the key "partner"/),
     })
@@ -104,6 +106,60 @@ describe('parseFormAnswers', () => {
       // Partner is today's field and was left out, so it is cleared; old-field is no field now and stays.
       values: { 'old-field': 'kept', sector: 'Public', fee: '2' },
     })
+  })
+})
+
+describe('fields shown by a form\'s own field', () => {
+  const wait = (key: string, values: string[] = []) => ({ key: 'vat', label: 'VAT Number', type: 'text', showWhen: { key, values } })
+
+  it('lets a field wait on its form\'s own fields, the organisation\'s or a team\'s', () => {
+    expect(parseOrganisationFields([wait('built-in:head-office', ['GB'])], [], 'client')).toMatchObject({ ok: true })
+    expect(parseTeamFields([wait('built-in:type', ['Audit'])], ORG, 'engagement')).toMatchObject({ ok: true })
+    expect(parseOrganisationFields([wait('built-in:name')], [], 'folder')).toMatchObject({ ok: true })
+  })
+
+  it('refuses one the form does not have, and any on a category', () => {
+    const missing = { ok: false, error: '"VAT Number" is shown by a field that isn\'t on the form.' }
+    expect(parseOrganisationFields([wait('built-in:type')], [], 'client')).toEqual(missing)
+    expect(parseTeamFields([wait('built-in:industry')], ORG, 'engagement')).toEqual(missing)
+    expect(parseOrganisationFields([wait('built-in:name')], [], 'category')).toEqual(missing)
+    expect(parseTeamFields([wait('built-in:name')], ORG, 'category')).toEqual(missing)
+    expect(parseOrganisationFields([wait('built-in:Name')], [], 'client')).toEqual({ ok: false, error: '"VAT Number" can\'t be shown by that field.' })
+  })
+
+  it('names each built-in by its token, trimmed, empty when not given', () => {
+    expect(builtInTokens('folder')).toEqual(['built-in:name'])
+    expect(builtInTokens('category')).toEqual([])
+    expect(builtInAnswers('folder', { name: ' Tax ' })).toEqual({ 'built-in:name': 'Tax' })
+    expect(builtInAnswers('client', { industry: 'Retail' })).toMatchObject({ 'built-in:industry': 'Retail', 'built-in:name': '' })
+  })
+
+  it('asks a waiting field only while the built-in answer shows it', () => {
+    const fields = [{ key: 'vat', label: 'VAT Number', type: 'text', options: [], required: true, showWhen: { key: 'built-in:head-office', values: ['GB', 'IE'] } }] as CategoryField[]
+    const gb = builtInAnswers('client', { 'head-office': 'GB' })
+    expect(parseFormAnswers(fields, {}, {}, gb)).toEqual({ ok: false, error: '"VAT Number" is required.' })
+    expect(parseFormAnswers(fields, { vat: '123' }, {}, gb)).toEqual({ ok: true, values: { vat: '123' } })
+    // Hidden: not asked, and an answer sent is not kept.
+    const fr = builtInAnswers('client', { 'head-office': 'FR' })
+    expect(parseFormAnswers(fields, { vat: '123' }, {}, fr)).toEqual({ ok: true, values: {} })
+    // Capitals count.
+    expect(parseFormAnswers(fields, {}, {}, builtInAnswers('client', { 'head-office': 'gb' }))).toEqual({ ok: true, values: {} })
+  })
+
+  it('with no values named, shows for any answer the built-in has', () => {
+    const fields = [{ key: 'ref-note', label: 'Reference Note', type: 'text', options: [], required: true, showWhen: { key: 'built-in:reference', values: [] } }] as CategoryField[]
+    expect(parseFormAnswers(fields, {}, {}, builtInAnswers('engagement', { reference: '' }))).toEqual({ ok: true, values: {} })
+    expect(parseFormAnswers(fields, {}, {}, builtInAnswers('engagement', { reference: 'R-1' }))).toEqual({ ok: false, error: '"Reference Note" is required.' })
+  })
+
+  it('a field waiting on one that waits on a built-in is hidden with it', () => {
+    const fields = [
+      { key: 'vat', label: 'VAT Number', type: 'text', options: [], required: false, showWhen: { key: 'built-in:head-office', values: ['GB'] } },
+      { key: 'vat-note', label: 'VAT Note', type: 'text', options: [], required: true, showWhen: { key: 'vat', values: [] } },
+    ] as CategoryField[]
+    expect(parseOrganisationFields(fields, [], 'client')).toMatchObject({ ok: true })
+    expect(parseFormAnswers(fields, { vat: '1', 'vat-note': 'x' }, {}, builtInAnswers('client', { 'head-office': 'FR' }))).toEqual({ ok: true, values: {} })
+    expect(parseFormAnswers(fields, { vat: '1' }, {}, builtInAnswers('client', { 'head-office': 'GB' }))).toEqual({ ok: false, error: '"VAT Note" is required.' })
   })
 })
 

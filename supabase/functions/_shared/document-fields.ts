@@ -68,7 +68,10 @@ export interface CategoryField {
   search?: "on" | "off";
   /** Choice: what is picked shows as pills. Only how it is drawn. */
   pills?: true;
-  /** Shown, asked and kept only while another field of the form has one of these answers; no answers named is any answer. */
+  /**
+   * Shown, asked and kept only while another field of the form has one of these answers; no answers named is any answer.
+   * The other field is an extra field's key or one of the form's own fields as `built-in:<id>` (form-fields.ts).
+   */
   showWhen?: { key: string; values: string[] };
   /** Text and number: no two records may hold the same answer, capitals aside (form-field-sets.ts, takenAnswer). */
   unique?: true;
@@ -100,6 +103,8 @@ export const MAX_FIELD_OTHER_LENGTH = 200;
 const KEY = /^[a-z0-9-]{1,40}$/;
 /** What a field key looks like: lower-case letters, digits and hyphens. */
 export const isFieldKey = (value: unknown): value is string => typeof value === "string" && KEY.test(value);
+/** What one of a form's own fields looks like in a "show only when" rule: `built-in:<id>` (BUILT_IN_FIELDS in form-fields.ts). */
+export const isBuiltInKey = (value: unknown): value is string => typeof value === "string" && /^built-in:[a-z-]{1,40}$/.test(value);
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const text = (value: unknown) => (typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "");
 
@@ -146,7 +151,7 @@ function parseSettings(field: CategoryField, row: Record<string, unknown>): stri
 
   if (row.showWhen && typeof row.showWhen === "object") {
     const when = row.showWhen as Record<string, unknown>;
-    if (!isFieldKey(when.key) || when.key === field.key) return `${name} can't be shown by that field.`;
+    if (!(isFieldKey(when.key) || isBuiltInKey(when.key)) || when.key === field.key) return `${name} can't be shown by that field.`;
     const values = [...new Set((Array.isArray(when.values) ? when.values : []).map(text).filter(Boolean))];
     if (values.length > MAX_SHOW_WHEN_VALUES) return `${name} is shown by too many answers.`;
     field.showWhen = { key: when.key, values };
@@ -392,11 +397,14 @@ function checkAnswer(field: CategoryField, value: string, today: string): { ok: 
  * A file's answers to its category's fields, as sent. Only the category's own
  * fields are kept, so changing a file's category drops the old answers.
  * `today` is the day the earliest and latest of a date field are counted from.
+ * `builtIns` is the form's own fields' answers as the record will be saved, by
+ * `built-in:<id>`, for the fields that wait on one of them.
  */
 export function parseCustomValues(
   fields: readonly CategoryField[],
   raw: unknown,
   today: string = new Date().toISOString().slice(0, 10),
+  builtIns: Readonly<Record<string, string>> = {},
 ): { ok: true; values: Record<string, string> } | { ok: false; error: string } {
   const sent = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const values: Record<string, string> = {};
@@ -407,6 +415,8 @@ export function parseCustomValues(
   const read = (field: CategoryField, trail: readonly string[]): string | null => {
     if (done.has(field.key)) return null;
     done.add(field.key);
+    const builtIn = field.showWhen && Object.hasOwn(builtIns, field.showWhen.key) ? builtIns[field.showWhen.key] : undefined;
+    if (builtIn !== undefined && !builtInShows(builtIn, field.showWhen!.values)) return null;
     const other = field.showWhen ? byKey.get(field.showWhen.key) : undefined;
     if (other && !trail.includes(other.key)) {
       const refused = read(other, [...trail, field.key]);
@@ -436,14 +446,30 @@ export function answerShows(field: CategoryField, answer: string | undefined, va
   return given.some((part) => values.includes(part));
 }
 
+/** Whether one of a form's own fields shows the fields that wait on it: any answer when none is named, else exactly one of those named. */
+export function builtInShows(answer: string | undefined, values: readonly string[]): boolean {
+  const given = (answer ?? "").trim();
+  if (!given) return false;
+  return values.length === 0 || values.includes(given);
+}
+
 /**
- * Why a set's "show only when" rules can't be saved, or null: each names another field of the form (the set's own or
- * `others`, the organisation's under a team's), and none leads back to itself.
+ * Why a set's "show only when" rules can't be saved, or null: each names another field of the form (the set's own,
+ * `others`, the organisation's under a team's, or `builtIns`, the form's own fields' tokens), and none leads back to
+ * itself. A form's own field never waits on anything, so one can't make a loop.
  */
-export function showWhenRefusal(fields: readonly CategoryField[], others: readonly CategoryField[] = []): string | null {
+export function showWhenRefusal(
+  fields: readonly CategoryField[],
+  others: readonly CategoryField[] = [],
+  builtIns: readonly string[] = [],
+): string | null {
   const byKey = new Map([...others, ...fields].map((f) => [f.key, f]));
   for (const field of fields) {
     if (!field.showWhen) continue;
+    if (isBuiltInKey(field.showWhen.key)) {
+      if (!builtIns.includes(field.showWhen.key)) return `"${field.label}" is shown by a field that isn't on the form.`;
+      continue;
+    }
     if (!byKey.has(field.showWhen.key)) return `"${field.label}" is shown by a field that isn't on the form.`;
     const seen = new Set([field.key]);
     for (let at = byKey.get(field.showWhen.key); at; at = at.showWhen ? byKey.get(at.showWhen.key) : undefined) {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { existingFolderPaths, parseTemplateFolders, pickTemplate, templateRows } from '../../supabase/functions/_shared/folder-templates.ts'
+import { engagementsTaking, missingFolderRows } from '../../supabase/functions/_shared/folder-template-everywhere.ts'
 
 describe('parseTemplateFolders', () => {
   it('keeps parents before children and adds a parent that was only implied', () => {
@@ -80,5 +81,53 @@ describe('applying a template to a record that has folders', () => {
 
   it('makes nothing when every folder is already there', () => {
     expect(templateRows(['Contracts', 'Contracts/Signed'], () => 'x', existing)).toEqual([])
+  })
+})
+
+describe('giving a template to the records already there', () => {
+  const any = { id: 'any', teamId: null, engagementTypeId: null, folders: ['Any'] }
+  const byTeam = { id: 'team', teamId: 'team-1', engagementTypeId: null, folders: ['Team'] }
+  const both = { id: 'both', teamId: 'team-1', engagementTypeId: 'type-1', folders: ['Both'] }
+  const engagements = [
+    { id: 'a', teamId: 'team-1', engagementTypeId: 'type-1' },
+    { id: 'b', teamId: 'team-1', engagementTypeId: 'type-2' },
+    { id: 'c', teamId: 'team-2', engagementTypeId: 'type-1' },
+    { id: 'd', teamId: 'team-1', engagementTypeId: null },
+  ]
+
+  it('covers only the engagements it is the closest template for', () => {
+    const all = [any, byTeam, both]
+    expect(engagementsTaking(both, all, engagements).map((e) => e.id)).toEqual(['a'])
+    expect(engagementsTaking(byTeam, all, engagements).map((e) => e.id)).toEqual(['b', 'd'])
+    expect(engagementsTaking(any, all, engagements).map((e) => e.id)).toEqual(['c'])
+    expect(engagementsTaking(any, [any], engagements)).toHaveLength(4)
+  })
+
+  it('makes each record only what it is missing', () => {
+    let n = 0
+    const rows = missingFolderRows(
+      ['Contracts', 'Contracts/Signed', 'Notes'],
+      ['r1', 'r2', 'r3'],
+      [
+        { recordId: 'r1', id: 'c1', parentId: null, name: 'contracts' },
+        { recordId: 'r3', id: 'c3', parentId: null, name: 'Contracts' },
+        { recordId: 'r3', id: 's3', parentId: 'c3', name: 'Signed' },
+        { recordId: 'r3', id: 'n3', parentId: null, name: 'Notes' },
+        // Another record's folders never count.
+        { recordId: 'r9', id: 'n9', parentId: null, name: 'Notes' },
+      ],
+      () => `new-${++n}`,
+    )
+    expect(rows).toEqual([
+      { recordId: 'r1', id: 'new-1', parentId: 'c1', name: 'Signed' },
+      { recordId: 'r1', id: 'new-2', parentId: null, name: 'Notes' },
+      { recordId: 'r2', id: 'new-3', parentId: null, name: 'Contracts' },
+      { recordId: 'r2', id: 'new-4', parentId: 'new-3', name: 'Signed' },
+      { recordId: 'r2', id: 'new-5', parentId: null, name: 'Notes' },
+    ])
+  })
+
+  it('makes nothing for no records', () => {
+    expect(missingFolderRows(['Contracts'], [], [], () => 'x')).toEqual([])
   })
 })

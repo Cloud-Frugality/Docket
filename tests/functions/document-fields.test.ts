@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_CATEGORY_FIELDS, parseCategoryFields, parseCustomValues, shapeChange, showWhenRefusal, storedFields, type CategoryField } from '../../supabase/functions/_shared/document-fields.ts'
+import { builtInShows, MAX_CATEGORY_FIELDS, parseCategoryFields, parseCustomValues, shapeChange, showWhenRefusal, storedFields, type CategoryField } from '../../supabase/functions/_shared/document-fields.ts'
 import { parseDocumentMetadata } from '../../supabase/functions/_shared/document-rules.ts'
 
 const FIELDS: CategoryField[] = [
@@ -268,5 +268,18 @@ describe('more settings', () => {
     expect(showWhenRefusal([a])).not.toBeNull()
     expect(showWhenRefusal([a], [{ ...b, showWhen: undefined }])).toBeNull()
     expect(showWhenRefusal([a, b])).not.toBeNull()
+  })
+  it("takes a form's own field by its token, only where the form has it", () => {
+    const vat: CategoryField = { ...text, key: 'vat', label: 'VAT', showWhen: { key: 'built-in:head-office', values: ['GB'] } }
+    expect(parseCategoryFields([vat])).toMatchObject({ ok: true })
+    expect(showWhenRefusal([vat], [], ['built-in:head-office'])).toBeNull()
+    expect(showWhenRefusal([vat])).not.toBeNull()
+    // Not passed, the built-in's answer is unknown and the field is simply shown.
+    expect(parseCustomValues([vat], { vat: 'x' })).toEqual({ ok: true, values: { vat: 'x' } })
+    expect(parseCustomValues([vat], { vat: 'x' }, undefined, { 'built-in:head-office': 'FR' })).toEqual({ ok: true, values: {} })
+    expect(builtInShows(' GB ', ['GB'])).toBe(true)
+    expect(builtInShows('Gb', ['GB'])).toBe(false)
+    expect(builtInShows('', [])).toBe(false)
+    expect(builtInShows('anything', [])).toBe(true)
   })
 })

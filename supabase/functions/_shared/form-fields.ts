@@ -20,10 +20,14 @@ export function effectiveFields(organisation: readonly CategoryField[], team: re
   return [...organisation, ...team.filter((f) => !keys.has(f.key))];
 }
 
-/** A team's own fields as sent, or why they can't be saved. They may not reuse an organisation field's key or name. */
+/**
+ * A team's own fields as sent, or why they can't be saved. They may not reuse an organisation field's key or name.
+ * A field may wait on the organisation's, its own or the `kind` of form's own fields.
+ */
 export function parseTeamFields(
   raw: unknown,
   organisation: readonly CategoryField[],
+  kind: FormKind,
 ): { ok: true; fields: CategoryField[] } | { ok: false; error: string } {
   const parsed = parseCategoryFields(raw);
   if (!parsed.ok) return parsed;
@@ -35,25 +39,27 @@ export function parseTeamFields(
       return { ok: false, error: `The organisation already has a field named "${field.label}".` };
     }
   }
-  const unshown = showWhenRefusal(parsed.fields, organisation);
+  const unshown = showWhenRefusal(parsed.fields, organisation, builtInTokens(kind));
   if (unshown) return { ok: false, error: unshown };
   return parsed;
 }
 
 /**
  * The organisation's fields as sent, or why they can't be saved. A key a team
- * already uses is refused, since the team's answers are stored under it.
+ * already uses is refused, since the team's answers are stored under it. A
+ * field may wait on another or on the `kind` of form's own fields.
  */
 export function parseOrganisationFields(
   raw: unknown,
   teamKeys: Iterable<string>,
+  kind: FormKind,
 ): { ok: true; fields: CategoryField[] } | { ok: false; error: string } {
   const parsed = parseCategoryFields(raw);
   if (!parsed.ok) return parsed;
   const taken = new Set(teamKeys);
   const clash = parsed.fields.find((f) => taken.has(f.key));
   if (clash) return { ok: false, error: `A team already has a field with the key "${clash.key}". Choose another key.` };
-  const unshown = showWhenRefusal(parsed.fields);
+  const unshown = showWhenRefusal(parsed.fields, [], builtInTokens(kind));
   if (unshown) return { ok: false, error: unshown };
   return parsed;
 }
@@ -63,12 +69,14 @@ export function parseOrganisationFields(
  * what it has stored. Sent answers replace the answers to today's fields (one
  * left out is cleared); answers to fields that have since been removed are
  * kept as they were, but never shown or checked. Keys that are neither are
- * dropped.
+ * dropped. `builtIns` is the form's own fields' answers as the record will be
+ * saved (builtInAnswers), for the fields that wait on one of them.
  */
 export function parseFormAnswers(
   fields: readonly CategoryField[],
   raw: unknown,
   stored: unknown = {},
+  builtIns: Readonly<Record<string, string>> = {},
 ): { ok: true; values: Record<string, string> } | { ok: false; error: string } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "custom must be an object of field keys and answers." };
   const sent = raw as Record<string, unknown>;
@@ -78,7 +86,7 @@ export function parseFormAnswers(
       return { ok: false, error: `"${field.label}" has an answer of the wrong kind.` };
     }
   }
-  const checked = parseCustomValues(fields, sent);
+  const checked = parseCustomValues(fields, sent, undefined, builtIns);
   if (!checked.ok) return checked;
   const kept: Record<string, string> = {};
   const was = (stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {}) as Record<string, unknown>;
@@ -123,4 +131,18 @@ export function parseLayout(
     seen.add(item);
   }
   return { ok: true, layout: raw as string[] };
+}
+
+/** The tokens of a form's own fields, which its extra fields may wait on. A category's form has none. */
+export const builtInTokens = (kind: FormKind): string[] => (kind === "category" ? [] : BUILT_IN_FIELDS[kind].map(builtInToken));
+
+/**
+ * A record's own fields' answers as it will be saved, by id, turned into the
+ * tokens a "show only when" rule names. Each is trimmed; one not given is empty.
+ */
+export function builtInAnswers(
+  kind: Exclude<FormKind, "category">,
+  byId: Readonly<Record<string, string | null | undefined>>,
+): Record<string, string> {
+  return Object.fromEntries(BUILT_IN_FIELDS[kind].map((id) => [builtInToken(id), (byId[id] ?? "").trim()]));
 }

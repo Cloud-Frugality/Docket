@@ -134,6 +134,18 @@ function fieldsFrom(payload: Record<string, unknown>) {
   };
 }
 
+/** The client form's own fields as the client will be saved, by id, for the extra fields that wait on one. */
+function clientBuiltIns(fields: ReturnType<typeof fieldsFrom>, countryCode: string) {
+  return {
+    "name": fields.clientName,
+    "short-name": fields.details.shortName,
+    "industry": fields.industry,
+    "head-office": countryCode,
+    "contact-name": fields.details.primaryContactName,
+    "contact-email": fields.details.primaryContactEmail,
+  };
+}
+
 async function handleCreateClient(
   ctx: RecordContext,
   request: Request,
@@ -143,7 +155,8 @@ async function handleCreateClient(
   if (!isUuid(teamId)) return jsonResponse({ error: "Pick the team the client belongs to." }, request, 400);
   const teamError = clientCreateError(ctx.teams, teamId);
   if (teamError) return jsonResponse({ error: teamError }, request, 403);
-  const { clientName, industry, countryCode: askedCountry, details } = fieldsFrom(payload);
+  const sentFields = fieldsFrom(payload);
+  const { clientName, industry, countryCode: askedCountry, details } = sentFields;
   // Locked to one country, the organisation's is the only one saved.
   const countryCode = effectiveCountry(askedCountry, await loadOrgLocale(ctx.serviceClient));
   const inputError = clientInputError(clientName, industry, countryCode, details);
@@ -159,7 +172,7 @@ async function handleCreateClient(
   // Checked even when nothing is sent, since a field may be required.
   let answers;
   try {
-    answers = await checkFormAnswers(ctx.serviceClient, "client", teamId, payload.custom ?? {});
+    answers = await checkFormAnswers(ctx.serviceClient, "client", teamId, clientBuiltIns(sentFields, countryCode), payload.custom ?? {});
   } catch (fieldsError) {
     return internalError(request, fieldsError, "read client fields");
   }
@@ -287,7 +300,8 @@ async function handleUpdateClient(
   if (!isUuid(clientId)) return jsonResponse({ error: "Invalid clientId." }, request, 400);
   const refused = await clientRefusal(ctx, clientId, "write");
   if (refused) return jsonResponse({ error: refused.error }, request, refused.status);
-  const { clientName, industry, countryCode: askedCountry, details } = fieldsFrom(payload);
+  const sentFields = fieldsFrom(payload);
+  const { clientName, industry, countryCode: askedCountry, details } = sentFields;
   // Locked to one country, the organisation's is the only one saved.
   const countryCode = effectiveCountry(askedCountry, await loadOrgLocale(ctx.serviceClient));
   const inputError = clientInputError(clientName, industry, countryCode, details);
@@ -303,7 +317,7 @@ async function handleUpdateClient(
   if (payload.custom !== undefined) {
     let answers;
     try {
-      answers = await checkFormAnswers(ctx.serviceClient, "client", String(existing.team_id), payload.custom, existing.custom, clientId);
+      answers = await checkFormAnswers(ctx.serviceClient, "client", String(existing.team_id), clientBuiltIns(sentFields, countryCode), payload.custom, existing.custom, clientId);
     } catch (fieldsError) {
       return internalError(request, fieldsError, "read client fields");
     }

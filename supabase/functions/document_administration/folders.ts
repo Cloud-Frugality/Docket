@@ -54,7 +54,7 @@ export async function handleCreateFolder(ctx: MutationContext): Promise<Response
   // Checked even when nothing is sent, since a field may be required.
   let answers;
   try {
-    answers = await checkFormAnswers(serviceClient, "folder", teamId, payload.custom ?? {});
+    answers = await checkFormAnswers(serviceClient, "folder", teamId, { name: parsed.name }, payload.custom ?? {});
   } catch (fieldsError) {
     return internalError(request, fieldsError, "read folder fields");
   }
@@ -85,7 +85,7 @@ export async function handleRenameFolder(ctx: MutationContext): Promise<Response
   if (payload.custom !== undefined) {
     let answers;
     try {
-      answers = await checkFormAnswers(serviceClient, "folder", String(folder.team_id), payload.custom, folder.custom, String(folder.id));
+      answers = await checkFormAnswers(serviceClient, "folder", String(folder.team_id), { name: parsed.name }, payload.custom, folder.custom, String(folder.id));
     } catch (fieldsError) {
       return internalError(request, fieldsError, "read folder fields");
     }

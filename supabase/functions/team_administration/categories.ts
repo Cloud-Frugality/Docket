@@ -105,7 +105,7 @@ export const saveDocumentCategory = async (ctx: TeamContext): Promise<Response> 
     // A key a team has added to this category is theirs.
     const keys = await teamKeys(ctx, "category", categoryId);
     if (keys instanceof Response) return keys;
-    fields = parseOrganisationFields(payload.fields, keys);
+    fields = parseOrganisationFields(payload.fields, keys, "category");
     if (!fields.ok) return jsonResponse({ error: fields.error }, request, 400);
     // A saved field keeps its shape, so the answers already given still fit it.
     const { data: was, error: wasError } = await serviceClient.from("document_categories").select("fields").eq("id", categoryId).maybeSingle();
