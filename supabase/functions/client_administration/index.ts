@@ -4,13 +4,11 @@ import { BULK_ACTIONS, DOWNLOADS_AN_HOUR, RATE_LIMIT_RESPONSE, takeBulkToken, ta
 import { downloadCeilingReached } from "../_shared/admin-events.ts";
 import type { ServiceClient } from "../_shared/service-client.ts";
 import { buildDisplayNameMap } from "../_shared/display-names.ts";
-import { isCountryCode, isDisplayName, isUuid, MAX_NAME, overMaxLength } from "../_shared/validation.ts";
-import { INDUSTRIES, inVocabulary, vocabularyError } from "../_shared/vocabularies.ts";
+import { isDisplayName, isUuid, MAX_NAME, overMaxLength } from "../_shared/validation.ts";
 import { callerLevel, callerTeams, LEVEL_OWN, requirePermission, type AccessAction } from "../_shared/permissions.ts";
 import {
   ARCHIVED_CLIENT,
   clientCreateError,
-  clientDetailsError,
   duplicateNameError,
   restoresClient,
 } from "../_shared/engagement-rules.ts";
@@ -18,13 +16,13 @@ import { clientsFor, placesFor, teamParam } from "../_shared/document-access-loa
 import { clientDocumentConfig, clientRefusal, type RecordContext } from "../_shared/record-documents.ts";
 import { selectAllRows } from "../_shared/paging.ts";
 import { listEntities, saveEntity } from "../_shared/legal-entities.ts";
-import { effectiveCountry, loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { applyFolderTemplate } from "../_shared/folder-template-apply.ts";
 import { logAdminEvent } from "../_shared/admin-events.ts";
 import { clientToDelete, logClientDeleted, removeStored } from "../_shared/client-delete.ts";
 import { BIG_DELETE_VERSIONS } from "../_shared/jobs.ts";
 import { queueJob } from "../_shared/job-store.ts";
-import { checkFormAnswers } from "../_shared/form-field-sets.ts";
+import { checkFormAnswers, loadLayout } from "../_shared/form-field-sets.ts";
+import { shownStandard, standardColumns, standardFromRow, standardToRow } from "../_shared/form-fields.ts";
 import {
   handleDeleteDocument,
   handleDocumentUploadUrl,
@@ -45,16 +43,6 @@ import {
 // by whoever has Can edit on it, and deleted only by a global admin; everyone
 // else archives. An archived client leaves the lists but its documents stay.
 
-/** The client's optional details, trimmed. */
-function detailsFrom(payload: Record<string, unknown>) {
-  const text = (key: string) => (typeof payload[key] === "string" ? (payload[key] as string).trim() : "");
-  return {
-    shortName: text("shortName"),
-    primaryContactName: text("primaryContactName"),
-    primaryContactEmail: text("primaryContactEmail").toLowerCase(),
-  };
-}
-
 /**
  * The clients the caller sees, with their engagement counts, archived ones
  * included and flagged (the panel hides them unless asked). `createdBy`
@@ -63,31 +51,36 @@ function detailsFrom(payload: Record<string, unknown>) {
  */
 async function buildSnapshot(serviceClient: ServiceClient, callerId: string, createdBy: string | null, teamId: string | null) {
   const CLIENT_COLUMNS =
-    "id, name, short_name, industry, country_code, primary_contact_name, primary_contact_email, archived_at, created_at, created_by, team_id, restricted, on_hold, custom, teams(name)";
-  const { data: clients, error: clientError } = await selectAllRows(() => {
-    let query = clientsFor(serviceClient, callerId, CLIENT_COLUMNS);
-    if (createdBy) query = query.eq("created_by", createdBy);
-    if (teamId) query = query.eq("team_id", teamId);
-    return query.order("name", { ascending: true }).order("id");
-  });
+    `id, code, name, ${standardColumns("client")}, archived_at, created_at, created_by, updated_at, updated_by, team_id, restricted, on_hold, custom, teams(name)`;
+  const [{ data: clients, error: clientError }, layout] = await Promise.all([
+    selectAllRows(() => {
+      let query = clientsFor(serviceClient, callerId, CLIENT_COLUMNS);
+      if (createdBy) query = query.eq("created_by", createdBy);
+      if (teamId) query = query.eq("team_id", teamId);
+      return query.order("name", { ascending: true }).order("id");
+    }),
+    // It says which standard fields are on the client form.
+    loadLayout(serviceClient, "client").catch(() => null),
+  ]);
 
-  if (clientError) {
+  if (clientError || !layout) {
     return { ok: false as const, error: "Unable to load clients." };
   }
+  const names = await buildDisplayNameMap(serviceClient, clients.flatMap((c) => [c.created_by, c.updated_by]).filter((id): id is string => typeof id === "string"));
+  const by = (id: unknown) => (typeof id === "string" ? (names.get(id) ?? "Unknown") : null);
 
-  // Engagement counts and creators' names were once sent too. The app reads neither, and they cost a read of
-  // every engagement of the team on each load, so they are no longer built.
+  // Engagement counts were once sent too. The app doesn't read them, and they cost a read of every
+  // engagement of the team on each load, so they are no longer built.
   const str = (value: unknown) => (typeof value === "string" ? value : "");
   return {
     ok: true as const,
     clients: clients.map((client) => ({
       id: str(client.id),
+      // The ID Docket gave it, which never changes.
+      code: str(client.code),
       clientName: str(client.name),
-      shortName: str(client.short_name),
-      industry: str(client.industry),
-      countryCode: str(client.country_code),
-      primaryContactName: str(client.primary_contact_name),
-      primaryContactEmail: str(client.primary_contact_email),
+      // Answers to the standard fields on the client form, by field id.
+      standard: shownStandard("client", layout, standardFromRow("client", client)),
       teamId: str(client.team_id),
       teamName: str((client.teams as { name?: unknown } | null)?.name),
       restricted: client.restricted === true,
@@ -96,6 +89,10 @@ async function buildSnapshot(serviceClient: ServiceClient, callerId: string, cre
       custom: client.custom && typeof client.custom === "object" ? client.custom : {},
       isArchived: client.archived_at !== null && client.archived_at !== undefined,
       createdAtUtc: str(client.created_at),
+      createdByDisplayName: by(client.created_by),
+      // One never changed was last modified when it was made.
+      modifiedAtUtc: str(client.updated_at ?? client.created_at),
+      modifiedByDisplayName: by(client.updated_by ?? client.created_by),
     })),
   };
 }
@@ -108,42 +105,14 @@ async function handleGetSnapshot(ctx: RecordContext, request: Request, teamId: s
   return jsonResponse({ clients: snapshot.clients }, request);
 }
 
-/** The shared field checks for create and update; the message on refusal. */
-function clientInputError(
-  clientName: string,
-  industry: string,
-  countryCode: string,
-  details: ReturnType<typeof detailsFrom>,
-): string | null {
-  if (!clientName || !industry || !countryCode) return "clientName, industry, and countryCode are required.";
-  if (!isDisplayName(clientName)) return "clientName must contain at least one letter or number.";
-  if (overMaxLength(clientName, MAX_NAME)) return "clientName is too long.";
-  if (!isCountryCode(countryCode)) return "countryCode must be two letters.";
-  // industry is a Postgres enum: an unknown value would come back as an opaque
-  // 500 instead of saying what was wrong.
-  if (!inVocabulary(industry, INDUSTRIES)) return vocabularyError("industry", industry, INDUSTRIES);
-  return clientDetailsError(details);
-}
-
-function fieldsFrom(payload: Record<string, unknown>) {
-  return {
-    clientName: typeof payload.clientName === "string" ? payload.clientName.trim() : "",
-    industry: typeof payload.industry === "string" ? payload.industry.trim() : "",
-    countryCode: typeof payload.countryCode === "string" ? payload.countryCode.trim().toUpperCase() : "",
-    details: detailsFrom(payload),
-  };
-}
-
-/** The client form's own fields as the client will be saved, by id, for the extra fields that wait on one. */
-function clientBuiltIns(fields: ReturnType<typeof fieldsFrom>, countryCode: string) {
-  return {
-    "name": fields.clientName,
-    "short-name": fields.details.shortName,
-    "industry": fields.industry,
-    "head-office": countryCode,
-    "contact-name": fields.details.primaryContactName,
-    "contact-email": fields.details.primaryContactEmail,
-  };
+/** The client's name as sent, trimmed, and why it can't be saved, or null. */
+function nameFrom(payload: Record<string, unknown>): { clientName: string; error: string | null } {
+  const clientName = typeof payload.clientName === "string" ? payload.clientName.trim() : "";
+  const error = !clientName ? "clientName is required."
+    : !isDisplayName(clientName) ? "clientName must contain at least one letter or number."
+    : overMaxLength(clientName, MAX_NAME) ? "clientName is too long."
+    : null;
+  return { clientName, error };
 }
 
 async function handleCreateClient(
@@ -155,11 +124,7 @@ async function handleCreateClient(
   if (!isUuid(teamId)) return jsonResponse({ error: "Pick the team the client belongs to." }, request, 400);
   const teamError = clientCreateError(ctx.teams, teamId);
   if (teamError) return jsonResponse({ error: teamError }, request, 403);
-  const sentFields = fieldsFrom(payload);
-  const { clientName, industry, countryCode: askedCountry, details } = sentFields;
-  // Locked to one country, the organisation's is the only one saved.
-  const countryCode = effectiveCountry(askedCountry, await loadOrgLocale(ctx.serviceClient));
-  const inputError = clientInputError(clientName, industry, countryCode, details);
+  const { clientName, error: inputError } = nameFrom(payload);
   if (inputError) return jsonResponse({ error: inputError }, request, 400);
 
   const [{ data: org, error: orgError }, { data: team, error: teamReadError }] = await Promise.all([
@@ -172,27 +137,24 @@ async function handleCreateClient(
   // Checked even when nothing is sent, since a field may be required.
   let answers;
   try {
-    answers = await checkFormAnswers(ctx.serviceClient, "client", teamId, clientBuiltIns(sentFields, countryCode), payload.custom ?? {});
+    answers = await checkFormAnswers(ctx.serviceClient, "client", teamId, { name: clientName }, { standard: payload.standard ?? {}, custom: payload.custom ?? {} });
   } catch (fieldsError) {
     return internalError(request, fieldsError, "read client fields");
   }
   if (!answers.ok) return jsonResponse({ error: answers.error }, request, 400);
+  const standard = answers.standard ?? {};
 
   const { data: clientInsert, error: clientInsertError } = await ctx.serviceClient
     .from("clients")
     .insert({
       organisation_id: org.id,
       name: clientName,
-      industry,
-      country_code: countryCode,
-      short_name: details.shortName,
-      primary_contact_name: details.primaryContactName,
-      primary_contact_email: details.primaryContactEmail,
-      custom: answers.values,
+      ...standardToRow("client", standard),
+      custom: answers.custom ?? {},
       created_by: ctx.callerId,
       team_id: teamId,
     })
-    .select("id")
+    .select("id, code")
     .single();
 
   const duplicate = duplicateNameError(clientInsertError);
@@ -206,7 +168,7 @@ async function handleCreateClient(
   // removed rather than left half made.
   const entity = await saveEntity(ctx.serviceClient, String(clientInsert.id), {
     registeredName: clientName,
-    countryCode,
+    countryCode: standard.country ?? "",
   }, ctx.callerId);
   if (entity.status !== 200) {
     await ctx.serviceClient.from("clients").delete().eq("id", clientInsert.id);
@@ -218,7 +180,7 @@ async function handleCreateClient(
   // Return the id: a caller that opened this drawer to fill a picker needs to
   // know which client was made.
   return jsonResponse(
-    { message: "Client created.", id: typeof clientInsert.id === "string" ? clientInsert.id : null },
+    { message: "Client created.", id: typeof clientInsert.id === "string" ? clientInsert.id : null, code: clientInsert.code },
     request,
   );
 }
@@ -266,7 +228,7 @@ async function handleArchivedClients(ctx: RecordContext, request: Request, teamI
   const { serviceClient, callerId } = ctx;
   const [clients, editable, writeLevel] = await Promise.all([
     selectAllRows(() => {
-      let query = clientsFor(serviceClient, callerId, "id, name, team_id, archived_at, archived_by, created_by, teams(name)").not("archived_at", "is", null);
+      let query = clientsFor(serviceClient, callerId, "id, code, name, team_id, archived_at, archived_by, created_by, teams(name)").not("archived_at", "is", null);
       if (ctx.ownOnly) query = query.eq("created_by", callerId);
       if (teamId) query = query.eq("team_id", teamId);
       return query.order("archived_at", { ascending: false }).order("id");
@@ -280,6 +242,7 @@ async function handleArchivedClients(ctx: RecordContext, request: Request, teamI
   return jsonResponse({
     clients: clients.data.map((c) => ({
       id: String(c.id),
+      code: String(c.code ?? ""),
       clientName: String(c.name ?? ""),
       teamId: String(c.team_id ?? ""),
       teamName: String((c.teams as { name?: unknown } | null)?.name ?? ""),
@@ -300,39 +263,28 @@ async function handleUpdateClient(
   if (!isUuid(clientId)) return jsonResponse({ error: "Invalid clientId." }, request, 400);
   const refused = await clientRefusal(ctx, clientId, "write");
   if (refused) return jsonResponse({ error: refused.error }, request, refused.status);
-  const sentFields = fieldsFrom(payload);
-  const { clientName, industry, countryCode: askedCountry, details } = sentFields;
-  // Locked to one country, the organisation's is the only one saved.
-  const countryCode = effectiveCountry(askedCountry, await loadOrgLocale(ctx.serviceClient));
-  const inputError = clientInputError(clientName, industry, countryCode, details);
+  const { clientName, error: inputError } = nameFrom(payload);
   if (inputError) return jsonResponse({ error: inputError }, request, 400);
 
   const { data: existing, error: readError } = await ctx.serviceClient
-    .from("clients").select("archived_at, team_id, custom").eq("id", clientId).maybeSingle();
+    .from("clients").select(`archived_at, team_id, custom, ${standardColumns("client")}`).eq("id", clientId).maybeSingle();
   if (readError) return internalError(request, readError);
   if (!existing) return jsonResponse({ error: "Client not found." }, request, 404);
   if (existing.archived_at) return jsonResponse({ error: ARCHIVED_CLIENT }, request, 400);
-  // Not sent, its answers stay as they are, so an older app can still save.
-  let custom: Record<string, string> | null = null;
-  if (payload.custom !== undefined) {
-    let answers;
-    try {
-      answers = await checkFormAnswers(ctx.serviceClient, "client", String(existing.team_id), clientBuiltIns(sentFields, countryCode), payload.custom, existing.custom, clientId);
-    } catch (fieldsError) {
-      return internalError(request, fieldsError, "read client fields");
-    }
-    if (!answers.ok) return jsonResponse({ error: answers.error }, request, 400);
-    custom = answers.values;
+  // Not sent, the standard answers or the extra ones stay as they are.
+  let answers;
+  try {
+    answers = await checkFormAnswers(ctx.serviceClient, "client", String(existing.team_id), { name: clientName },
+      { standard: payload.standard, custom: payload.custom }, { standard: standardFromRow("client", existing), custom: existing.custom }, clientId);
+  } catch (fieldsError) {
+    return internalError(request, fieldsError, "read client fields");
   }
+  if (!answers.ok) return jsonResponse({ error: answers.error }, request, 400);
 
   const { error } = await ctx.serviceClient.from("clients").update({
     name: clientName,
-    industry,
-    country_code: countryCode,
-    short_name: details.shortName,
-    primary_contact_name: details.primaryContactName,
-    primary_contact_email: details.primaryContactEmail,
-    ...(custom ? { custom } : {}),
+    ...(answers.standard ? standardToRow("client", answers.standard) : {}),
+    ...(answers.custom ? { custom: answers.custom } : {}),
     updated_at: new Date().toISOString(),
     updated_by: ctx.callerId,
   }).eq("id", clientId);

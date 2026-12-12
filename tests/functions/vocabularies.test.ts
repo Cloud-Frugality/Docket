@@ -23,6 +23,22 @@ describe('inVocabulary', () => {
   })
 })
 
+describe('INDUSTRIES', () => {
+  it('still holds every industry it started with, spelled as it was', () => {
+    // Clients keep these names, so none may go or change.
+    const first = ['Finance', 'Healthcare', 'Insurance', 'Retail', 'Telecommunications', 'Logistics', 'Technology', 'Energy', 'Public Sector', 'Tourism', 'Banking']
+    for (const name of first) expect(INDUSTRIES).toContain(name)
+  })
+
+  it('is A to Z with Other last, each once', () => {
+    expect(new Set(INDUSTRIES).size).toBe(INDUSTRIES.length)
+    expect(INDUSTRIES.at(-1)).toBe('Other')
+    const named = INDUSTRIES.slice(0, -1)
+    expect(named).toEqual([...named].sort((a, b) => a.localeCompare(b, 'en')))
+    expect(INDUSTRIES.length).toBeGreaterThanOrEqual(80)
+  })
+})
+
 describe('vocabularyError', () => {
   it('names the offending value and the accepted set', () => {
     const message = vocabularyError('Industry', 'Financial Services', INDUSTRIES)

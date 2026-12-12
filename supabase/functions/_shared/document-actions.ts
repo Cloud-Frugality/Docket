@@ -268,7 +268,7 @@ export async function namedFolder(ctx: MutationContext, id: unknown): Promise<Ro
   const place = await namedPlace(ctx, "folder", id, "write");
   if (place instanceof Response) return place;
   const { data, error } = await ctx.serviceClient
-    .from("document_folders").select("id, client_id, engagement_id, parent_id, name, team_id, custom").eq("id", id).maybeSingle();
+    .from("document_folders").select("id, client_id, engagement_id, parent_id, name, team_id, custom, standard").eq("id", id).maybeSingle();
   if (error) return internalError(ctx.request, error, "read folder");
   if (!data) return jsonResponse({ error: "Folder not found." }, ctx.request, 404);
   return data as Row;

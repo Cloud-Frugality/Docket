@@ -5,7 +5,6 @@ import {
   switchedOffTypeRefusal,
   clientCreateError,
   clientDeleteError,
-  clientDetailsError,
   duplicateNameError,
   entityDeactivateError,
   entityDeleteError,
@@ -40,55 +39,17 @@ describe('normalizeEngagementStatus', () => {
   })
 })
 
-const valid = {
-  engagementName: 'Managed Service Phase 2',
-  startDate: '2026-01-01',
-  endDate: '2026-12-31',
-  countryCode: 'ZA',
-  reference: 'SOW-0042',
-  description: '',
-}
+const valid = { engagementName: 'Managed Service Phase 2' }
 
+// The rest of the form is its standard fields, checked in form-fields.ts.
 describe('engagementInputError', () => {
-  it('accepts a well-formed input', () => {
+  it('accepts a well-formed name', () => {
     expect(engagementInputError(valid)).toBeNull()
   })
 
   it('requires the name to say something and stay within the cap', () => {
     expect(engagementInputError({ ...valid, engagementName: '!!!' })).toContain('letter or number')
     expect(engagementInputError({ ...valid, engagementName: 'x'.repeat(201) })).toContain('too long')
-  })
-
-  it('caps the reference and description', () => {
-    expect(engagementInputError({ ...valid, reference: 'x'.repeat(101) })).toContain('reference')
-    expect(engagementInputError({ ...valid, description: 'x'.repeat(1001) })).toContain('description')
-  })
-
-  it('requires a two-letter country code', () => {
-    expect(engagementInputError({ ...valid, countryCode: '1!' })).toContain('two letters')
-    expect(engagementInputError({ ...valid, countryCode: 'ZAF' })).toContain('two letters')
-  })
-
-  it('requires real yyyy-MM-dd dates in order', () => {
-    expect(engagementInputError({ ...valid, startDate: 'garbage' })).toContain('yyyy-MM-dd')
-    expect(engagementInputError({ ...valid, endDate: '2026-02-30' })).toContain('yyyy-MM-dd')
-    expect(engagementInputError({ ...valid, startDate: '2026-12-31', endDate: '2026-01-01' })).toContain(
-      'cannot be before',
-    )
-  })
-})
-
-describe('clientDetailsError', () => {
-  const details = { shortName: 'MB', primaryContactName: '', primaryContactEmail: '' }
-
-  it('accepts blanks and a real email', () => {
-    expect(clientDetailsError(details)).toBeNull()
-    expect(clientDetailsError({ ...details, primaryContactEmail: 'ana@meridian.example' })).toBeNull()
-  })
-
-  it('refuses a bad email and over-long fields', () => {
-    expect(clientDetailsError({ ...details, primaryContactEmail: 'not an email' })).toContain('email')
-    expect(clientDetailsError({ ...details, shortName: 'x'.repeat(51) })).toContain('shortName')
   })
 })
 

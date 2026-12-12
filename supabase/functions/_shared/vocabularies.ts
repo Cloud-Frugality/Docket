@@ -3,18 +3,33 @@
 // Import-free so the tests run this file. Keep in step with
 // the Windows app.
 
+// A to Z, with Other last. One is never taken out or respelled: records keep the name they were given.
 export const INDUSTRIES = [
-  "Finance",
-  "Healthcare",
-  "Insurance",
-  "Retail",
-  "Telecommunications",
-  "Logistics",
-  "Technology",
-  "Energy",
-  "Public Sector",
-  "Tourism",
-  "Banking",
+  "Accounting", "Advertising and Marketing", "Aerospace and Defence", "Agriculture",
+  "Architecture", "Arts and Culture", "Automotive", "Aviation",
+  "Banking", "Biotechnology", "Broadcasting", "Business Services",
+  "Capital Markets", "Chemicals", "Childcare", "Construction",
+  "Consulting", "Consumer Goods", "Cosmetics and Personal Care", "Cyber Security",
+  "Data Centres", "Design", "E-Commerce", "Education",
+  "Electronics", "Emergency Services", "Energy", "Engineering",
+  "Entertainment", "Environmental Services", "Events", "Facilities Management",
+  "Fashion and Apparel", "Finance", "Fishing and Aquaculture", "Food and Beverage",
+  "Forestry", "Gambling and Gaming", "Government", "Healthcare",
+  "Higher Education", "Hospitality", "Human Resources", "Import and Export",
+  "Information Services", "Insurance", "International Development", "Investment Management",
+  "Legal Services", "Leisure and Recreation", "Libraries and Museums", "Logistics",
+  "Manufacturing", "Maritime", "Market Research", "Media",
+  "Medical Devices", "Metals and Steel", "Mining", "Non-Profit",
+  "Oil and Gas", "Outsourcing", "Packaging", "Pensions and Retirement Funds",
+  "Pharmaceuticals", "Plastics and Rubber", "Printing and Publishing", "Private Equity",
+  "Professional Services", "Property Management", "Public Relations", "Public Sector",
+  "Rail", "Real Estate", "Recruitment", "Religious Organisations",
+  "Renewable Energy", "Research and Development", "Restaurants", "Retail",
+  "Security Services", "Semiconductors", "Shipping", "Social Services",
+  "Software", "Sport", "Technology", "Telecommunications",
+  "Textiles", "Tourism", "Trade Unions", "Transport",
+  "Utilities", "Venture Capital", "Veterinary Services", "Warehousing",
+  "Waste Management", "Water and Sanitation", "Wholesale", "Other",
 ] as const;
 
 // Clients archive rather than carry a status, and engagement types are rows

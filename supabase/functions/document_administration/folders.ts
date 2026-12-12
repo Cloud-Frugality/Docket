@@ -6,6 +6,7 @@ import { isUuid } from "../_shared/validation.ts";
 import { folderDeleteRefusal, folderFilesRefusal, folderMoveRefusal, parseFolderName } from "../_shared/document-folders.ts";
 import { addTemplateFolders } from "../_shared/folder-template-apply.ts";
 import { checkFormAnswers } from "../_shared/form-field-sets.ts";
+import { standardFromRow, standardToRow } from "../_shared/form-fields.ts";
 import { selectAllRows, selectForIds } from "../_shared/paging.ts";
 import { loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { checkOutRefusal, liveCheckout } from "../_shared/document-checkout.ts";
@@ -23,9 +24,9 @@ const SAME_NAME = "A folder of that name is already here.";
 
 const isDuplicate = (error: unknown) => (error as { code?: string } | null)?.code === "23505";
 
-/** POST { record, recordId, parentId?, name, custom? }: a new folder on a
- *  client or an engagement, or inside one of its folders. `custom` answers
- *  the folder form's fields. */
+/** POST { record, recordId, parentId?, name, standard?, custom? }: a new folder
+ *  on a client or an engagement, or inside one of its folders. `standard`
+ *  answers the standard fields on the folder form and `custom` its extra ones. */
 export async function handleCreateFolder(ctx: MutationContext): Promise<Response> {
   const { serviceClient, callerId, request, payload } = ctx;
   const refused = (await foldersOffRefusal(ctx)) ?? (await folderKeeperRefusal(ctx));
@@ -54,7 +55,7 @@ export async function handleCreateFolder(ctx: MutationContext): Promise<Response
   // Checked even when nothing is sent, since a field may be required.
   let answers;
   try {
-    answers = await checkFormAnswers(serviceClient, "folder", teamId, { name: parsed.name }, payload.custom ?? {});
+    answers = await checkFormAnswers(serviceClient, "folder", teamId, { name: parsed.name }, { standard: payload.standard ?? {}, custom: payload.custom ?? {} });
   } catch (fieldsError) {
     return internalError(request, fieldsError, "read folder fields");
   }
@@ -62,37 +63,40 @@ export async function handleCreateFolder(ctx: MutationContext): Promise<Response
 
   const { data, error } = await serviceClient
     .from("document_folders")
-    .insert({ [folderOwner(record)]: recordId, parent_id: parentId, name: parsed.name, custom: answers.values, created_by: callerId })
-    .select("id")
+    .insert({ [folderOwner(record)]: recordId, parent_id: parentId, name: parsed.name, ...standardToRow("folder", answers.standard ?? {}), custom: answers.custom ?? {}, created_by: callerId })
+    .select("id, code")
     .single();
   if (isDuplicate(error)) return jsonResponse({ error: SAME_NAME }, request, 409);
   // The client or engagement named isn't there.
   if ((error as { code?: string } | null)?.code === "23503") return jsonResponse({ error: "Record not found." }, request, 404);
   if (error || !data) return internalError(request, error, "create folder");
-  return jsonResponse({ message: "Folder created.", id: data.id }, request);
+  return jsonResponse({ message: "Folder created.", id: data.id, code: data.code }, request);
 }
 
-/** POST { folderId, name, custom? }: without `custom` its answers stay as they are. */
+/** POST { folderId, name, standard?, custom? }: without `standard` or `custom` those answers stay as they are. */
 export async function handleRenameFolder(ctx: MutationContext): Promise<Response> {
-  const { serviceClient, request, payload } = ctx;
+  const { serviceClient, callerId, request, payload } = ctx;
   const refused = await folderKeeperRefusal(ctx);
   if (refused) return refused;
   const folder = await namedFolder(ctx, payload.folderId);
   if (folder instanceof Response) return folder;
   const parsed = parseFolderName(payload.name);
   if (!parsed.ok) return jsonResponse({ error: parsed.error }, request, 400);
-  let custom: Record<string, string> | null = null;
-  if (payload.custom !== undefined) {
-    let answers;
-    try {
-      answers = await checkFormAnswers(serviceClient, "folder", String(folder.team_id), { name: parsed.name }, payload.custom, folder.custom, String(folder.id));
-    } catch (fieldsError) {
-      return internalError(request, fieldsError, "read folder fields");
-    }
-    if (!answers.ok) return jsonResponse({ error: answers.error }, request, 400);
-    custom = answers.values;
+  let answers;
+  try {
+    answers = await checkFormAnswers(serviceClient, "folder", String(folder.team_id), { name: parsed.name },
+      { standard: payload.standard, custom: payload.custom }, { standard: standardFromRow("folder", folder), custom: folder.custom }, String(folder.id));
+  } catch (fieldsError) {
+    return internalError(request, fieldsError, "read folder fields");
   }
-  const { error } = await serviceClient.from("document_folders").update({ name: parsed.name, ...(custom ? { custom } : {}) }).eq("id", folder.id);
+  if (!answers.ok) return jsonResponse({ error: answers.error }, request, 400);
+  const { error } = await serviceClient.from("document_folders").update({
+    name: parsed.name,
+    ...(answers.standard ? standardToRow("folder", answers.standard) : {}),
+    ...(answers.custom ? { custom: answers.custom } : {}),
+    updated_at: new Date().toISOString(),
+    updated_by: callerId,
+  }).eq("id", folder.id);
   if (isDuplicate(error)) return jsonResponse({ error: SAME_NAME }, request, 409);
   if (error) return internalError(request, error, "rename folder");
   return jsonResponse({ message: "Folder renamed." }, request);
@@ -126,7 +130,8 @@ export async function handleMoveFolder(ctx: MutationContext): Promise<Response> 
   const refusal = folderMoveRefusal({ id: String(folder.id), ...from }, target);
   if (refusal) return jsonResponse({ error: refusal }, request, 400);
   if ((folder.parent_id ?? null) === parentId) return jsonResponse({ message: "Folder moved." }, request);
-  const { error } = await serviceClient.from("document_folders").update({ parent_id: parentId }).eq("id", folder.id);
+  const { error } = await serviceClient.from("document_folders")
+    .update({ parent_id: parentId, updated_at: new Date().toISOString(), updated_by: ctx.callerId }).eq("id", folder.id);
   if (isDuplicate(error)) return jsonResponse({ error: SAME_NAME }, request, 409);
   if (error) return internalError(request, error, "move folder");
   return jsonResponse({ message: "Folder moved." }, request);

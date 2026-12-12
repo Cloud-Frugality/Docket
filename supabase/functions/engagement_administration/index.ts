@@ -25,8 +25,8 @@ import { BULK_ACTIONS, DOWNLOADS_AN_HOUR, RATE_LIMIT_RESPONSE, takeBulkToken, ta
 import { downloadCeilingReached } from "../_shared/admin-events.ts";
 import { isLiveEntityOf } from "../_shared/legal-entities.ts";
 import { applyFolderTemplate } from "../_shared/folder-template-apply.ts";
-import { effectiveCountry, loadOrgLocale } from "../_shared/organisation-locale.ts";
-import { checkFormAnswers } from "../_shared/form-field-sets.ts";
+import { checkFormAnswers, loadLayout } from "../_shared/form-field-sets.ts";
+import { shownStandard, standardColumns, standardFromRow, standardToRow } from "../_shared/form-fields.ts";
 
 // Engagements
 // An engagement belongs to a client, is its client's team's (a trigger keeps
@@ -72,17 +72,9 @@ async function referencesError(
   };
 }
 
-/** The engagement form's own fields as the engagement will be saved, by id, for the extra fields that wait on one. */
-function engagementBuiltIns(fields: ReturnType<typeof fieldsFrom>, refs: { clientName: string; teamName: string; typeName: string }) {
-  return {
-    "client": refs.clientName,
-    "name": fields.engagementName,
-    "reference": fields.reference,
-    "team": refs.teamName,
-    "type": refs.typeName,
-    "country": fields.countryCode,
-    "description": fields.description,
-  };
+/** The fields the engagement form always has, as the engagement will be saved, by id, for the extra fields that wait on one. */
+function engagementOwn(fields: ReturnType<typeof fieldsFrom>, refs: { clientName: string; teamName: string; typeName: string }) {
+  return { client: refs.clientName, name: fields.engagementName, team: refs.teamName, type: refs.typeName };
 }
 
 /** The client entity an engagement names is one of this client's live ones.
@@ -108,11 +100,6 @@ function fieldsFrom(payload: Record<string, unknown>) {
   return {
     engagementName: text("engagementName"),
     engagementTypeId: text("engagementTypeId"),
-    startDate: text("startDate"),
-    endDate: text("endDate"),
-    countryCode: text("countryCode").toUpperCase(),
-    reference: text("reference"),
-    description: text("description"),
     // The client's side of the contract; "" means the client's default.
     clientEntityId: text("clientEntityId"),
   };
@@ -131,12 +118,20 @@ async function handleListEngagements(ctx: RecordContext, request: Request, url: 
     return jsonResponse({ engagements: [] }, request);
   }
 
+  // It says which standard fields are on the engagement form.
+  let layout: string[];
+  try {
+    layout = await loadLayout(serviceClient, "engagement");
+  } catch (layoutError) {
+    return internalError(request, layoutError, "engagement form");
+  }
+
   // Paged: the whole book can pass PostgREST's 1,000-row cap.
   const { data: engagements, error } = await selectAllRows(() => {
     let query = engagementsFor(
       serviceClient,
       ctx.callerId,
-      "id, client_id, name, status, start_date, end_date, country_code, reference, description, created_at, created_by, engagement_type_id, team_id, restricted, on_hold, engagement_types!inner(name), teams!inner(name), clients!inner(archived_at), custom, client_entity_id, theirs:legal_entities!engagements_client_entity_id_fkey(registered_name)",
+      `id, code, client_id, name, status, ${standardColumns("engagement")}, created_at, created_by, updated_at, updated_by, engagement_type_id, team_id, restricted, on_hold, engagement_types!inner(name), teams!inner(name), clients!inner(archived_at), custom, client_entity_id, theirs:legal_entities!engagements_client_entity_id_fkey(registered_name)`,
     )
       // Archived engagements are history, never listed.
       .is("archived_at", null);
@@ -146,7 +141,8 @@ async function handleListEngagements(ctx: RecordContext, request: Request, url: 
     else query = query.is("clients.archived_at", null);
     if (ctx.ownOnly) query = query.in("team_id", [...ctx.teams.teamIds]);
     if (teamId) query = query.eq("team_id", teamId);
-    return query.order("start_date", { ascending: false }).order("id");
+    // Newest dates first; one without dates comes after them.
+    return query.order("start_date", { ascending: false, nullsFirst: false }).order("id");
   });
 
   if (error) {
@@ -154,15 +150,19 @@ async function handleListEngagements(ctx: RecordContext, request: Request, url: 
   }
 
   const str = (value: unknown) => (typeof value === "string" ? value : "");
+  const names = await buildDisplayNameMap(serviceClient, engagements.flatMap((e) => [e.created_by, e.updated_by]).filter((id): id is string => typeof id === "string"));
+  const by = (id: unknown) => (typeof id === "string" ? (names.get(id) ?? "Unknown") : null);
 
   return jsonResponse({
     engagements: engagements.map((e) => ({
       id: str(e.id),
+      // The ID Docket gave it, which never changes.
+      code: str(e.code),
       clientId: str(e.client_id),
       engagementName: str(e.name),
       status: normalizeEngagementStatus(e.status) ?? "prospective",
-      startDate: str(e.start_date),
-      endDate: str(e.end_date),
+      // Answers to the standard fields on the engagement form, by field id.
+      standard: shownStandard("engagement", layout, standardFromRow("engagement", e)),
       engagementTypeId: str(e.engagement_type_id),
       engagementTypeName: str((e.engagement_types as { name?: unknown } | null)?.name),
       teamId: str(e.team_id),
@@ -172,12 +172,13 @@ async function handleListEngagements(ctx: RecordContext, request: Request, url: 
       // Null: the client's default.
       clientEntityId: typeof e.client_entity_id === "string" ? e.client_entity_id : null,
       clientEntityName: str((e.theirs as { registered_name?: unknown } | null)?.registered_name),
-      countryCode: str(e.country_code).trim(),
-      reference: str(e.reference),
-      description: str(e.description),
-      // Answers to the engagement form's own fields, by field key.
+      // Answers to the engagement form's extra fields, by field key.
       custom: e.custom && typeof e.custom === "object" ? e.custom : {},
       createdAtUtc: str(e.created_at),
+      createdByDisplayName: by(e.created_by),
+      // One never changed was last modified when it was made.
+      modifiedAtUtc: str(e.updated_at ?? e.created_at),
+      modifiedByDisplayName: by(e.updated_by ?? e.created_by),
     })),
   }, request);
 }
@@ -190,19 +191,13 @@ async function handleCreateEngagement(
   const { serviceClient, callerId } = ctx;
   const clientId = typeof payload.clientId === "string" ? payload.clientId.trim() : "";
   const fields = fieldsFrom(payload);
-  // Locked to one country, the organisation's is the only one saved.
-  fields.countryCode = effectiveCountry(fields.countryCode, await loadOrgLocale(serviceClient));
   const status = normalizeEngagementStatus(payload.status) ?? "prospective";
   if (payload.status !== undefined && normalizeEngagementStatus(payload.status) === null) {
     return jsonResponse({ error: "Invalid engagement status." }, request, 400);
   }
 
-  if (!clientId || !fields.engagementName || !fields.engagementTypeId || !fields.startDate || !fields.endDate) {
-    return jsonResponse(
-      { error: "clientId, engagementName, engagementTypeId, startDate, and endDate are required." },
-      request,
-      400,
-    );
+  if (!clientId || !fields.engagementName || !fields.engagementTypeId) {
+    return jsonResponse({ error: "clientId, engagementName, and engagementTypeId are required." }, request, 400);
   }
   if (!isUuid(clientId) || !isUuid(fields.engagementTypeId)) {
     return jsonResponse({ error: "Invalid clientId or engagementTypeId." }, request, 400);
@@ -225,7 +220,7 @@ async function handleCreateEngagement(
   // Checked even when nothing is sent, since a field may be required.
   let answers;
   try {
-    answers = await checkFormAnswers(serviceClient, "engagement", refs.teamId, engagementBuiltIns(fields, refs), payload.custom ?? {});
+    answers = await checkFormAnswers(serviceClient, "engagement", refs.teamId, engagementOwn(fields, refs), { standard: payload.standard ?? {}, custom: payload.custom ?? {} });
   } catch (fieldsError) {
     return internalError(request, fieldsError, "read engagement fields");
   }
@@ -245,16 +240,12 @@ async function handleCreateEngagement(
       engagement_type_id: fields.engagementTypeId,
       name: fields.engagementName,
       status,
-      start_date: fields.startDate,
-      end_date: fields.endDate,
-      country_code: fields.countryCode,
-      reference: fields.reference,
+      ...standardToRow("engagement", answers.standard ?? {}),
       client_entity_id: fields.clientEntityId || null,
-      description: fields.description,
-      custom: answers.values,
+      custom: answers.custom ?? {},
       created_by: callerId,
     })
-    .select("id")
+    .select("id, code")
     .single();
 
   const duplicate = duplicateNameError(error);
@@ -274,6 +265,7 @@ async function handleCreateEngagement(
     // Return the new id so the client doesn't have to re-list to find what it
     // just created.
     engagementId: typeof createdEngagement?.id === "string" ? createdEngagement.id : null,
+    code: createdEngagement?.code ?? null,
     teamId: refs.teamId,
   }, request);
 }
@@ -286,16 +278,10 @@ async function handleUpdateEngagement(
   const { serviceClient } = ctx;
   const engagementId = typeof payload.engagementId === "string" ? payload.engagementId.trim() : "";
   const fields = fieldsFrom(payload);
-  // Locked to one country, the organisation's is the only one saved.
-  fields.countryCode = effectiveCountry(fields.countryCode, await loadOrgLocale(serviceClient));
   const status = normalizeEngagementStatus(payload.status);
 
-  if (!engagementId || !fields.engagementName || !fields.engagementTypeId || !fields.startDate || !fields.endDate) {
-    return jsonResponse(
-      { error: "engagementId, engagementName, engagementTypeId, startDate, and endDate are required." },
-      request,
-      400,
-    );
+  if (!engagementId || !fields.engagementName || !fields.engagementTypeId) {
+    return jsonResponse({ error: "engagementId, engagementName, and engagementTypeId are required." }, request, 400);
   }
   if (!isUuid(engagementId) || !isUuid(fields.engagementTypeId)) {
     return jsonResponse({ error: "Invalid engagementId or engagementTypeId." }, request, 400);
@@ -314,39 +300,32 @@ async function handleUpdateEngagement(
   const refused = await recordPlaceError(ctx, "engagement", engagementId, "write");
   if (refused) return jsonResponse({ error: refused.error }, request, refused.status);
   const { data: chosen } = await serviceClient
-    .from("engagements").select("client_entity_id, engagement_type_id, custom").eq("id", engagementId).maybeSingle();
+    .from("engagements").select(`client_entity_id, engagement_type_id, custom, ${standardColumns("engagement")}`).eq("id", engagementId).maybeSingle();
   const keptTypeId = typeof chosen?.engagement_type_id === "string" ? chosen.engagement_type_id : null;
   const refs = await referencesError(serviceClient, { clientId: existing.clientId, ...fields }, false, keptTypeId);
   if ("error" in refs) return jsonResponse({ error: refs.error }, request, refs.statusCode);
   const entityError = await entityChoiceError(serviceClient, existing.clientId, fields, chosen?.client_entity_id ?? null);
   if (entityError) return jsonResponse({ error: entityError }, request, 400);
-  // Not sent, its answers stay as they are, so an older app can still save.
-  let custom: Record<string, string> | null = null;
-  if (payload.custom !== undefined) {
-    let answers;
-    try {
-      answers = await checkFormAnswers(serviceClient, "engagement", existing.teamId, engagementBuiltIns(fields, refs), payload.custom, chosen?.custom, engagementId);
-    } catch (fieldsError) {
-      return internalError(request, fieldsError, "read engagement fields");
-    }
-    if (!answers.ok) return jsonResponse({ error: answers.error }, request, 400);
-    custom = answers.values;
+  // Not sent, the standard answers or the extra ones stay as they are.
+  let answers;
+  try {
+    answers = await checkFormAnswers(serviceClient, "engagement", existing.teamId, engagementOwn(fields, refs),
+      { standard: payload.standard, custom: payload.custom }, { standard: standardFromRow("engagement", chosen ?? {}), custom: chosen?.custom }, engagementId);
+  } catch (fieldsError) {
+    return internalError(request, fieldsError, "read engagement fields");
   }
+  if (!answers.ok) return jsonResponse({ error: answers.error }, request, 400);
 
   const updatePayload: Record<string, unknown> = {
     name: fields.engagementName,
     engagement_type_id: fields.engagementTypeId,
-    start_date: fields.startDate,
-    end_date: fields.endDate,
-    country_code: fields.countryCode,
-    reference: fields.reference,
+    ...(answers.standard ? standardToRow("engagement", answers.standard) : {}),
     client_entity_id: fields.clientEntityId || null,
-    description: fields.description,
     updated_at: new Date().toISOString(),
     updated_by: ctx.callerId,
   };
   if (status !== null) updatePayload.status = status;
-  if (custom) updatePayload.custom = custom;
+  if (answers.custom) updatePayload.custom = answers.custom;
 
   const { error } = await serviceClient.from("engagements").update(updatePayload).eq("id", engagementId);
   const duplicate = duplicateNameError(error);
@@ -465,7 +444,7 @@ async function handleArchivedEngagements(ctx: RecordContext, request: Request, u
 
   const [engagements, editable, writeLevel] = await Promise.all([
     selectAllRows(() => {
-      let query = engagementsFor(serviceClient, callerId, "id, client_id, name, team_id, archived_at, archived_by, teams(name), clients(name, archived_at)")
+      let query = engagementsFor(serviceClient, callerId, "id, code, client_id, name, team_id, archived_at, archived_by, teams(name), clients(name, archived_at)")
         .not("archived_at", "is", null);
       if (clientId) query = query.eq("client_id", clientId);
       if (ctx.ownOnly) query = query.in("team_id", [...ctx.teams.teamIds]);
@@ -485,6 +464,7 @@ async function handleArchivedEngagements(ctx: RecordContext, request: Request, u
       const teamId = String(e.team_id ?? "");
       return {
         id: String(e.id),
+        code: String(e.code ?? ""),
         clientId: String(e.client_id ?? ""),
         clientName: String(client?.name ?? ""),
         clientArchived,

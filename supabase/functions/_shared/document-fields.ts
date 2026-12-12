@@ -398,13 +398,16 @@ function checkAnswer(field: CategoryField, value: string, today: string): { ok: 
  * fields are kept, so changing a file's category drops the old answers.
  * `today` is the day the earliest and latest of a date field are counted from.
  * `builtIns` is the form's own fields' answers as the record will be saved, by
- * `built-in:<id>`, for the fields that wait on one of them.
+ * `built-in:<id>`, for the fields that wait on one of them. `asSaved` is the
+ * keys whose answers this save did not send: they are read as stored, so the
+ * fields waiting on them can be judged, and are neither asked for nor checked.
  */
 export function parseCustomValues(
   fields: readonly CategoryField[],
   raw: unknown,
   today: string = new Date().toISOString().slice(0, 10),
   builtIns: Readonly<Record<string, string>> = {},
+  asSaved: ReadonlySet<string> = new Set(),
 ): { ok: true; values: Record<string, string> } | { ok: false; error: string } {
   const sent = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const values: Record<string, string> = {};
@@ -425,6 +428,10 @@ export function parseCustomValues(
     }
     const answer = sent[field.key];
     const value = typeof answer === "number" ? String(answer) : field.lines ? lines(answer) : text(answer);
+    if (asSaved.has(field.key)) {
+      if (value) values[field.key] = value;
+      return null;
+    }
     if (!value) return field.required ? `"${field.label}" is required.` : null;
     const checked = checkAnswer(field, value, today);
     if (!checked.ok) return checked.error;
@@ -456,7 +463,8 @@ export function builtInShows(answer: string | undefined, values: readonly string
 /**
  * Why a set's "show only when" rules can't be saved, or null: each names another field of the form (the set's own,
  * `others`, the organisation's under a team's, or `builtIns`, the form's own fields' tokens), and none leads back to
- * itself. A form's own field never waits on anything, so one can't make a loop.
+ * itself. A form's own field given as a token never waits on anything; a standard field that may is given among
+ * the fields, under its token (form-fields.ts, standardWaits), and is followed like any other.
  */
 export function showWhenRefusal(
   fields: readonly CategoryField[],
@@ -466,7 +474,7 @@ export function showWhenRefusal(
   const byKey = new Map([...others, ...fields].map((f) => [f.key, f]));
   for (const field of fields) {
     if (!field.showWhen) continue;
-    if (isBuiltInKey(field.showWhen.key)) {
+    if (isBuiltInKey(field.showWhen.key) && !byKey.has(field.showWhen.key)) {
       if (!builtIns.includes(field.showWhen.key)) return `"${field.label}" is shown by a field that isn't on the form.`;
       continue;
     }
