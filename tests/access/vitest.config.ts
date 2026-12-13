@@ -6,6 +6,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/access/**/*.test.ts'],
+    // Each file wipes and rebuilds the same world, so they take their turn.
+    fileParallelism: false,
     testTimeout: 120_000,
   },
 })

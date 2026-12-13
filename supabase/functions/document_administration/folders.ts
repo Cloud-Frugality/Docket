@@ -12,6 +12,7 @@ import { loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { checkOutRefusal, liveCheckout } from "../_shared/document-checkout.ts";
 import { clashOf, handleRemovalCheck } from "../_shared/document-handlers.ts";
 import { logDocumentEvent } from "../_shared/document-events-log.ts";
+import { audited } from "../_shared/audit-guard.ts";
 import { ENTITY, folderOwner, foldersOffRefusal, isRegister, namedFolder, namedPlace, onRecord, type MutationContext, type Row } from "../_shared/document-actions.ts";
 
 /** Folders are kept by whoever may change every document. Null to proceed. */
@@ -214,16 +215,31 @@ export async function handleDeleteFolder(ctx: MutationContext): Promise<Response
 
   // One transaction: the versions checked go to the recycle bin, every file under the folder moves up, and the
   // folders go. False when a live version under it is not one of those checked: something was filed meanwhile.
-  const { data: done, error } = await serviceClient.rpc("delete_folder_with_files", {
-    p_folder: folder.id,
-    p_versions: versions.data.map((v) => String(v.id)),
-    p_by: callerId,
+  // The folder's own line is in the audit log before it goes; its files' lines follow.
+  const inside = [treeIds.length > 1 ? `${treeIds.length - 1} folders inside` : "", fileIds.length > 0 ? `${fileIds.length} files to the Recycle Bin` : ""].filter(Boolean).join(", ");
+  const entry = {
+    actor: callerId,
+    action: "folder_deleted" as const,
+    kind: "folder",
+    targetId: String(folder.id),
+    targetName: String(folder.name),
+    detail: inside || null,
+    clientId: typeof folder.client_id === "string" ? folder.client_id : null,
+    engagementId: typeof folder.engagement_id === "string" ? folder.engagement_id : null,
+  };
+  const failed = await audited(serviceClient, request, entry, async () => {
+    const { data: done, error } = await serviceClient.rpc("delete_folder_with_files", {
+      p_folder: folder.id,
+      p_versions: versions.data.map((v) => String(v.id)),
+      p_by: callerId,
+    });
+    if (clashOf(error) === "name") {
+      return jsonResponse({ error: "A file in this folder has the same name as one already where its files would go. Rename or move it first." }, request, 409);
+    }
+    if (error) return internalError(request, error, "delete folder");
+    return done === true ? null : jsonResponse({ error: "Something was added to this folder just now. Try again." }, request, 409);
   });
-  if (clashOf(error) === "name") {
-    return jsonResponse({ error: "A file in this folder has the same name as one already where its files would go. Rename or move it first." }, request, 409);
-  }
-  if (error) return internalError(request, error, "delete folder");
-  if (done !== true) return jsonResponse({ error: "Something was added to this folder just now. Try again." }, request, 409);
+  if (failed) return failed;
   for (const v of versions.data) {
     await logDocumentEvent(serviceClient, { record, id: v.id, family_id: v.file_id, file_name: v.file_name }, "removed", callerId, `With the folder "${folder.name}"`);
   }

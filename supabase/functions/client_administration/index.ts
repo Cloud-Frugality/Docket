@@ -19,6 +19,7 @@ import { listEntities, saveEntity } from "../_shared/legal-entities.ts";
 import { applyFolderTemplate } from "../_shared/folder-template-apply.ts";
 import { logAdminEvent } from "../_shared/admin-events.ts";
 import { clientToDelete, logClientDeleted, removeStored } from "../_shared/client-delete.ts";
+import { audited } from "../_shared/audit-guard.ts";
 import { BIG_DELETE_VERSIONS } from "../_shared/jobs.ts";
 import { queueJob } from "../_shared/job-store.ts";
 import { checkFormAnswers, loadLayout } from "../_shared/form-field-sets.ts";
@@ -317,6 +318,7 @@ async function handleDeleteClient(
     return internalError(request, readError, "read client");
   }
   if ("error" in client) return jsonResponse({ error: client.error }, request, client.status);
+  const deleting = { actor: ctx.callerId, kind: "client", targetId: clientId, targetName: client.name, teamId: client.teamId, clientId };
 
   if (client.versions > BIG_DELETE_VERSIONS) {
     try {
@@ -324,13 +326,22 @@ async function handleDeleteClient(
       const { data: waiting, error: waitingError } = await ctx.serviceClient
         .from("jobs").select("id").eq("kind", "delete_client").eq("payload->>clientId", clientId).in("state", ["queued", "running"]).limit(1);
       if (waitingError) throw waitingError;
-      const jobId = waiting?.[0]?.id ?? await queueJob(ctx.serviceClient, {
-        kind: "delete_client",
-        teamId: client.teamId,
-        createdBy: ctx.callerId,
-        payload: { clientId, name: client.name },
-        total: client.versions,
-      });
+      let jobId = waiting?.[0]?.id;
+      if (!jobId) {
+        // The delete is in the audit log before it starts; client_deleted follows when the job has finished.
+        const started = { ...deleting, action: "client_delete_started" as const, detail: `${client.versions} file versions, in the background` };
+        const failed = await audited(ctx.serviceClient, request, started, async () => {
+          jobId = await queueJob(ctx.serviceClient, {
+            kind: "delete_client",
+            teamId: client.teamId,
+            createdBy: ctx.callerId,
+            payload: { clientId, name: client.name },
+            total: client.versions,
+          });
+          return null;
+        });
+        if (failed) return failed;
+      }
       return jsonResponse({ message: "This client is being deleted in the background.", jobId }, request);
     } catch (queueError) {
       return internalError(request, queueError, "queue client delete");
@@ -346,15 +357,17 @@ async function handleDeleteClient(
   );
   if (documents.error) return internalError(request, documents.error, "read client files");
 
-  const { error } = await ctx.serviceClient.from("clients").delete().eq("id", clientId);
-  if (error) {
-    return internalError(request, error);
-  }
+  // A delete is in the audit log before it happens.
+  const failed = await audited(ctx.serviceClient, request, { ...deleting, action: "client_deleted" as const, detail: `files: ${documents.data.length}` }, async () => {
+    const { error } = await ctx.serviceClient.from("clients").delete().eq("id", clientId);
+    return error ? internalError(request, error) : null;
+  });
+  if (failed) return failed;
   // A client's own files are in one bucket, its engagements' in another.
   const onEngagement = (d: Record<string, unknown>) => typeof (d.files as Record<string, unknown> | null)?.engagement_id === "string";
   await removeStored(ctx.serviceClient, "client-documents", documents.data.filter((d) => !onEngagement(d)).map((d) => String(d.storage_path)));
   await removeStored(ctx.serviceClient, "engagement-documents", documents.data.filter(onEngagement).map((d) => String(d.storage_path)));
-  await logClientDeleted(ctx.serviceClient, ctx.callerId, clientId, client, documents.data.length);
+  await logClientDeleted(ctx.serviceClient, ctx.callerId, clientId, client, documents.data.length, true);
 
   return jsonResponse({ message: "Client deleted." }, request);
 }
@@ -468,7 +481,7 @@ Deno.serve((request) =>
       if (!(await takeDownloadToken(serviceClient, callerId, downloadCeilingReached(serviceClient, callerId, DOWNLOADS_AN_HOUR)))) {
         return jsonResponse({ error: RATE_LIMIT_RESPONSE.error }, request, RATE_LIMIT_RESPONSE.status);
       }
-      return handleDocumentUrl(ctx, clientDocumentConfig(ctx), request, url.searchParams.get("documentId") ?? "");
+      return handleDocumentUrl(ctx, clientDocumentConfig(ctx), request, url.searchParams.get("documentId") ?? "", url.searchParams.get("purpose") === "preview");
     }
     // One client's legal entities; at Own, a client the caller created.
     if (action === "entities") {

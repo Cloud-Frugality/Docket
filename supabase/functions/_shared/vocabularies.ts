@@ -36,6 +36,10 @@ export const INDUSTRIES = [
 // in engagement_types, so neither has a vocabulary here.
 
 // The areas of the app, which feature requests are filed against.
+// What the Priority field of a client, engagement or folder form offers, least first. One is never taken
+// out or respelled: records keep the word they were given. A board card's priority is its own thing.
+export const PRIORITIES = ["Low", "Medium", "Important", "Urgent"] as const;
+
 export const BUG_LOCATIONS = [
   "Sign In",
   "Navigation / Shell",

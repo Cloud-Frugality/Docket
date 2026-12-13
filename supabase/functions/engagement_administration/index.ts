@@ -149,8 +149,17 @@ async function handleListEngagements(ctx: RecordContext, request: Request, url: 
     return internalError(request, error);
   }
 
+  // Each engagement's owners: the people who may read its audit log.
+  const owned = await selectAllRows(() => serviceClient.from("engagement_owners").select("engagement_id, profile_id").order("engagement_id").order("profile_id"));
+  if (owned.error) return internalError(request, owned.error, "engagement owners");
+  const ownerIds = new Map<string, string[]>();
+  for (const o of owned.data) ownerIds.set(String(o.engagement_id), [...(ownerIds.get(String(o.engagement_id)) ?? []), String(o.profile_id)]);
+
   const str = (value: unknown) => (typeof value === "string" ? value : "");
-  const names = await buildDisplayNameMap(serviceClient, engagements.flatMap((e) => [e.created_by, e.updated_by]).filter((id): id is string => typeof id === "string"));
+  const names = await buildDisplayNameMap(serviceClient, [
+    ...engagements.flatMap((e) => [e.created_by, e.updated_by]).filter((id): id is string => typeof id === "string"),
+    ...engagements.flatMap((e) => ownerIds.get(String(e.id)) ?? []),
+  ]);
   const by = (id: unknown) => (typeof id === "string" ? (names.get(id) ?? "Unknown") : null);
 
   return jsonResponse({
@@ -179,6 +188,11 @@ async function handleListEngagements(ctx: RecordContext, request: Request, url: 
       // One never changed was last modified when it was made.
       modifiedAtUtc: str(e.updated_at ?? e.created_at),
       modifiedByDisplayName: by(e.updated_by ?? e.created_by),
+      owners: (ownerIds.get(String(e.id)) ?? [])
+        .map((id) => ({ id, displayName: names.get(id) ?? "Unknown" }))
+        .sort((a, b) => a.displayName.localeCompare(b.displayName)),
+      // Choosing them is set_project_owners.
+      canSetOwners: ctx.teams.globalAdmin || ctx.teams.adminTeamIds.includes(str(e.team_id)),
     })),
   }, request);
 }
@@ -428,6 +442,44 @@ async function handleSetEngagementArchived(
   return jsonResponse({ message: archive ? "Engagement archived." : "Engagement restored." }, request);
 }
 
+/** The most owners one engagement has. */
+const MAX_OWNERS = 50;
+
+/**
+ * POST { engagementId, ownerIds }: the engagement's owners, replaced whole. An owner may read the
+ * engagement's audit log and nothing more comes with it. For its team's admins and global admins; every
+ * owner must be an active person. The audit line is written with the change, or neither is.
+ */
+async function handleSetProjectOwners(
+  ctx: RecordContext,
+  request: Request,
+  payload: Record<string, unknown>,
+): Promise<Response> {
+  const engagementId = typeof payload.engagementId === "string" ? payload.engagementId.trim() : "";
+  if (!isUuid(engagementId)) return jsonResponse({ error: "Invalid engagementId." }, request, 400);
+  if (!Array.isArray(payload.ownerIds) || !payload.ownerIds.every(isUuid)) {
+    return jsonResponse({ error: "ownerIds must be a list of people." }, request, 400);
+  }
+  const ownerIds = [...new Set(payload.ownerIds.map((id) => id.toLowerCase()))];
+  if (ownerIds.length > MAX_OWNERS) return jsonResponse({ error: `An engagement can have at most ${MAX_OWNERS} owners.` }, request, 400);
+
+  const refused = await recordPlaceError(ctx, "engagement", engagementId, "read");
+  if (refused) return jsonResponse({ error: refused.error }, request, refused.status);
+  const existing = await getEngagement(ctx.serviceClient, engagementId);
+  if ("error" in existing) return jsonResponse({ error: existing.error }, request, existing.statusCode);
+  if (!ctx.teams.globalAdmin && !ctx.teams.adminTeamIds.includes(existing.teamId)) {
+    return jsonResponse({ error: "Only the team's admins or a global admin can choose an engagement's owners." }, request, 403);
+  }
+  if (ownerIds.length > 0) {
+    const { data, error } = await ctx.serviceClient.from("profiles").select("id").in("id", ownerIds).eq("status", "active");
+    if (error) return internalError(request, error, "read people");
+    if ((data ?? []).length !== ownerIds.length) return jsonResponse({ error: "Every owner must be an active person." }, request, 400);
+  }
+  const { error } = await ctx.serviceClient.rpc("replace_engagement_owners", { p_engagement: engagementId, p_owners: ownerIds, p_actor: ctx.callerId });
+  if (error) return internalError(request, error, "save engagement owners");
+  return jsonResponse({ message: "Owners saved." }, request);
+}
+
 /**
  * GET ?action=archived: the archived engagements the caller sees (at Own, a
  * team of theirs), newest first, with whether they may bring each back.
@@ -497,6 +549,8 @@ const MUTATIONS: Record<string, { permission: AccessAction; run: MutationRun }> 
   // Read, not write: a team admin archives and restores their team's without
   // Engagements write. The handler holds everyone else to write.
   set_archived: { permission: "read", run: handleSetEngagementArchived },
+  // Read, for the same reason: the handler holds it to the team's admins and global admins.
+  set_project_owners: { permission: "read", run: handleSetProjectOwners },
   // Two-step signed-URL upload.
   document_upload_url: {
     permission: "write",
@@ -580,7 +634,7 @@ Deno.serve((request) =>
       if (!(await takeDownloadToken(ctx.serviceClient, ctx.callerId, downloadCeilingReached(ctx.serviceClient, ctx.callerId, DOWNLOADS_AN_HOUR)))) {
         return jsonResponse({ error: RATE_LIMIT_RESPONSE.error }, request, RATE_LIMIT_RESPONSE.status);
       }
-      return sharedDocumentUrl(ctx, engagementDocumentConfig(ctx), request, url.searchParams.get("documentId") ?? "");
+      return sharedDocumentUrl(ctx, engagementDocumentConfig(ctx), request, url.searchParams.get("documentId") ?? "", url.searchParams.get("purpose") === "preview");
     }
     if (action === "archived") return handleArchivedEngagements(ctx, request, url);
     // Anything else falls through to the default listing by clientId.

@@ -283,3 +283,48 @@ describe('more settings', () => {
     expect(builtInShows('anything', [])).toBe(true)
   })
 })
+
+describe('a country field', () => {
+  const country: CategoryField = { key: 'country', label: 'Country', type: 'country', options: [], required: false }
+
+  it('is a field with no choices and none of the other types\' settings', () => {
+    const parsed = parseCategoryFields([
+      { key: 'country', label: 'Country', type: 'country', options: ['ZA'], required: true, help: 'Where it is registered.', default: 'za', multiple: true, unique: true, maxLength: 5 },
+    ])
+    expect(parsed).toEqual({
+      ok: true,
+      fields: [{ key: 'country', label: 'Country', type: 'country', options: [], required: true, help: 'Where it is registered.', default: 'ZA' }],
+    })
+    expect(storedFields([country])).toEqual([country])
+  })
+
+  it('refuses a default that is not a code', () => {
+    expect(parseCategoryFields([{ key: 'country', label: 'Country', type: 'country', default: 'South Africa' }])).toEqual({
+      ok: false,
+      error: 'The default of "Country" doesn\'t fit it: "Country" must be a two-letter country code.',
+    })
+  })
+
+  it('keeps a code in capitals and refuses anything else', () => {
+    expect(parseCustomValues([country], { country: 'ZA' })).toEqual({ ok: true, values: { country: 'ZA' } })
+    expect(parseCustomValues([country], { country: ' gb ' })).toEqual({ ok: true, values: { country: 'GB' } })
+    expect(parseCustomValues([country], { country: '' })).toEqual({ ok: true, values: {} })
+    for (const bad of ['ZAF', 'South Africa', 'Z', 'Z1']) {
+      expect(parseCustomValues([country], { country: bad })).toEqual({ ok: false, error: '"Country" must be a two-letter country code.' })
+    }
+    expect(parseCustomValues([{ ...country, required: true }], {})).toEqual({ ok: false, error: '"Country" is required.' })
+  })
+
+  it('shows the fields that wait on its code', () => {
+    const vat: CategoryField = { key: 'vat', label: 'VAT Number', type: 'text', options: [], required: true, showWhen: { key: 'country', values: ['ZA', 'gb'] } }
+    expect(showWhenRefusal([country, vat])).toBeNull()
+    expect(parseCustomValues([country, vat], { country: 'za' }).ok).toBe(false)
+    expect(parseCustomValues([country, vat], { country: 'GB', vat: '123' })).toEqual({ ok: true, values: { country: 'GB', vat: '123' } })
+    expect(parseCustomValues([country, vat], { country: 'FR', vat: '123' })).toEqual({ ok: true, values: { country: 'FR' } })
+  })
+
+  it('keeps its type once saved', () => {
+    expect(shapeChange([country], [{ ...country, type: 'text' }])).toBe('"Country" is already saved as a country field, and its answers with it. Its type can\'t change.')
+    expect(shapeChange([{ ...country, type: 'text' }], [country])).toBe('"Country" is already saved as a text field, and its answers with it. Its type can\'t change.')
+  })
+})

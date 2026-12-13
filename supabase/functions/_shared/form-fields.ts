@@ -9,7 +9,7 @@ import {
 } from "./document-fields.ts";
 import { MAX_REFERENCE } from "./engagement-rules.ts";
 import { MAX_NAME, isCountryCode, isIsoDateString } from "./validation.ts";
-import { INDUSTRIES } from "./vocabularies.ts";
+import { INDUSTRIES, PRIORITIES } from "./vocabularies.ts";
 
 export const FORM_KINDS = ["client", "engagement", "folder", "category"] as const;
 export type FormKind = (typeof FORM_KINDS)[number];
@@ -83,17 +83,20 @@ export function parseOrganisationFields(
  * left out is cleared); answers to fields that have since been removed are
  * kept as they were, but never shown or checked. Keys that are neither are
  * dropped. `builtIns` is the form's own fields' answers as the record will be
- * saved (builtInAnswers), for the fields that wait on one of them.
+ * saved (builtInAnswers), for the fields that wait on one of them. `asSaved`
+ * is the keys this save leaves alone: `raw` holds their stored answers, which
+ * are neither asked for nor checked.
  */
 export function parseFormAnswers(
   fields: readonly CategoryField[],
   raw: unknown,
   stored: unknown = {},
   builtIns: Readonly<Record<string, string>> = {},
+  asSaved: ReadonlySet<string> = new Set(),
 ): { ok: true; values: Record<string, string> } | { ok: false; error: string } {
   const wrong = wrongCustom(fields, raw);
   if (wrong) return { ok: false, error: wrong };
-  const checked = parseCustomValues(fields, raw, undefined, builtIns);
+  const checked = parseCustomValues(fields, raw, undefined, builtIns, asSaved);
   if (!checked.ok) return checked;
   return { ok: true, values: { ...removedAnswers(fields, stored), ...checked.values } };
 }
@@ -149,6 +152,8 @@ export const STANDARD_FIELDS: readonly StandardField[] = [
   { id: "contact-email", label: "Contact Email", type: "email", maxLength: MAX_NAME },
   { id: "reference", label: "Reference", type: "text", maxLength: MAX_REFERENCE },
   { id: "dates", label: "Dates", type: "date-range" },
+  // No form starts with it, and the organisation can't limit what it offers.
+  { id: "priority", label: "Priority", type: "choice", options: PRIORITIES },
 ];
 
 /** What Docket fills in on every client, engagement and folder. Nobody types them. */

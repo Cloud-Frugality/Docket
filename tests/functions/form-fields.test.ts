@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { INDUSTRIES } from '../../supabase/functions/_shared/vocabularies.ts'
+import { INDUSTRIES, PRIORITIES } from '../../supabase/functions/_shared/vocabularies.ts'
 import type { CategoryField } from '../../supabase/functions/_shared/document-fields.ts'
 import {
   effectiveFields,
@@ -242,7 +242,76 @@ describe('the standard fields on a form', () => {
 
   it('keeps every form its name, and an engagement its client, team and type', () => {
     expect(MANDATORY_FIELDS).toEqual({ client: ['name'], engagement: ['client', 'name', 'team', 'type'], folder: ['name'] })
-    expect(STANDARD_FIELDS.map((f) => f.id)).toEqual(['industry', 'country', 'contact-name', 'contact-email', 'reference', 'dates'])
+    expect(STANDARD_FIELDS.map((f) => f.id)).toEqual(['industry', 'country', 'contact-name', 'contact-email', 'reference', 'dates', 'priority'])
+  })
+
+  describe('priority', () => {
+    const layout = ['built-in:name', 'built-in:priority']
+
+    it('is a choice of four, least first, with no limit to tell the app about', () => {
+      expect(PRIORITIES).toEqual(['Low', 'Medium', 'Important', 'Urgent'])
+      expect(STANDARD_FIELDS.find((f) => f.id === 'priority')).toEqual({ id: 'priority', label: 'Priority', type: 'choice', options: PRIORITIES })
+      expect(standardOffer('priority', { industry: ['Banking'], country: ['ZA'] })).toEqual({})
+    })
+
+    it('is on no form until the organisation lays it out there, and then on any of the three', () => {
+      for (const kind of ['client', 'engagement', 'folder'] as const) {
+        expect(standardOn(kind, [])).not.toContain('priority')
+        expect(parseLayout(layout, kind, [])).toMatchObject({ ok: true })
+        expect(standardOn(kind, kind === 'engagement' ? ['built-in:client', ...layout] : layout)).toEqual(['priority'])
+        expect(builtInTokens(kind, layout)).toContain('built-in:priority')
+      }
+      expect(BUILT_IN_FIELDS.folder).toContain('priority')
+    })
+
+    it('can be required only where it is on the form', () => {
+      expect(parseRequired(['priority'], 'folder', layout)).toEqual({ ok: true, required: ['priority'] })
+      expect(parseRequired(['priority'], 'folder', [])).toEqual({ ok: false, error: 'Only a standard field that is on the form can be required.' })
+    })
+
+    it('takes one of its four choices as written, and nothing else', () => {
+      const save = (raw: unknown, required: string[] = []) => parseStandardAnswers('folder', layout, required, raw)
+      for (const answer of PRIORITIES) expect(save({ priority: answer })).toEqual({ ok: true, values: { priority: answer } })
+      expect(save({ priority: ' Urgent ' })).toEqual({ ok: true, values: { priority: 'Urgent' } })
+      expect(save({})).toEqual({ ok: true, values: {} })
+      for (const wrong of ['urgent', 'Critical', 'Low; Urgent']) {
+        expect(save({ priority: wrong })).toEqual({ ok: false, error: '"Priority" must be one of: Low, Medium, Important, Urgent.' })
+      }
+      expect(save({ priority: 3 })).toEqual({ ok: false, error: '"Priority" has an answer of the wrong kind.' })
+      expect(save({}, ['priority'])).toEqual({ ok: false, error: '"Priority" is required.' })
+      // Off the form it is not read.
+      expect(parseStandardAnswers('folder', [], [], { priority: 'Urgent' })).toEqual({ ok: true, values: {} })
+    })
+
+    it('can\'t be limited: only the country and the industry can', () => {
+      expect(parseLimits({ priority: ['Low'] }, 'client')).toEqual({ ok: false, error: 'Only the country and the industry can be limited.' })
+      expect(storedLimits({ priority: ['Low'] })).toEqual({ country: [], industry: [] })
+      // A limit somehow stored for it holds nothing back.
+      expect(parseStandardAnswers('folder', layout, [], { priority: 'Urgent' }, {}, { priority: ['Low'] })).toEqual({ ok: true, values: { priority: 'Urgent' } })
+    })
+
+    it('takes help, a default that is one of the four and a field to wait on, never an example', () => {
+      const save = (raw: unknown) => parseStandardSettings(raw, 'folder', layout)
+      expect(save({ priority: { help: 'How soon', default: 'Medium', showWhen: { key: 'built-in:name', values: [] } } })).toEqual({
+        ok: true,
+        settings: { priority: { help: 'How soon', default: 'Medium', showWhen: { key: 'built-in:name', values: [] } } },
+      })
+      expect(save({ priority: { default: 'Soon' } })).toEqual({
+        ok: false,
+        error: 'The default of "Priority" doesn\'t fit it: "Priority" must be one of: Low, Medium, Important, Urgent.',
+      })
+      expect(save({ priority: { placeholder: 'e.g. Low' } })).toEqual({ ok: false, error: '"Priority" isn\'t a text field, so it can\'t have an example.' })
+    })
+
+    it('is kept in the row\'s standard answers on all three, having no column of its own, and shown while on the form', () => {
+      for (const kind of ['client', 'engagement', 'folder'] as const) {
+        const row = standardToRow(kind, { priority: 'Important' })
+        expect(row.standard).toEqual({ priority: 'Important' })
+        expect(standardFromRow(kind, row)).toMatchObject({ priority: 'Important' })
+        expect(shownStandard(kind, layout, { priority: 'Important' })).toEqual({ priority: 'Important' })
+        expect(shownStandard(kind, [], { priority: 'Important' })).toEqual({})
+      }
+    })
   })
 
   it('makes required only a standard field that is on the form', () => {

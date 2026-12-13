@@ -24,6 +24,10 @@ function resetSql(): string {
     update public.file_versions set on_hold = false, retain_until = null where ${ours('id')};
     -- A client takes its engagements, folders and files with it, and a file the people added to it and its shares.
     delete from public.clients where ${ours('id')};
+    -- A team with boards is not deleted from under them, so the boards go first (boards.test.ts makes them),
+    -- and their cards, comments and lists with them.
+    delete from public.boards where ${ours('id')} or ${ours('team_id')};
+    delete from public.approver_groups where ${ours('id')};
     delete from public.teams where ${ours('id')};
     delete from public.access_roles where ${ours('id')};
     delete from auth.users where ${ours('id')};

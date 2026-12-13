@@ -21,7 +21,8 @@ import { placeHoldRefusal, submitRefusal } from "./file-approval.ts";
 import { disposalRefusal, extensionRefusal, latestRetention, MAX_DISPOSAL_REASON } from "./document-disposal.ts";
 import { pathInReach, placeRefusal, VIEW_ONLY } from "./document-access.ts";
 import { fileCanEdit, loadReach, placeFor, placeHold, registerFor, type Place } from "./document-access-load.ts";
-import { logDocumentEvent } from "./document-events-log.ts";
+import { fileEntry, logDocumentEvent } from "./document-events-log.ts";
+import { audited } from "./audit-guard.ts";
 import { allowedDocumentTypes } from "./document-categories.ts";
 import { leaveRefusal, mayFileOnClient, mayFileOnEngagement, moveTeamRefusal, type Mover } from "./document-move.ts";
 
@@ -209,24 +210,31 @@ export async function handleDispose(ctx: MutationContext): Promise<Response> {
   const retainedUntil = latestRetention([kept(row), ...((versions.data ?? []) as Row[]).map(kept)]);
 
   const names = await buildDisplayNameMap(serviceClient, new Set([callerId]));
-  // The rows and the disposal line go together; the database still refuses a held or retained version.
-  const { data: paths, error } = await serviceClient.rpc("dispose_document_family", {
-    p_record: row.record,
-    p_family_id: row.family_id,
-    p_file_name: row.file_name,
-    p_document_type: row.document_type,
-    p_client_name: row.client_name,
-    p_record_name: row.record_name,
-    p_retained_until: retainedUntil,
-    p_reason: reason,
-    p_by: callerId,
-    p_by_name: names.get(callerId) ?? "Unknown",
+  let paths: string[] = [];
+  // Destroying a file is in the audit log before it happens.
+  const failed = await audited(serviceClient, request, fileEntry(row, "disposed", callerId, reason), async () => {
+    // The rows and the disposal line go together; the database still refuses a held or retained version.
+    const { data, error } = await serviceClient.rpc("dispose_document_family", {
+      p_record: row.record,
+      p_family_id: row.family_id,
+      p_file_name: row.file_name,
+      p_document_type: row.document_type,
+      p_client_name: row.client_name,
+      p_record_name: row.record_name,
+      p_retained_until: retainedUntil,
+      p_reason: reason,
+      p_by: callerId,
+      p_by_name: names.get(callerId) ?? "Unknown",
+    });
+    if (error) return internalError(request, error, "dispose of document");
+    paths = (data ?? []) as string[];
+    return null;
   });
-  if (error) return internalError(request, error, "dispose of document");
+  if (failed) return failed;
   // A leftover object is invisible; the rows that pointed at it are gone.
-  const { error: storageError } = await serviceClient.storage.from(REGISTER[String(row.record)].bucket).remove((paths ?? []) as string[]);
+  const { error: storageError } = await serviceClient.storage.from(REGISTER[String(row.record)].bucket).remove(paths);
   if (storageError) console.error("dispose of document: stored file left behind", storageError.message);
-  await logDocumentEvent(serviceClient, row, "disposed", callerId, reason);
+  await logDocumentEvent(serviceClient, row, "disposed", callerId, reason, true);
   return jsonResponse({ message: "Document disposed of." }, request);
 }
 

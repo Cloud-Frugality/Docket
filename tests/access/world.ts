@@ -203,6 +203,9 @@ const KIND_CODE = { team: 1, person: 2, role: 3, client: 4, engagement: 5, folde
 const makeId = (kind: keyof typeof KIND_CODE, n: number, sub = 0) =>
   `${PREFIX}-000${KIND_CODE[kind]}-4000-8000-${String(n).padStart(8, '0')}${String(sub).padStart(4, '0')}`
 
+/** An id in the same range for something outside the world of files: `code` is one hex digit from 9 (a group, a board, a card and so on). */
+export const otherId = (code: string, n: number) => `${PREFIX}-000${code}-4000-8000-${String(n).padStart(12, '0')}`
+
 export const ID_FROM = `${PREFIX}-0000-0000-0000-000000000000`
 export const ID_TO = `${PREFIX}-ffff-ffff-ffff-ffffffffffff`
 

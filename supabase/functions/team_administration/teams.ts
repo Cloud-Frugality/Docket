@@ -109,6 +109,8 @@ return jsonResponse({
     allowSelfApproval: org.allow_self_approval === true,
     // On: a folder with files in it can be deleted, its files going to the recycle bin.
     foldersDeletedWithFiles: org.folders_deleted_with_files === true,
+    // Off: no board is read or changed, and none is deleted.
+    boardsEnabled: org.boards_enabled !== false,
     binRetentionDays: typeof org.bin_retention_days === "number" ? org.bin_retention_days : null,
     openedEventsKeepMonths: typeof org.opened_events_keep_months === "number" ? org.opened_events_keep_months : null,
     // The kinds of file that may be uploaded, and how big one may be.
@@ -215,11 +217,11 @@ export const deleteTeam = async (ctx: TeamContext): Promise<Response> => {
   if (!globalAdmin) return jsonResponse({ error: GLOBAL_ONLY }, request, 403);
   const teamId = typeof payload.teamId === "string" ? payload.teamId : "";
   if (!isUuid(teamId)) return jsonResponse({ error: "A valid team id is required." }, request, 400);
-  // Memberships cascade away with the team; the clients and engagements it
-  // owns block the delete (on delete restrict).
+  // Memberships cascade away with the team; the clients, engagements and
+  // boards it owns block the delete (on delete restrict).
   const { data: gone, error } = await serviceClient.from("teams").delete().eq("id", teamId).select("name");
   if ((error as { code?: string } | null)?.code === "23503") {
-    return jsonResponse({ error: "This team owns clients or engagements, so it can't be deleted. Switch it off instead." }, request, 409);
+    return jsonResponse({ error: "This team owns clients, engagements or boards, so it can't be deleted. Switch it off instead." }, request, 409);
   }
   if (error) return internalError(request, error, "team delete");
   // The team column is left empty: the team it would name has gone.

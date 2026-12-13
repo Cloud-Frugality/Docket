@@ -60,6 +60,8 @@ export const updateOrganisation = async (ctx: TeamContext): Promise<Response> =>
   const foldersDeletedWithFiles = typeof payload.foldersDeletedWithFiles === "boolean"
     ? payload.foldersDeletedWithFiles
     : org.folders_deleted_with_files === true;
+  // Off: every board read and change is refused. The boards stay as they are.
+  const boardsEnabled = typeof payload.boardsEnabled === "boolean" ? payload.boardsEnabled : org.boards_enabled !== false;
   // Kept unless sent; null switches the automatic delete off.
   const binDays = payload.binRetentionDays === undefined
     ? { ok: true as const, days: typeof org.bin_retention_days === "number" ? org.bin_retention_days : null }
@@ -102,6 +104,7 @@ export const updateOrganisation = async (ctx: TeamContext): Promise<Response> =>
     folders_enabled: foldersEnabled,
     allow_self_approval: allowSelfApproval,
     folders_deleted_with_files: foldersDeletedWithFiles,
+    boards_enabled: boardsEnabled,
     bin_retention_days: binDays.days,
     opened_events_keep_months: openedMonths.months,
   };

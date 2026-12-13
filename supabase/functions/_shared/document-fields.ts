@@ -1,7 +1,9 @@
 // The fields a document category asks for, and what a file answers. No
 // database here, so the tests run this file.
 
-export const FIELD_TYPES = ["text", "number", "date", "choice"] as const;
+import { isCountryCode } from "./validation.ts";
+
+export const FIELD_TYPES = ["text", "number", "date", "choice", "country"] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 export const MAX_CATEGORY_FIELDS = 12;
@@ -25,7 +27,7 @@ export type DateMode = (typeof DATE_MODES)[number];
  * Everything after `required` is a setting that narrows the answer or says how it is asked; each is
  * left out when it is not set, so a field without any is the shape it always was. An answer is
  * always text: a date and time as 2026-12-10T14:30, a range as 2026-01-01/2026-03-31, several
- * choices as "A; B" in the field's own order.
+ * choices as "A; B" in the field's own order, a country as its two-letter code in capitals.
  */
 export interface CategoryField {
   key: string;
@@ -280,7 +282,7 @@ export function shapeChange(before: readonly CategoryField[], after: readonly Ca
   return null;
 }
 
-const article = (type: FieldType) => (type === "text" ? "a text" : type === "number" ? "a number" : type === "date" ? "a date" : "a choice");
+const article = (type: FieldType) => (type === "text" ? "a text" : type === "number" ? "a number" : type === "date" ? "a date" : type === "country" ? "a country" : "a choice");
 
 /** What is stored may be older than these rules, so it is read forgivingly. */
 export function storedFields(raw: unknown): CategoryField[] {
@@ -333,6 +335,11 @@ function checkAnswer(field: CategoryField, value: string, today: string): { ok: 
     return { ok: true, value };
   }
   if (value.length > MAX_FIELD_LONG_VALUE) return no(`${name} is too long.`);
+  if (field.type === "country") {
+    // Every country is offered, which is more than a choice can list. Kept in capitals, however it was sent.
+    if (!isCountryCode(value)) return no(`${name} must be a two-letter country code.`);
+    return { ok: true, value: value.toUpperCase() };
+  }
   if (field.type === "number") {
     const number = Number(value);
     if (!Number.isFinite(number)) return no(`${name} must be a number.`);
@@ -450,6 +457,8 @@ export function answerShows(field: CategoryField, answer: string | undefined, va
   if (!answer) return false;
   if (values.length === 0) return true;
   const given = field.type === "choice" && field.multiple ? answer.split(";").map((part) => part.trim()) : [answer];
+  // A country's code is kept in capitals, however the rule names it.
+  if (field.type === "country") return values.some((code) => code.toUpperCase() === answer);
   return given.some((part) => values.includes(part));
 }
 
