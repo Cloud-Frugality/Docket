@@ -7,6 +7,7 @@ import { storedFields, type CategoryField } from "../_shared/document-fields.ts"
 import { selectForIds } from "../_shared/paging.ts";
 import { buildDisplayNameMap } from "../_shared/display-names.ts";
 import { clientsFor, engagementsFor } from "../_shared/document-access-load.ts";
+import { callerTeams } from "../_shared/permissions.ts";
 import {
   ARCHIVED_BOARD, ARCHIVED_CARD, boardLevel, homeSeen, levelRefusal, reaches, storedFieldRules, type AccessEntry, type AccessKind, type BoardCaller,
   type BoardLevel, type FieldRules,
@@ -38,6 +39,12 @@ export async function groupsOf(serviceClient: ServiceClient, callerId: string): 
   return ((data ?? []) as Row[]).map((r) => String(r.group_id));
 }
 
+/** The caller as the boards' rules need them: their teams, the ones they are an admin of, and their groups. Throws on a read error. */
+export async function callerOf(serviceClient: ServiceClient, callerId: string): Promise<BoardCaller> {
+  const [teams, groupIds] = await Promise.all([callerTeams(serviceClient, callerId), groupsOf(serviceClient, callerId)]);
+  return { callerId, globalAdmin: teams.globalAdmin, teamIds: teams.teamIds, adminTeamIds: teams.adminTeamIds, groupIds };
+}
+
 // The organisation's switch is read by every request and changes a few times a year, so each running
 // function keeps it for half a minute, as the other settings are kept.
 let keptSwitch: { until: number; on: boolean } | null = null;
@@ -56,6 +63,8 @@ export interface Board {
   id: string;
   teamId: string;
   name: string;
+  /** Its ID: B- and eight characters, given by the database and never changed. */
+  code: string;
   description: string;
   clientId: string | null;
   engagementId: string | null;
@@ -69,7 +78,7 @@ export interface Board {
   level: BoardLevel;
 }
 
-export const BOARD_COLUMNS = "id, team_id, name, description, client_id, engagement_id, fields, field_rules, archived_at, archive_done_days";
+export const BOARD_COLUMNS = "id, team_id, name, code, description, client_id, engagement_id, fields, field_rules, archived_at, archive_done_days";
 
 const entryOf = (row: Row): AccessEntry => ({
   kind: row.principal_kind as AccessKind,
@@ -122,6 +131,7 @@ export async function withLevels(ctx: BoardContext, rows: readonly Row[]): Promi
       id: String(r.id),
       teamId: String(r.team_id),
       name: String(r.name),
+      code: String(r.code),
       description: String(r.description ?? ""),
       clientId,
       engagementId,
@@ -161,7 +171,7 @@ export async function loadBoard(ctx: BoardContext, id: unknown, need: BoardLevel
   }
 }
 
-export const CARD_COLUMNS = "id, board_id, column_id, pos, number, revision, title, description, due_date, label_ids, custom, status, priority, archived_at, archived_by, created_at, created_by, updated_at, updated_by";
+export const CARD_COLUMNS = "id, board_id, column_id, pos, number, code, revision, title, description, due_date, label_ids, custom, status, priority, archived_at, archived_by, created_at, created_by, updated_at, updated_by";
 
 /**
  * One card and its board, for a caller who must at least view, comment on or edit the board, or the
@@ -198,6 +208,12 @@ export function boardEntry<A extends AuditOnlyAction>(ctx: BoardContext, board: 
 /** A card's line for the audit log, with where its board is. */
 export function cardEntry<A extends AuditOnlyAction>(ctx: BoardContext, card: Row, board: Board, action: A, detail: string | null = null): AuditEntry<A> {
   return { ...boardEntry(ctx, board, action, detail), kind: "card", targetId: String(card.id), targetName: String(card.title ?? "") };
+}
+
+/** The ID (code) the database gave a new card or board, to send beside its id. A failure reads as none. */
+export async function codeOf(ctx: BoardContext, table: "board_cards" | "boards", id: unknown): Promise<string | null> {
+  const { data } = await ctx.serviceClient.from(table).select("code").eq("id", id).maybeSingle();
+  return typeof data?.code === "string" ? data.code : null;
 }
 
 /** The names of these columns, by id, for a line's detail. A failure reads as no names. */

@@ -58,7 +58,7 @@ describe('the vocabulary', () => {
 
   it('has every card and board action the board function writes', () => {
     expect(AUDIT_ONLY_ACTIONS).toEqual(expect.arrayContaining([
-      'viewed', 'card_viewed', 'card_created', 'card_edited', 'card_moved', 'card_assigned', 'card_checklist_changed', 'card_commented',
+      'viewed', 'card_viewed', 'card_created', 'card_edited', 'card_moved', 'card_moved_board', 'card_assigned', 'card_checklist_changed', 'card_commented',
       'card_comment_deleted', 'card_comment_edited', 'card_comment_resolved', 'card_comment_reopened', 'card_file_attached', 'card_file_detached', 'card_deleted', 'card_archived', 'card_restored', 'board_created', 'board_updated',
       'board_archived', 'board_restored',
       'board_columns_saved', 'board_labels_saved', 'board_fields_saved', 'board_access_set', 'board_deleted',

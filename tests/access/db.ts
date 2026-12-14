@@ -4,7 +4,8 @@
 const LIVE_REF = 'mdnvkqqcgxbueqfekigg'
 const OLD_REF = 'ocesnkhpmoczwrodgwqe'
 
-function testRef(): string {
+/** The test project's ref, or an error: never the live project nor the old one. */
+export function testRef(): string {
   const ref = process.env.DOCKET_TEST_REF
   if (!ref) throw new Error('DOCKET_TEST_REF is not set. It names the test project these tests may wipe.')
   if (ref === LIVE_REF || ref === OLD_REF) throw new Error('DOCKET_TEST_REF names the live or the old project. Refusing to run.')

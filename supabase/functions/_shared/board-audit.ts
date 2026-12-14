@@ -110,6 +110,11 @@ export function checkAddedText(text: string, assigneeName: string | null, dueDat
   return `Added "${text}"${set.length ? `: ${set.join(", ")}` : ""}`;
 }
 
+/** An edited comment in words, never what it says: "Comment edited", "Reply edited; mentions changed". */
+export function commentEditedText(reply: boolean, mentionsChanged: boolean): string {
+  return `${reply ? "Reply" : "Comment"} edited${mentionsChanged ? "; mentions changed" : ""}`;
+}
+
 /** A deleted comment in words: whose it was, and how many replies went with it. */
 export function commentDeletedText(own: boolean, replies: number): string {
   const whose = own ? "Their own comment" : "Someone else's comment";
@@ -126,10 +131,20 @@ export function accessCounts(entries: readonly { kind: string; canEdit: boolean;
   return `${people} ${people === 1 ? "person" : "people"}, ${plural(count("team"), "team")}, ${plural(count("group"), "group")}; ${edit} can edit, ${comment} can comment`;
 }
 
-/** A new card in words: 'In "To Do", 3 checklist items, 1 file', or null when there is nothing to say. Files are counted, never named. */
-export function cardCreatedText(column: string | null, checkItems: number, files: number): string | null {
+/** Names as a sentence lists them: "Ann", "Ann and Ben", "Ann, Ben and Cy". */
+const named = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+
+/**
+ * A new card in words: 'In "To Do", for Ann Lee and Ben Okafor, 3 checklist items, 1 file', or null when
+ * there is nothing to say. `people` is who was put on it, by name. Files are counted, never named. A copy
+ * starts with the number of the card it was made from, and its ID when given: 'Copy of card 12 (C-7KQ4M9XA), in "To Do"'.
+ */
+export function cardCreatedText(column: string | null, checkItems: number, files: number, people: readonly string[] = [], copyOf: number | null = null, copyCode: string | null = null): string | null {
+  const sorted = [...people].sort((a, b) => a.localeCompare(b));
   const parts = [
-    column ? `In "${column}"` : "",
+    copyOf === null ? "" : `Copy of card ${copyOf}${copyCode ? ` (${copyCode})` : ""}`,
+    column ? `${copyOf === null ? "In" : "in"} "${column}"` : "",
+    sorted.length ? `for ${named(sorted)}` : "",
     checkItems > 0 ? `${checkItems} checklist ${checkItems === 1 ? "item" : "items"}` : "",
     files > 0 ? `${files} ${files === 1 ? "file" : "files"}` : "",
   ].filter(Boolean);

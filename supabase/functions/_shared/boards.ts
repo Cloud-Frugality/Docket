@@ -29,7 +29,10 @@ export const MAX_COLUMN_LIMIT = 999;
 export const MAX_COLUMN_HOURS = 8760;
 export const MAX_ASSIGNEES = 20;
 export const MAX_CHECK_ITEMS = 50;
-export const MAX_COMMENTS = 500;
+/** Replies included. It was 500 once: a card from then keeps what it has and takes no more. */
+export const MAX_COMMENTS = 150;
+/** The most new things, and the most cards coming due, the news read gives. */
+export const MAX_CARD_NEWS = 50;
 export const MAX_CARD_FILES = 50;
 /** The most people one comment mentions. */
 export const MAX_MENTIONS = 20;
@@ -42,6 +45,7 @@ export const COMMENT_THREADS = 30;
 export const MAX_ARCHIVE_DAYS = 365;
 
 export const BOARDS_OFF = "Boards are switched off for this organisation.";
+export const MANAGERS_DELETE_CARDS = "Only this board's managers can delete a card. Archive it instead.";
 export const VIEW_ONLY_BOARD = "You can view this board but not change it.";
 export const COMMENT_ONLY_BOARD = "You can comment on this board but not change its cards.";
 export const MANAGERS_ONLY = "Only the team's admins or a global admin can do that.";
@@ -281,22 +285,22 @@ export function parseColumns(
   newId: () => string,
   before: readonly (Pick<BoardColumn, "id" | "minHours" | "maxHours"> & Partial<Pick<BoardColumn, "colour" | "limitHolds">>)[] = [],
 ): { ok: true; columns: BoardColumn[]; removed: string[] } | Refused {
-  if (!Array.isArray(raw) || raw.length === 0) return no("A board needs at least one column.");
-  if (raw.length > MAX_COLUMNS) return no(`A board can have at most ${MAX_COLUMNS} columns.`);
+  if (!Array.isArray(raw) || raw.length === 0) return no("A board needs at least one stage.");
+  if (raw.length > MAX_COLUMNS) return no(`A board can have at most ${MAX_COLUMNS} stages.`);
   const columns: BoardColumn[] = [];
   for (const item of raw) {
     const row = asRow(item);
     const name = line(row.name);
-    if (!name) return no("Give every column a name.");
-    if (name.length > MAX_COLUMN_NAME) return no(`A column's name must be ${MAX_COLUMN_NAME} characters or fewer.`);
-    if (columns.some((c) => c.name.toLowerCase() === name.toLowerCase())) return no(`Two columns are named "${name}".`);
+    if (!name) return no("Give every stage a name.");
+    if (name.length > MAX_COLUMN_NAME) return no(`A stage's name must be ${MAX_COLUMN_NAME} characters or fewer.`);
+    if (columns.some((c) => c.name.toLowerCase() === name.toLowerCase())) return no(`Two stages are named "${name}".`);
     let limit: number | null = null;
     if (row.limit !== undefined && row.limit !== null && row.limit !== "") {
       limit = Number(row.limit);
       if (!Number.isInteger(limit) || limit < 1 || limit > MAX_COLUMN_LIMIT) return no(`The card limit of "${name}" is a whole number from 1 to ${MAX_COLUMN_LIMIT}.`);
     }
     const columnId = rowId(row.id, existing, columns.map((c) => c.id), newId);
-    if (!columnId) return no("A column sent is not one of this board's. Read the board again.");
+    if (!columnId) return no("A stage sent is not one of this board's. Read the board again.");
     const was = before.find((c) => c.id === columnId);
     const colour = row.colour === undefined || row.colour === null || row.colour === "" ? (was?.colour ?? "grey") : colourOf(row.colour);
     if (!colour) return no(`"${name}" has a colour that isn't known. It is one of: ${BOARD_COLOURS.join(", ")}.`);
@@ -310,7 +314,7 @@ export function parseColumns(
     if (!times.ok) return times;
     columns.push({ id: columnId, name, colour, done: row.done === true, limit, limitHolds, minHours: times.minHours, maxHours: times.maxHours });
   }
-  if (columns.filter((c) => c.done).length > 1) return no("Only one column can be the Done column.");
+  if (columns.filter((c) => c.done).length > 1) return no("Only one stage can be the Done stage.");
   return { ok: true, columns, removed: existing.filter((columnId) => !columns.some((c) => c.id === columnId)) };
 }
 
@@ -330,7 +334,7 @@ export function columnMoves(
     const target = id(sent[column.id]);
     if (!target || !kept.includes(target)) {
       const cards = column.cards === 1 ? "1 card" : `${column.cards} cards`;
-      return no(`"${column.name}" has ${cards}. Choose the column they move to before it is removed.`);
+      return no(`"${column.name}" has ${cards}. Choose the stage they move to before it is removed.`);
     }
     moves[column.id] = target;
   }
@@ -378,6 +382,38 @@ export function parseBoardFields(raw: unknown, before: readonly CategoryField[])
   if (!parsed.ok) return parsed;
   const refused = showWhenRefusal(parsed.fields) ?? shapeChange(before, parsed.fields);
   return refused ? no(refused) : parsed;
+}
+
+/**
+ * The answers a copy of a card starts with: the original's, without the ones that must be the only one of
+ * their kind on the board, which a copy can't share.
+ */
+export function copiedAnswers(fields: readonly CategoryField[], stored: unknown): Record<string, string> {
+  const answers = shownAnswers(fields, stored);
+  for (const field of fields) {
+    if (field.unique) delete answers[field.key];
+  }
+  return answers;
+}
+
+/** A copy's title: "Copy of <title>", cut to the longest a title can be. */
+export function copyTitle(title: string): string {
+  return `Copy of ${title}`.slice(0, MAX_CARD_TITLE).trimEnd();
+}
+
+/**
+ * The time the news read is asked from, as sent, or null when there is none or it is not a time. As sent,
+ * to the microsecond the database keeps: it is the `nowUtc` an earlier read gave.
+ */
+export function parseSince(raw: unknown): string | null {
+  // A plus sign the app did not escape arrives as a space.
+  const sent = typeof raw === "string" ? raw.trim().replace(/ (\d{2}:\d{2})$/, "+$1") : "";
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(sent) && !Number.isNaN(Date.parse(sent)) ? sent : null;
+}
+
+/** The caller's day as sent (YYYY-MM-DD), or `fallback` when there is none or it is not a day. */
+export function parseToday(raw: unknown, fallback: string): string {
+  return isIsoDateString(raw) ? raw.trim() : fallback;
 }
 
 /** A card's answers as the app is sent them: only the ones to fields the board still has. */
@@ -461,7 +497,7 @@ export function parseFieldRules(
   fields: readonly CategoryField[],
   columnIds: readonly string[],
 ): { ok: true; rules: FieldRules } | Refused {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return no("rules must be an object of field keys and their columns.");
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return no("rules must be an object of field keys and their stages.");
   const sent = raw as Raw;
   if (Object.keys(sent).some((key) => !fields.some((f) => f.key === key))) return no("A rule sent is for a field that is not one of this board's.");
   for (const field of fields) {
@@ -474,8 +510,8 @@ export function parseFieldRules(
     if (leaveAll !== undefined && leaveAll !== null && typeof leaveAll !== "boolean") return no(`The leaveAll setting of "${field.label}" must be true or false.`);
     for (const list of [(rule as Raw).columns, (rule as Raw).add, (rule as Raw).leave]) {
       if (list === undefined || list === null) continue;
-      if (!Array.isArray(list)) return no(`The columns of "${field.label}" must be a list.`);
-      if (list.some((c) => !columnIds.includes(id(c) ?? ""))) return no(`"${field.label}" names a column that is not one of this board's. Read the board again.`);
+      if (!Array.isArray(list)) return no(`The stages of "${field.label}" must be a list.`);
+      if (list.some((c) => !columnIds.includes(id(c) ?? ""))) return no(`"${field.label}" names a stage that is not one of this board's. Read the board again.`);
     }
   }
   return { ok: true, rules: storedFieldRules(sent, fields, columnIds) };
@@ -515,7 +551,7 @@ export function setColumnStates(
 ): { ok: true; fields: CategoryField[]; rules: FieldRules } | Refused {
   if (states === null || typeof states !== "object" || Array.isArray(states)) return no("fields must be an object of field keys and their settings.");
   const column = id(columnId);
-  if (!column || !columnIds.includes(column)) return no("That column is not one of this board's. Read the board again.");
+  if (!column || !columnIds.includes(column)) return no("That stage is not one of this board's. Read the board again.");
   const sent = states as Raw;
   if (Object.keys(sent).some((key) => !fields.some((f) => f.key === key))) return no("A field sent is not one of this board's.");
   if (Object.values(sent).some((state) => !(COLUMN_STATES as readonly unknown[]).includes(state))) return no("A field's setting must be hidden, shown, add or leave.");
@@ -960,12 +996,15 @@ export function parseCheckOrder(raw: unknown, current: readonly string[]): { ok:
  * (as a pattern, with % and _ read as themselves), and a card's number when that is what was typed
  * ("142" or "#142").
  */
-export function parseCardSearch(raw: unknown): { ok: true; pattern: string; number: number | null } | Refused {
+export function parseCardSearch(raw: unknown): { ok: true; pattern: string; number: number | null; code: string | null } | Refused {
   const q = line(raw);
   if (q.length < 2) return no("Type at least 2 characters to search.");
   if (q.length > 200) return no("That is too much to search for.");
   const digits = /^#?(\d{1,9})$/.exec(q);
-  return { ok: true, pattern: `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`, number: digits ? Number(digits[1]) : null };
+  // A card's ID or a piece of it, in the characters an ID is made of: anywhere in it, or from its start when C- was typed.
+  const id = /^(c-)?([2-9a-hjkmnp-z]{1,8})$/i.exec(q);
+  const code = id ? (id[1] ? `C-${id[2].toUpperCase()}%` : `%${id[2].toUpperCase()}%`) : null;
+  return { ok: true, pattern: `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`, number: digits ? Number(digits[1]) : null, code };
 }
 
 /** The files a new card starts with, as sent: ids, each once, or why not. None sent is none. */

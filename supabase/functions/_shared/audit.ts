@@ -13,6 +13,7 @@ export const AUDIT_ONLY_ACTIONS = [
   "card_created",
   "card_edited",
   "card_moved",
+  "card_moved_board",
   "card_assigned",
   "card_checklist_changed",
   "card_commented",

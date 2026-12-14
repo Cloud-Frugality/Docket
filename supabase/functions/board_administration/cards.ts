@@ -4,8 +4,9 @@ import { isUuid } from "../_shared/validation.ts";
 import { buildDisplayNameMap } from "../_shared/display-names.ts";
 import { selectForIds } from "../_shared/paging.ts";
 import {
-  addRefusal, columnFullText, COMMENT_THREADS, DEFAULT_CARD_PRIORITY, DEFAULT_CARD_ROLE, DEFAULT_CARD_STATUS, joiningAssignees, leaveRefusal,
-  levelRefusal, MAX_ARCHIVED_CARDS, MAX_BOARD_CARDS, MAX_CHECK_ITEMS, MAX_COMMENTS, MAX_FOUND_CARDS, MAX_MY_CARDS, mayDeleteComment, mayEditComment,
+  addRefusal, ARCHIVED_CARD, columnFullText, COMMENT_THREADS, copiedAnswers, copyTitle, DEFAULT_CARD_PRIORITY, DEFAULT_CARD_ROLE, DEFAULT_CARD_STATUS,
+  joiningAssignees, leaveRefusal, levelRefusal, MANAGERS_DELETE_CARDS, MAX_ARCHIVED_CARDS, MAX_BOARD_CARDS, MAX_CHECK_ITEMS, MAX_COMMENTS,
+  MAX_FOUND_CARDS, MAX_MY_CARDS, mayDeleteComment, mayEditComment,
   orderAssignees, parseBefore, parseCard, parseCardAnswers, parseCardSearch, parseCheckDetails, parseChecklist, parseCheckOrder, parseCheckText,
   parseComment, parseIndex, parseMentionIds, parseNewFileIds, parseRevision, reaches, shownAnswers, STALE_CARD, takenText, threadOf, threadPage,
   uniqueAnswers, type BoardLevel,
@@ -13,9 +14,9 @@ import {
 import { writeAudit } from "../_shared/audit.ts";
 import { audited } from "../_shared/audit-guard.ts";
 import {
-  cardCreatedText, checkAddedText, checkChangeText, commentDeletedText, editedParts, listChange, listChangeText, roleChanges, roleChangeText,
+  cardCreatedText, checkAddedText, checkChangeText, commentDeletedText, commentEditedText, editedParts, listChange, listChangeText, roleChanges, roleChangeText,
 } from "../_shared/board-audit.ts";
-import { BOARD_COLUMNS, boardPeople, cardEntry, columnNames, loadBoard, loadCard, touchCard, withLevels, type Board, type BoardContext, type Row } from "./context.ts";
+import { BOARD_COLUMNS, boardPeople, cardEntry, codeOf, columnNames, loadBoard, loadCard, touchCard, withLevels, type Board, type BoardContext, type Row } from "./context.ts";
 import { cardFiles, filesToLink } from "./files.ts";
 
 // Cards: reading them, and adding, changing, moving, archiving and deleting one, its checklist and its comments.
@@ -31,7 +32,7 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(
 export async function readFaces(
   ctx: BoardContext,
   boards: readonly Board[],
-  only: { cardId?: string; assignee?: string; limit?: number; archived?: boolean | null; search?: { pattern: string; number: number | null } } = {},
+  only: { cardId?: string; assignee?: string; limit?: number; archived?: boolean | null; search?: { pattern: string; number: number | null; code: string | null } } = {},
 ) {
   if (boards.length === 0) return [];
   const { data, error } = await ctx.serviceClient.rpc("board_card_faces", {
@@ -43,6 +44,7 @@ export async function readFaces(
     p_archived: only.archived === undefined ? false : only.archived,
     p_search: only.search?.pattern ?? null,
     p_number: only.search?.number ?? null,
+    p_code: only.search?.code ?? null,
   });
   if (error) throw error;
   const rows = (data ?? []) as Row[];
@@ -56,6 +58,8 @@ export async function readFaces(
     columnId: String(r.column_id),
     // Its number on its board, from 1 in the order the cards were made.
     number: Number(r.number),
+    // Its ID: C- and eight characters, its own for good, whatever board it moves to.
+    code: String(r.code),
     // Raised by every save of its details and every move to another column; a save can be made against it.
     revision: Number(r.revision ?? 0),
     // Where it sits in its column: only the order means anything, the numbers have gaps.
@@ -117,6 +121,8 @@ async function openBoards(ctx: BoardContext, teamId: string): Promise<Board[]> {
 // ---------------------------------------------------------------- reading comments
 
 const COMMENT_COLUMNS = "id, author, body, created_at, edited_at, resolved_at, resolved_by, parent_id, mentions";
+// A card could have 500 comments once, and one from then still shows all the replies it has.
+const MOST_REPLIES = 500;
 
 /**
  * One page of a card's comments: its latest threads (a first comment with all its replies), or the ones
@@ -132,7 +138,7 @@ async function readThreads(ctx: BoardContext, cardId: string, before: string | n
   const page = threadPage((data ?? []) as Row[]);
   if (page.threads.length === 0) return { rows: [], more: false };
   const replies = await serviceClient.from("board_card_comments").select(COMMENT_COLUMNS)
-    .in("parent_id", page.threads.map((t) => String(t.id))).order("created_at").order("id").limit(MAX_COMMENTS);
+    .in("parent_id", page.threads.map((t) => String(t.id))).order("created_at").order("id").limit(MOST_REPLIES);
   if (replies.error) throw replies.error;
   // One list, oldest first: a first comment is always older than its replies.
   const rows = [...page.threads, ...((replies.data ?? []) as Row[])].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
@@ -272,8 +278,8 @@ export async function readMyCards(ctx: BoardContext, params: URLSearchParams): P
 
 /**
  * GET ?action=search_cards&teamId=&q=: the cards on the boards of a team the caller can see whose title or
- * description holds what was typed, or whose number is it ("142" or "#142"). At most 50, shaped as My
- * Cards' are. Archived cards and the cards of archived boards are left out.
+ * description holds what was typed, or whose number is it ("142" or "#142"), or whose ID holds it
+ * ("C-7KQ4M9XA", "c-7kq" or "kq4m"). At most 50, shaped as My Cards' are. Archived cards and the cards of archived boards are left out.
  */
 export async function readSearchCards(ctx: BoardContext, params: URLSearchParams): Promise<Response> {
   const { request } = ctx;
@@ -396,8 +402,10 @@ async function cardRefusal(
 ): Promise<Response | null> {
   const told = String(error?.message ?? "");
   const refuse = (message: string, status: number) => jsonResponse({ error: message }, ctx.request, status);
-  if (told.includes("column_not_found")) return refuse("That column is not one of this board's.", 400);
+  if (told.includes("column_not_found")) return refuse("That stage is not one of this board's.", 400);
   if (told.includes("card_not_found")) return refuse("Card not found.", 404);
+  if (told.includes("board_not_found")) return refuse("Board not found.", 404);
+  if (told.includes("card_archived")) return refuse(ARCHIVED_CARD, 409);
   if (told.includes("board_full")) return refuse(`A board can hold at most ${MAX_BOARD_CARDS.toLocaleString("en-GB")} cards. Delete some first.`, 409);
   if (told.includes("card_stale")) return refuse(STALE_CARD, 409);
   if (told.includes("too_many_checks")) return refuse(`A card can have at most ${MAX_CHECK_ITEMS} checklist items.`, 409);
@@ -407,7 +415,7 @@ async function cardRefusal(
     const { data } = about.columnId
       ? await ctx.serviceClient.from("board_columns").select("name, card_limit").eq("id", about.columnId).maybeSingle()
       : { data: null };
-    return refuse(columnFullText(String(data?.name ?? "That column"), Number(data?.card_limit ?? 0)), 409);
+    return refuse(columnFullText(String(data?.name ?? "That stage"), Number(data?.card_limit ?? 0)), 409);
   }
   const taken = /answer_taken:(\S+)/.exec(told);
   if (taken && about.board) return refuse(takenText(about.board.fields, taken[1], about.values ?? {}), 409);
@@ -424,13 +432,13 @@ async function cardRefusal(
  * custom is sent or not. Without a status or a priority it is not_started and medium. checklist is
  * [{ text, assigneeId?, dueDate? }] and fileIds the files to link, checked as attach_files checks them: the
  * card, its checklist and its files are saved together or not at all. A column whose limit holds and is
- * reached refuses the card.
+ * reached refuses the card. Answers with the card's id and its code.
  */
 export const createCard = async (ctx: BoardContext): Promise<Response> => {
   const { request, serviceClient, callerId, payload } = ctx;
   const board = await loadBoard(ctx, payload.boardId, "edit");
   if (board instanceof Response) return board;
-  if (!isUuid(payload.columnId)) return jsonResponse({ error: "Invalid column." }, request, 400);
+  if (!isUuid(payload.columnId)) return jsonResponse({ error: "Invalid stage." }, request, 400);
   const index = parseIndex(payload.index);
   if (!index.ok) return jsonResponse({ error: index.error }, request, 400);
   const checklist = parseChecklist(payload.checklist);
@@ -473,9 +481,11 @@ export const createCard = async (ctx: BoardContext): Promise<Response> => {
     });
     if (error) return (await cardRefusal(ctx, error, { board, columnId, values: answers.values })) ?? internalError(request, error, "create card");
     const column = (await columnNames(ctx, [columnId])).get(columnId);
+    // Who it was given to is part of the line: nothing else says who was put on a new card.
+    const names = await buildDisplayNameMap(serviceClient, card.assigneeIds ?? []);
     await writeAudit(serviceClient, cardEntry(ctx, { id: data, title: card.title }, board, "card_created",
-      cardCreatedText(column ?? null, checklist.items.length, fileIds.length)));
-    return jsonResponse({ id: data, message: "Card added." }, request);
+      cardCreatedText(column ?? null, checklist.items.length, fileIds.length, (card.assigneeIds ?? []).map((id) => names.get(id) ?? "Unknown"))));
+    return jsonResponse({ id: data, code: await codeOf(ctx, "board_cards", data), message: "Card added." }, request);
   } catch (error) {
     return internalError(request, error, "create card");
   }
@@ -508,7 +518,7 @@ export const updateCard = async (ctx: BoardContext): Promise<Response> => {
   const from = String(stored.column_id);
   let to: string | null = null;
   if (payload.columnId !== undefined && payload.columnId !== null && payload.columnId !== "") {
-    if (!isUuid(payload.columnId)) return jsonResponse({ error: "Invalid column." }, request, 400);
+    if (!isUuid(payload.columnId)) return jsonResponse({ error: "Invalid stage." }, request, 400);
     if (payload.columnId.toLowerCase() !== from) to = payload.columnId.toLowerCase();
   }
   try {
@@ -593,7 +603,7 @@ export const moveCard = async (ctx: BoardContext): Promise<Response> => {
   const { request, serviceClient, callerId, payload } = ctx;
   const loaded = await loadCard(ctx, payload.id, "edit");
   if (loaded instanceof Response) return loaded;
-  if (!isUuid(payload.columnId)) return jsonResponse({ error: "Invalid column." }, request, 400);
+  if (!isUuid(payload.columnId)) return jsonResponse({ error: "Invalid stage." }, request, 400);
   const index = parseIndex(payload.index);
   if (!index.ok) return jsonResponse({ error: index.error }, request, 400);
   const { card, board } = loaded;
@@ -616,11 +626,16 @@ export const moveCard = async (ctx: BoardContext): Promise<Response> => {
   return jsonResponse({ message: "Card moved." }, request);
 };
 
-/** POST { id }: deletes a card for good, with its checklist, comments and file links. The files stay. An archived card can be deleted too. */
+/**
+ * POST { id }: deletes a card for good, with its checklist, comments and file links. The files stay. An
+ * archived card can be deleted too. Only for whoever manages the board: anyone else who may change its
+ * cards archives one instead, which can be undone.
+ */
 export const deleteCard = async (ctx: BoardContext): Promise<Response> => {
   const { request, serviceClient, payload } = ctx;
-  const loaded = await loadCard(ctx, payload.id, "edit", { archivedOk: true });
+  const loaded = await loadCard(ctx, payload.id, "view", { archivedOk: true });
   if (loaded instanceof Response) return loaded;
+  if (loaded.board.level !== "manage") return jsonResponse({ error: MANAGERS_DELETE_CARDS }, request, 403);
   // A delete is in the audit log before it happens.
   const failed = await audited(serviceClient, request, cardEntry(ctx, loaded.card, loaded.board, "card_deleted"), async () => {
     const { error } = await serviceClient.rpc("delete_board_card", { p_card: loaded.card.id });
@@ -649,6 +664,105 @@ export const archiveCard = async (ctx: BoardContext): Promise<Response> => {
   const column = (await columnNames(ctx, [String(card.column_id)])).get(String(card.column_id));
   await writeAudit(serviceClient, cardEntry(ctx, card, board, payload.archived ? "card_archived" : "card_restored", column ? `${payload.archived ? "From" : "To"} "${column}"` : null));
   return jsonResponse({ message }, request);
+};
+
+/** Who is on a card, and who its checklist items are for. Throws on a read error. */
+async function peopleOn(ctx: BoardContext, cardId: string): Promise<{ assignees: string[]; itemPeople: string[]; items: number }> {
+  const [onCard, checks] = await Promise.all([
+    ctx.serviceClient.from("board_card_assignees").select("profile_id").eq("card_id", cardId),
+    ctx.serviceClient.from("board_card_checks").select("assignee").eq("card_id", cardId),
+  ]);
+  if (onCard.error ?? checks.error) throw onCard.error ?? checks.error;
+  const items = (checks.data ?? []) as Row[];
+  return {
+    assignees: ((onCard.data ?? []) as Row[]).map((a) => String(a.profile_id)),
+    itemPeople: items.map((k) => k.assignee).filter((id): id is string => typeof id === "string"),
+    items: items.length,
+  };
+}
+
+/**
+ * POST { id, checklist? }: a copy of a card, straight after it in its column, called "Copy of <title>". It
+ * has the original's description, due date, labels, priority and answers, and the people on it who still
+ * see the board; its status starts over, and it has no comments and no files. With checklist true it has
+ * the original's checklist, unticked. An answer that must be unique on the board is not copied, as two
+ * cards can't hold it. It is a new card: the column's limit, the board's cap and the fields a card needs to
+ * be added there all apply. It has a code of its own, sent back with its id.
+ */
+export const copyCard = async (ctx: BoardContext): Promise<Response> => {
+  const { request, serviceClient, callerId, payload } = ctx;
+  const loaded = await loadCard(ctx, payload.id, "edit");
+  if (loaded instanceof Response) return loaded;
+  if (payload.checklist !== undefined && typeof payload.checklist !== "boolean") return jsonResponse({ error: "checklist must be true or false." }, request, 400);
+  const withChecklist = payload.checklist === true;
+  const { card, board } = loaded;
+  const cardId = String(card.id);
+  const columnId = String(card.column_id);
+  const custom = copiedAnswers(board.fields, card.custom);
+  const missing = addRefusal(board.fields, board.fieldRules, custom, columnId);
+  if (missing) return jsonResponse({ error: missing }, request, 400);
+  try {
+    const on = await peopleOn(ctx, cardId);
+    const seeing = await boardPeople(serviceClient, board, [...new Set([...on.assignees, ...(withChecklist ? on.itemPeople : [])])]);
+    const title = copyTitle(String(card.title));
+    const { data, error } = await serviceClient.rpc("copy_board_card", {
+      p_card: cardId, p_title: title, p_custom: custom, p_people: [...seeing.keys()], p_checklist: withChecklist, p_actor: callerId, p_max: MAX_BOARD_CARDS,
+    });
+    if (error) return (await cardRefusal(ctx, error, { columnId })) ?? internalError(request, error, "copy card");
+    const column = (await columnNames(ctx, [columnId])).get(columnId);
+    const names = on.assignees.filter((id) => seeing.has(id)).map((id) => seeing.get(id) ?? "Unknown");
+    await writeAudit(serviceClient, cardEntry(ctx, { id: data, title }, board, "card_created",
+      cardCreatedText(column ?? null, withChecklist ? on.items : 0, 0, names, Number(card.number), String(card.code))));
+    return jsonResponse({ id: data, code: await codeOf(ctx, "board_cards", data), message: "Card copied." }, request);
+  } catch (error) {
+    return internalError(request, error, "copy card");
+  }
+};
+
+/**
+ * POST { id, boardId, columnId? }: moves a card to another board of the same team, to the end of columnId
+ * or of that board's first column. The caller must be able to change the cards of both boards. The card
+ * keeps its title, description, due date, status, priority, checklist, comments and files. Its labels are
+ * the old board's and are dropped; an answer is kept where the new board has a field under the same key;
+ * and someone who can't see the new board comes off the card and off its checklist items. It takes the new
+ * board's next number and keeps its code. The new column's limit, the new board's cap and the fields a card needs to enter
+ * that column all apply, and it is all saved together or not at all.
+ */
+export const moveCardToBoard = async (ctx: BoardContext): Promise<Response> => {
+  const { request, serviceClient, callerId, payload } = ctx;
+  const loaded = await loadCard(ctx, payload.id, "edit");
+  if (loaded instanceof Response) return loaded;
+  const target = await loadBoard(ctx, payload.boardId, "edit");
+  if (target instanceof Response) return target;
+  const { card, board } = loaded;
+  if (target.id === board.id) return jsonResponse({ error: "This card is already on that board." }, request, 400);
+  if (target.teamId !== board.teamId) return jsonResponse({ error: "A card can only be moved to a board of the same team." }, request, 400);
+  const named = payload.columnId !== undefined && payload.columnId !== null && payload.columnId !== "";
+  if (named && !isUuid(payload.columnId)) return jsonResponse({ error: "Invalid stage." }, request, 400);
+  try {
+    let columnId = named ? String(payload.columnId).toLowerCase() : "";
+    if (!named) {
+      const { data, error } = await serviceClient.from("board_columns").select("id").eq("board_id", target.id).order("pos").order("id").limit(1);
+      if (error) throw error;
+      if (!data || data.length === 0) return jsonResponse({ error: "That board has no stages." }, request, 400);
+      columnId = String(data[0].id);
+    }
+    const custom = shownAnswers(target.fields, card.custom);
+    const missing = addRefusal(target.fields, target.fieldRules, custom, columnId, true);
+    if (missing) return jsonResponse({ error: missing }, request, 400);
+    const on = await peopleOn(ctx, String(card.id));
+    const seeing = await boardPeople(serviceClient, target, [...new Set([...on.assignees, ...on.itemPeople])]);
+    const { error } = await serviceClient.rpc("move_card_to_board", {
+      p_card: card.id, p_board: target.id, p_column: columnId, p_custom: custom, p_people: [...seeing.keys()], p_actor: callerId, p_max: MAX_BOARD_CARDS,
+      p_unique: uniqueAnswers(target.fields, target.fieldRules, columnId, custom),
+    });
+    if (error) return (await cardRefusal(ctx, error, { board: target, columnId, values: custom })) ?? internalError(request, error, "move card to board");
+    // The line is the new board's, where the card now is; the card's own history has it either way.
+    await writeAudit(serviceClient, cardEntry(ctx, card, target, "card_moved_board", `From "${board.name}" to "${target.name}"`));
+    return jsonResponse({ message: `Card moved to "${target.name}".` }, request);
+  } catch (error) {
+    return internalError(request, error, "move card to board");
+  }
 };
 
 // ---------------------------------------------------------------- checklist
@@ -691,7 +805,7 @@ export const addCheckItem = async (ctx: BoardContext): Promise<Response> => {
 
 /** POST { id, text?, done?, assigneeId?, dueDate? }: only what is sent changes. An assigneeId or dueDate of null clears it. */
 export const updateCheckItem = async (ctx: BoardContext): Promise<Response> => {
-  const { request, serviceClient, payload } = ctx;
+  const { request, serviceClient, callerId, payload } = ctx;
   const loaded = await loadCheckItem(ctx, payload.id);
   if (loaded instanceof Response) return loaded;
   const change: Row = {};
@@ -716,6 +830,8 @@ export const updateCheckItem = async (ctx: BoardContext): Promise<Response> => {
     const unseen = details.assigneeId && details.assigneeId !== before.assigneeId ? await unseenRefusal(ctx, loaded.board, [details.assigneeId]) : null;
     if (unseen) return unseen;
     change.assignee = details.assigneeId;
+    // Who gave it to them, for the news read. The database notes when.
+    if (details.assigneeId !== before.assigneeId) change.assigned_by = details.assigneeId ? callerId : null;
   }
   if (details.dueDate !== undefined) change.due_date = details.dueDate;
   if (Object.keys(change).length === 0) return jsonResponse({ error: "There is nothing to change." }, request, 400);
@@ -862,7 +978,7 @@ export const updateComment = async (ctx: BoardContext): Promise<Response> => {
     .update({ body: parsed.body, ...(sent ? { mentions: sent } : {}), edited_at: new Date().toISOString() }).eq("id", comment.id);
   if (error) return internalError(request, error, "update comment");
   await touchCard(ctx, String(card.id));
-  await writeAudit(serviceClient, cardEntry(ctx, card, board, "card_comment_edited"));
+  await writeAudit(serviceClient, cardEntry(ctx, card, board, "card_comment_edited", commentEditedText(typeof comment.parent_id === "string", mentionsChanged)));
   return jsonResponse({ message: "Comment saved." }, request);
 };
 

@@ -8,13 +8,18 @@ import {
   ARCHIVED_CARD,
   boardLevel,
   columnFullText,
+  copiedAnswers,
+  copyTitle,
   COMMENT_ONLY_BOARD,
   filesText,
   heldIn,
   homeSeen,
   leaveRefusal,
   levelRefusal,
+  MANAGERS_DELETE_CARDS,
   MANAGERS_ONLY,
+  MAX_CARD_NEWS,
+  MAX_COMMENTS,
   mayDeleteComment,
   mayEditComment,
   parseAccessEntries,
@@ -27,9 +32,12 @@ import {
   parseFieldRules,
   parseNewFileIds,
   parseRevision,
+  parseSince,
+  parseToday,
   reaches,
   rulesFromTemplate,
   setColumnStates,
+  shownAnswers,
   STALE_CARD,
   storedFieldRules,
   takenText,
@@ -39,7 +47,7 @@ import {
   VIEW_ONLY_BOARD,
   type BoardCaller,
 } from '../../supabase/functions/_shared/boards.ts'
-import { cardCreatedText } from '../../supabase/functions/_shared/board-audit.ts'
+import { cardCreatedText, commentEditedText } from '../../supabase/functions/_shared/board-audit.ts'
 import type { CategoryField } from '../../supabase/functions/_shared/document-fields.ts'
 
 const id = (n: number) => `${String(n).repeat(8)}-1111-4111-8111-111111111111`
@@ -343,15 +351,88 @@ describe('parseCardSearch', () => {
     expect(parseCardSearch(null)).toEqual({ ok: false, error: 'Type at least 2 characters to search.' })
   })
   it('looks for the words anywhere', () => {
-    expect(parseCardSearch(' year  end ')).toEqual({ ok: true, pattern: '%year end%', number: null })
+    expect(parseCardSearch(' year  end ')).toEqual({ ok: true, pattern: '%year end%', number: null, code: null })
   })
   it('reads a number, with or without #, as a card’s number too', () => {
-    expect(parseCardSearch('142')).toEqual({ ok: true, pattern: '%142%', number: 142 })
-    expect(parseCardSearch('#142')).toEqual({ ok: true, pattern: '%#142%', number: 142 })
-    expect(parseCardSearch('#7')).toEqual({ ok: true, pattern: '%#7%', number: 7 })
-    expect(parseCardSearch('142b')).toEqual({ ok: true, pattern: '%142b%', number: null })
+    expect(parseCardSearch('142')).toEqual({ ok: true, pattern: '%142%', number: 142, code: null })
+    expect(parseCardSearch('#142')).toEqual({ ok: true, pattern: '%#142%', number: 142, code: null })
+    expect(parseCardSearch('#7')).toEqual({ ok: true, pattern: '%#7%', number: 7, code: null })
+    expect(parseCardSearch('142b')).toEqual({ ok: true, pattern: '%142b%', number: null, code: null })
   })
   it('reads % and _ as themselves', () => {
-    expect(parseCardSearch('50%_x\\')).toEqual({ ok: true, pattern: '%50\\%\\_x\\\\%', number: null })
+    expect(parseCardSearch('50%_x\\')).toEqual({ ok: true, pattern: '%50\\%\\_x\\\\%', number: null, code: null })
+  })
+  it('reads an ID, whole or in part and in any case, as a card’s ID too', () => {
+    // With C- typed it is looked for from the start of the ID; without, anywhere in it.
+    expect(parseCardSearch('C-7KQ4M9XA')).toMatchObject({ pattern: '%C-7KQ4M9XA%', code: 'C-7KQ4M9XA%' })
+    expect(parseCardSearch('c-7kq')).toMatchObject({ code: 'C-7KQ%' })
+    expect(parseCardSearch('C-7')).toMatchObject({ code: 'C-7%' })
+    expect(parseCardSearch('7kq4m9xa')).toMatchObject({ code: '%7KQ4M9XA%' })
+    expect(parseCardSearch('kq4m')).toMatchObject({ code: '%KQ4M%' })
+    // Digits an ID can hold are a number and a piece of an ID at once.
+    expect(parseCardSearch('234')).toMatchObject({ number: 234, code: '%234%' })
+  })
+  it('is not an ID with a character no ID has, or more than eight of them', () => {
+    for (const q of ['C-', 'C-7KQ4M9XAB', '7KQ4M9XAB', 'B-7KQ4M9XA', 'C-7K Q4', 'oil', 'k0', 'a1', '#23']) {
+      expect(parseCardSearch(q)).toMatchObject({ ok: true, code: null })
+    }
+  })
+})
+
+describe('the second round', () => {
+  it('caps a card at 150 comments', () => {
+    expect(MAX_COMMENTS).toBe(150)
+  })
+  it('names who a new card was given to, in order, and the card a copy came from', () => {
+    expect(cardCreatedText('To Do', 1, 0, ['Ben Okafor', 'Ann Lee'])).toBe('In "To Do", for Ann Lee and Ben Okafor, 1 checklist item')
+    expect(cardCreatedText('To Do', 0, 0, ['Ann Lee'])).toBe('In "To Do", for Ann Lee')
+    expect(cardCreatedText('To Do', 0, 0, ['Cy', 'Ann', 'Ben'])).toBe('In "To Do", for Ann, Ben and Cy')
+    expect(cardCreatedText('To Do', 2, 0, [], 12)).toBe('Copy of card 12, in "To Do", 2 checklist items')
+    expect(cardCreatedText(null, 0, 0, [], 3)).toBe('Copy of card 3')
+    expect(cardCreatedText('To Do', 0, 0, [], 12, 'C-7KQ4M9XA')).toBe('Copy of card 12 (C-7KQ4M9XA), in "To Do"')
+  })
+  it('says a comment was edited without saying what it says', () => {
+    expect(commentEditedText(false, false)).toBe('Comment edited')
+    expect(commentEditedText(true, false)).toBe('Reply edited')
+    expect(commentEditedText(true, true)).toBe('Reply edited; mentions changed')
+  })
+  it('titles a copy, within the longest a title can be', () => {
+    expect(copyTitle('Year end')).toBe('Copy of Year end')
+    expect(copyTitle('x'.repeat(200))).toBe(`Copy of ${'x'.repeat(192)}`)
+    expect(copyTitle('x'.repeat(200))).toHaveLength(200)
+  })
+  it('gives a copy the answers of the fields the board has, but never one that must be unique', () => {
+    const fields = [text('ref', 'Reference', { unique: true }), text('note', 'Note')]
+    expect(copiedAnswers(fields, { ref: 'A-1', note: 'Call first', gone: 'x' })).toEqual({ note: 'Call first' })
+    expect(copiedAnswers(fields, null)).toEqual({})
+  })
+  it('refuses a copy that would lack a field a new card needs', () => {
+    const fields = [text('ref', 'Reference', { unique: true, required: true })]
+    expect(addRefusal(fields, {}, copiedAnswers(fields, { ref: 'A-1' }), id(8))).toBe('Fill in "Reference" to add this card.')
+  })
+  it('keeps for another board only the answers it has a field for', () => {
+    expect(shownAnswers([text('note', 'Note')], { note: 'Call first', ref: 'A-1' })).toEqual({ note: 'Call first' })
+  })
+  it('says only managers delete a card', () => {
+    expect(MANAGERS_DELETE_CARDS).toBe("Only this board's managers can delete a card. Archive it instead.")
+  })
+  it('reads the time the news is asked from as sent, and nothing else as one', () => {
+    expect(parseSince('2026-12-14T10:00:00.123456Z')).toBe('2026-12-14T10:00:00.123456Z')
+    expect(parseSince('2026-12-14T10:00:00.123456+00:00')).toBe('2026-12-14T10:00:00.123456+00:00')
+    // A plus sign that was not escaped in the query string.
+    expect(parseSince('2026-12-14T10:00:00.123456 02:00')).toBe('2026-12-14T10:00:00.123456+02:00')
+    expect(parseSince(null)).toBeNull()
+    expect(parseSince('')).toBeNull()
+    expect(parseSince('yesterday')).toBeNull()
+    expect(parseSince('2026-12-14')).toBeNull()
+    expect(parseSince('2026-13-45T99:00:00Z')).toBeNull()
+  })
+  it("reads the caller's day, or falls back", () => {
+    expect(parseToday('2026-12-14', '2026-01-01')).toBe('2026-12-14')
+    expect(parseToday(null, '2026-01-01')).toBe('2026-01-01')
+    expect(parseToday('14/12/2026', '2026-01-01')).toBe('2026-01-01')
+  })
+  it('has the news read hold at most 50 of each', () => {
+    expect(MAX_CARD_NEWS).toBe(50)
   })
 })

@@ -13,7 +13,7 @@ import {
 import { quoted, writeAudit } from "../_shared/audit.ts";
 import { audited } from "../_shared/audit-guard.ts";
 import { accessCounts } from "../_shared/board-audit.ts";
-import { accessOf, BOARD_COLUMNS, boardEntry, loadBoard, withLevels, type Board, type BoardContext, type Row } from "./context.ts";
+import { accessOf, BOARD_COLUMNS, boardEntry, codeOf, loadBoard, withLevels, type Board, type BoardContext, type Row } from "./context.ts";
 import { readFaces } from "./cards.ts";
 
 // Boards and how each is set up: its columns, labels, fields, who may see it, and the templates a team keeps.
@@ -50,6 +50,7 @@ const summary = (board: Board) => ({
   id: board.id,
   teamId: board.teamId,
   name: board.name,
+  code: board.code,
   description: board.description,
   clientId: board.clientId,
   engagementId: board.engagementId,
@@ -228,7 +229,7 @@ export const createBoard = async (ctx: BoardContext): Promise<Response> => {
     if (failed) return failed;
     await writeAudit(serviceClient, { ...place, action: "board_created", targetId: id, boardId: id, detail: from });
     if (access.length > 0) await history({ action: "access_set", targetKind: "board", targetId: String(id), teamId, detail: { name: details.name, entries: access, copiedFrom: payload.copyOf }, audited: true });
-    return jsonResponse({ id, message: "Board added." }, request);
+    return jsonResponse({ id, code: await codeOf(ctx, "boards", id), message: "Board added." }, request);
   } catch (error) {
     return internalError(request, error, "create board");
   }
@@ -355,7 +356,7 @@ export const saveBoardColumns = async (ctx: BoardContext): Promise<Response> => 
     const { error } = await serviceClient.rpc("save_board_columns", { p_board: board.id, p_columns: parsed.columns, p_moves: moves, p_actor: callerId });
     // A card was put in a column being removed between the check and the save.
     if (String(error?.message ?? "").includes("column_has_cards")) {
-      return jsonResponse({ error: "A card was added to a column being removed. Read the board again." }, request, 409);
+      return jsonResponse({ error: "A card was added to a stage being removed. Read the board again." }, request, 409);
     }
     if (error) throw error;
     // A removed column leaves the fields' rules. A read leaves it out anyway, so a failure is only logged.
@@ -366,8 +367,8 @@ export const saveBoardColumns = async (ctx: BoardContext): Promise<Response> => 
     }
     const gone = before.filter((c) => parsed.removed.includes(c.id)).map((c) => c.name);
     await writeAudit(serviceClient, boardEntry(ctx, board, "board_columns_saved",
-      `${parsed.columns.length} columns${gone.length ? `. Removed: ${quoted(gone)}` : ""}`));
-    return jsonResponse({ columns: parsed.columns, message: "Columns saved." }, request);
+      `${parsed.columns.length} stages${gone.length ? `. Removed: ${quoted(gone)}` : ""}`));
+    return jsonResponse({ columns: parsed.columns, message: "Stages saved." }, request);
   } catch (error) {
     return internalError(request, error, "save columns");
   }
@@ -462,13 +463,13 @@ export const saveColumnTimes = async (ctx: BoardContext): Promise<Response> => {
   if (!times.ok) return jsonResponse({ error: times.error }, request, 400);
   try {
     const column = (await columnsOf(ctx, board.id)).find((c) => c.id === String(payload.columnId).trim().toLowerCase());
-    if (!column) return jsonResponse({ error: "That column is not one of this board's. Read the board again." }, request, 400);
+    if (!column) return jsonResponse({ error: "That stage is not one of this board's. Read the board again." }, request, 400);
     const { error } = await serviceClient.from("board_columns").update({ min_hours: times.minHours, max_hours: times.maxHours }).eq("id", column.id);
     if (error) throw error;
     const hours = (value: number | null) => (value === null ? "none" : value === 1 ? "1 hour" : `${value} hours`);
     await writeAudit(serviceClient, boardEntry(ctx, board, "board_columns_saved",
       `Time in "${column.name}": minimum ${hours(times.minHours)}, maximum ${hours(times.maxHours)}`));
-    return jsonResponse({ message: "Column saved." }, request);
+    return jsonResponse({ message: "Stage saved." }, request);
   } catch (error) {
     return internalError(request, error, "save column times");
   }

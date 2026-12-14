@@ -14,6 +14,7 @@
     "typecheck": "tsc -b"
   },
   "devDependencies": {
+    "@supabase/supabase-js": "^2.120.0",
     "@types/node": "^24.13.2",
     "oxlint": "^1.71.0",
     "typescript": "~6.0.2",

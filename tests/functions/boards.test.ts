@@ -240,11 +240,11 @@ describe('parseColumns', () => {
     expect(parseColumns(Array.from({ length: 51 }, (_, i) => ({ name: `C${i}` })), [], counter()).ok).toBe(false)
   })
   it('refuses two Done columns', () => {
-    expect(parseColumns([{ name: 'A', done: true }, { name: 'B', done: true }], [], counter())).toEqual({ ok: false, error: 'Only one column can be the Done column.' })
+    expect(parseColumns([{ name: 'A', done: true }, { name: 'B', done: true }], [], counter())).toEqual({ ok: false, error: 'Only one stage can be the Done stage.' })
   })
   it('refuses a missing or repeated name, capitals aside', () => {
     expect(parseColumns([{ name: ' ' }], [], counter()).ok).toBe(false)
-    expect(parseColumns([{ name: 'Doing' }, { name: 'DOING' }], [], counter())).toEqual({ ok: false, error: 'Two columns are named "DOING".' })
+    expect(parseColumns([{ name: 'Doing' }, { name: 'DOING' }], [], counter())).toEqual({ ok: false, error: 'Two stages are named "DOING".' })
   })
   it('refuses a colour that is not one of ours and a limit that is not a whole number from 1', () => {
     expect(parseColumns([{ name: 'A', colour: 'pink' }], [], counter()).ok).toBe(false)
@@ -290,11 +290,11 @@ describe('columnMoves', () => {
   it('refuses a removed column with cards and nowhere to send them', () => {
     expect(columnMoves([{ id: GONE, name: 'Old', cards: 2 }], [KEPT], {})).toEqual({
       ok: false,
-      error: '"Old" has 2 cards. Choose the column they move to before it is removed.',
+      error: '"Old" has 2 cards. Choose the stage they move to before it is removed.',
     })
     expect(columnMoves([{ id: GONE, name: 'Old', cards: 1 }], [KEPT], null)).toEqual({
       ok: false,
-      error: '"Old" has 1 card. Choose the column they move to before it is removed.',
+      error: '"Old" has 1 card. Choose the stage they move to before it is removed.',
     })
   })
   it('sends the cards to a column that stays', () => {
@@ -399,8 +399,8 @@ describe("a field's columns", () => {
     })
     it('refuses an add column the board does not have, and a hidden that is not true or false', () => {
       expect(parseFieldRules({ owner: { add: [id(9)] } }, fields, [A, B]))
-        .toEqual({ ok: false, error: '"Owner" names a column that is not one of this board\'s. Read the board again.' })
-      expect(parseFieldRules({ owner: { add: A } }, fields, [A, B])).toEqual({ ok: false, error: 'The columns of "Owner" must be a list.' })
+        .toEqual({ ok: false, error: '"Owner" names a stage that is not one of this board\'s. Read the board again.' })
+      expect(parseFieldRules({ owner: { add: A } }, fields, [A, B])).toEqual({ ok: false, error: 'The stages of "Owner" must be a list.' })
       expect(parseFieldRules({ owner: { hidden: 'yes' } }, fields, [A, B]))
         .toEqual({ ok: false, error: 'The hidden setting of "Owner" must be true or false.' })
     })
@@ -411,7 +411,7 @@ describe("a field's columns", () => {
     it('refuses a field or a column the board does not have', () => {
       expect(parseFieldRules({ gone: { columns: [A] } }, fields, [A, B])).toEqual({ ok: false, error: "A rule sent is for a field that is not one of this board's." })
       expect(parseFieldRules({ owner: { leave: [id(9)] } }, fields, [A, B]))
-        .toEqual({ ok: false, error: '"Owner" names a column that is not one of this board\'s. Read the board again.' })
+        .toEqual({ ok: false, error: '"Owner" names a stage that is not one of this board\'s. Read the board again.' })
       expect(parseFieldRules({ owner: { columns: ['x'] } }, fields, [A, B]).ok).toBe(false)
     })
     it('refuses what is not rules', () => {
@@ -547,8 +547,8 @@ describe("a field's columns", () => {
     it('refuses what it can’t read', () => {
       expect(setColumnStates(fields, {}, all, A, ['hours'])).toEqual({ ok: false, error: 'fields must be an object of field keys and their settings.' })
       expect(setColumnStates(fields, {}, all, A, undefined)).toEqual({ ok: false, error: 'fields must be an object of field keys and their settings.' })
-      expect(setColumnStates(fields, {}, all, id(9), { hours: 'shown' })).toEqual({ ok: false, error: "That column is not one of this board's. Read the board again." })
-      expect(setColumnStates(fields, {}, all, 7, { hours: 'shown' })).toEqual({ ok: false, error: "That column is not one of this board's. Read the board again." })
+      expect(setColumnStates(fields, {}, all, id(9), { hours: 'shown' })).toEqual({ ok: false, error: "That stage is not one of this board's. Read the board again." })
+      expect(setColumnStates(fields, {}, all, 7, { hours: 'shown' })).toEqual({ ok: false, error: "That stage is not one of this board's. Read the board again." })
       expect(setColumnStates(fields, {}, all, A, { gone: 'shown' })).toEqual({ ok: false, error: "A field sent is not one of this board's." })
       expect(setColumnStates(fields, {}, all, A, { hours: 'required' })).toEqual({ ok: false, error: "A field's setting must be hidden, shown, add or leave." })
       expect(setColumnStates(fields, {}, all, A, { hours: true })).toEqual({ ok: false, error: "A field's setting must be hidden, shown, add or leave." })
