@@ -43,12 +43,16 @@ export interface ToolDefinition {
   annotations?: Record<string, unknown>;
 }
 
+export type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+
 export interface ToolResult {
-  content: { type: "text"; text: string }[];
+  content: ToolContent[];
   isError?: boolean;
 }
 
 export const textResult = (text: string): ToolResult => ({ content: [{ type: "text", text }] });
+/** A picture, as base64, with a line of text before it saying what it is. */
+export const imageResult = (caption: string, data: string, mimeType: string): ToolResult => ({ content: [{ type: "text", text: caption }, { type: "image", data, mimeType }] });
 export const errorResult = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
 
 /** What the function gives `answer`: the words for the model, the tools this caller may use, and how to run one. */
@@ -80,7 +84,7 @@ async function answerOne(message: unknown, server: McpServer): Promise<RpcRespon
       return rpcResult(id, {
         protocolVersion: negotiateVersion(params.protocolVersion),
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: server.name, version: server.version },
+        serverInfo: { name: server.name, title: server.name, version: server.version },
         instructions: server.instructions,
       });
     case "ping":

@@ -3,15 +3,17 @@ import { getCorsHeaders } from "../_shared/cors.ts";
 import { getEnvVars } from "../_shared/env.ts";
 import { isActiveStatus } from "../_shared/aal.ts";
 import { writeAudit } from "../_shared/audit.ts";
-import { assistantSettings } from "../_shared/assistant-store.ts";
-import { ASSISTANTS_OFF, connectionExpired, isAssistantToken, mcpAddresses, withinApprovalWindow } from "../_shared/assistants.ts";
+import { assistantSettings, myAssistants } from "../_shared/assistant-store.ts";
+import { allowedFor, offMessage, serviceOf, type AssistantService } from "../_shared/assistant-services.ts";
+import { connectionExpired, isAssistantToken, mcpAddresses, withinApprovalWindow } from "../_shared/assistants.ts";
 import { answer, requestId, RPC, rpcError, versionHeaderOk } from "../_shared/mcp-protocol.ts";
 import { assistantInstructions, toolsFor } from "../_shared/mcp-tools.ts";
 import type { ServiceClient } from "../_shared/service-client.ts";
 import { runTool, type ToolContext } from "./tools.ts";
 
 // Docket for assistants: the MCP server Claude, Copilot and the like work in Docket through, as the person
-// who connected them, with the tools of the abilities the organisation has ticked. Its tokens come from
+// who connected them, with the tools of the abilities both the organisation (for the app's service) and the
+// person have ticked. Its tokens come from
 // Supabase Auth's OAuth server and are always aal1, so one is taken only when its session is bound to an
 // approval the person made in Docket with MFA (assistant_approvals, made by connection_administration), and
 // for 14 days from that approval. Every other function refuses these
@@ -44,6 +46,8 @@ interface Caller {
   callerId: string;
   clientId: string;
   clientName: string;
+  /** Claude, ChatGPT and so on, from the app's return addresses. */
+  service: AssistantService;
   serviceClient: ServiceClient;
 }
 
@@ -90,7 +94,7 @@ async function assistantCaller(request: Request): Promise<Caller | Response> {
     console.error("bind assistant session:", bindError.message);
     return json(request, { error: "Unable to check this connection. Try again." }, 500);
   }
-  const approval = bound as { approvedAt?: string; sessionCreatedAt?: string; clientName?: string } | null;
+  const approval = bound as { approvedAt?: string; sessionCreatedAt?: string; clientName?: string; redirectUris?: unknown } | null;
   if (!approval?.approvedAt || !withinApprovalWindow(approval.approvedAt, String(approval.sessionCreatedAt))) {
     return challenge(request, "Approve this app in Docket first.");
   }
@@ -110,7 +114,13 @@ async function assistantCaller(request: Request): Promise<Caller | Response> {
     }
     return challenge(request, "This connection has run its 14 days. Connect again.");
   }
-  return { callerId: claims.sub, clientId: claims.client_id, clientName: approval.clientName ?? "", serviceClient };
+  return {
+    callerId: claims.sub,
+    clientId: claims.client_id,
+    clientName: approval.clientName ?? "",
+    service: serviceOf(approval.redirectUris),
+    serviceClient,
+  };
 }
 
 Deno.serve(async (request) => {
@@ -141,10 +151,14 @@ Deno.serve(async (request) => {
     }
 
     // Read at each request, so what is switched on or off holds from the next call.
-    const { assistants, abilities, terms } = await assistantSettings(caller.serviceClient);
-    if (assistants === "off") return json(request, rpcError(requestId(body), -32000, ASSISTANTS_OFF), 403);
+    const [{ assistants, services, terms }, mine] = await Promise.all([
+      assistantSettings(caller.serviceClient),
+      myAssistants(caller.serviceClient, caller.callerId),
+    ]);
+    const { abilities, off } = allowedFor(assistants, services, mine, caller.service);
+    if (off) return json(request, rpcError(requestId(body), -32000, offMessage(off, caller.service)), 403);
 
-    const ctx: ToolContext = { request, ...caller };
+    const ctx: ToolContext = { request, ...caller, abilities };
     const tools = toolsFor(assistants, abilities);
     const answered = await answer(body, {
       name: "Docket",

@@ -120,3 +120,19 @@ describe('emailText', () => {
     expect(emailText(raw)).toBe('Subject: Hi\n\nHello there')
   })
 })
+
+describe('draw.io', () => {
+  const model = '<mxGraphModel><root><mxCell id="0" value="Start &amp; end"/></root></mxGraphModel>'
+
+  it('unpacks a diagram draw.io saved packed, leaving a plain one as it is', async () => {
+    const packed = deflateRawSync(Buffer.from(encodeURIComponent(model))).toString('base64')
+    const file = `<mxfile><diagram id="a" name="Page-1">${packed}</diagram><diagram id="b" name="Page-2">${model}</diagram></mxfile>`
+    const read = await fileText(new TextEncoder().encode(file), 'flow.drawio')
+    expect(read).toEqual({ ok: true, text: `<mxfile><diagram id="a" name="Page-1">${model}</diagram><diagram id="b" name="Page-2">${model}</diagram></mxfile>` })
+  })
+
+  it('keeps a diagram that will not unpack as it was', async () => {
+    const file = '<mxfile><diagram id="a">not packed at all</diagram></mxfile>'
+    expect(await fileText(new TextEncoder().encode(file), 'x.drawio')).toEqual({ ok: true, text: file })
+  })
+})

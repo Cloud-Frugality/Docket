@@ -21,6 +21,8 @@ export interface AuditContext {
   reader: AuditReader;
   /** The request's body; empty for a read. */
   payload: Row;
+  /** The assistant reading for the caller, named on the line a search writes; unset in the app. */
+  via?: string;
 }
 
 /** The caller as the audit log sees them. Throws on a read error. */

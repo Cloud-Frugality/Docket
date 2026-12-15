@@ -46,6 +46,12 @@ describe('abilities', () => {
     expect(!two.ok && two.error).toMatch(/^"x", a value that isn't text are not abilities/)
   })
 
+  it('knows the reads of people and the audit log', () => {
+    expect(ASSISTANT_ABILITIES).toContain('people.see')
+    expect(ASSISTANT_ABILITIES).toContain('audit.read')
+    expect(parseAbilities(['audit.read', 'people.see'])).toEqual({ ok: true, abilities: ['people.see', 'audit.read'] })
+  })
+
   it('has no ability that deletes, approves or changes access or settings', () => {
     expect(ASSISTANT_ABILITIES.join(' ')).not.toMatch(/delete|archive|approve|access|setting|user/)
   })

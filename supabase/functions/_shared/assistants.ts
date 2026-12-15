@@ -14,20 +14,25 @@ export function assistantSetting(value: unknown): AssistantSetting {
 
 /**
  * What assistants may do once on, each ticked on its own. None of them deletes, archives, approves, or changes
- * access, settings or people, whatever is ticked: there are no tools for those.
+ * access, settings or people, whatever is ticked: there are no tools for those. people.see and audit.read only read.
  */
 export const ASSISTANT_ABILITIES = [
   "files.find",
   "files.read",
   "files.upload",
+  "files.details",
   "files.organise",
   "places.see",
   "places.folders",
   "places.records",
+  "places.edit",
   "boards.see",
   "boards.comment",
   "boards.cards",
   "boards.create",
+  "boards.manage",
+  "people.see",
+  "audit.read",
 ] as const;
 export type AssistantAbility = (typeof ASSISTANT_ABILITIES)[number];
 
@@ -40,8 +45,8 @@ export function storedAbilities(raw: unknown): AssistantAbility[] {
 }
 
 /** The abilities as sent to be saved: a list of the keys above. One Docket doesn't know is refused, not dropped. */
-export function parseAbilities(raw: unknown): { ok: true; abilities: AssistantAbility[] } | { ok: false; error: string } {
-  if (!Array.isArray(raw)) return { ok: false, error: "assistantAbilities must be a list." };
+export function parseAbilities(raw: unknown, field = "assistantAbilities"): { ok: true; abilities: AssistantAbility[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw)) return { ok: false, error: `${field} must be a list.` };
   const unknown = raw.filter((ability) => !isAssistantAbility(ability));
   if (unknown.length > 0) {
     const named = unknown.slice(0, 3).map((ability) => (typeof ability === "string" ? `"${ability.slice(0, 40)}"` : "a value that isn't text")).join(", ");
@@ -50,7 +55,6 @@ export function parseAbilities(raw: unknown): { ok: true; abilities: AssistantAb
   return { ok: true, abilities: storedAbilities(raw) };
 }
 
-export const ASSISTANTS_OFF = "Assistants are switched off for your organisation.";
 export const NOT_A_WEB_PAGE = "That app's return address isn't a web page.";
 export const REQUEST_GONE = "This request has run out. Start connecting again from the app.";
 

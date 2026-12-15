@@ -14,7 +14,7 @@ export function endingOf(fileName: string): string {
   return dot < 0 ? "" : fileName.slice(dot + 1).trim().toLowerCase();
 }
 
-const PLAIN = ["txt", "csv", "md", "json", "xml", "drawio"];
+const PLAIN = ["txt", "csv", "md", "json", "xml"];
 
 /** Text in UTF-8, or UTF-16 when it starts with the mark that says so. */
 function decode(bytes: Uint8Array, charset = "utf-8"): string {
@@ -265,12 +265,42 @@ export function emailText(raw: string): string {
   return [...top, "", text.replace(/\r\n/g, "\n").trim()].join("\n").trim();
 }
 
+// ---------------------------------------------------------------- draw.io
+
+/**
+ * A draw.io file's XML with each diagram readable. draw.io often saves a diagram packed: its XML, URL-encoded,
+ * deflated and put in base64. Those are unpacked in place; one that won't unpack is left as it was.
+ */
+export async function drawioText(xml: string): Promise<string> {
+  const parts: string[] = [];
+  let last = 0;
+  for (const match of xml.matchAll(/(<diagram\b[^>]*>)([\s\S]*?)(<\/diagram>)/g)) {
+    const inside = match[2].trim();
+    let unpacked: string | null = null;
+    if (inside && !inside.startsWith("<")) {
+      try {
+        const packed = Uint8Array.from(atob(inside), (ch) => ch.charCodeAt(0));
+        const out = await inflateRaw(packed);
+        if (out) unpacked = decodeURIComponent(decode(out));
+      } catch {
+        unpacked = null;
+      }
+    }
+    const at = match.index ?? 0;
+    parts.push(xml.slice(last, at), match[1], unpacked ?? match[2], match[3]);
+    last = at + match[0].length;
+  }
+  parts.push(xml.slice(last));
+  return parts.join("");
+}
+
 // ---------------------------------------------------------------- the file
 
 /** The words in a file, by the end of its name. A PDF, a picture or an older Office file says it isn't read here. */
 export async function fileText(bytes: Uint8Array, fileName: string): Promise<FileText> {
   const ending = endingOf(fileName);
   if (PLAIN.includes(ending)) return { ok: true, text: decode(bytes) };
+  if (ending === "drawio") return { ok: true, text: await drawioText(decode(bytes)) };
   if (ending === "eml") return { ok: true, text: emailText(decode(bytes)) };
   if (["docx", "xlsx", "pptx", "odt", "ods", "odp"].includes(ending)) return officeText(bytes, ending);
   return no(`A .${ending || "file"} file can't be read as text here.`);

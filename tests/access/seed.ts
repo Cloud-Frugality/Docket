@@ -39,8 +39,9 @@ function peopleSql(): string {
   const users = PERSON_KEYS.map((key) => {
     const [first, last] = person(key).name.split(' ')
     const meta = JSON.stringify({ first_name: first, last_name: last })
-    // No password, so nobody can sign in as one of them.
-    return `(${lit(personId(key))}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', '${key}@access.test', '${meta}'::jsonb, now(), now())`
+    // No password, so nobody can sign in as one of them. Auth can't read a login whose token columns are null:
+    // listing users then fails for everyone, so they are empty, as Auth leaves them.
+    return `(${lit(personId(key))}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', '${key}@access.test', '${meta}'::jsonb, now(), now(), '', '', '', '')`
   })
   const roles = ROLES.filter((name) => name !== 'Administrator')
   const grants = roles.flatMap((name) =>
@@ -57,7 +58,8 @@ function peopleSql(): string {
 
   return `
     -- The profile of each comes from the on_auth_user_created trigger.
-    insert into auth.users (id, instance_id, aud, role, email, raw_user_meta_data, created_at, updated_at) values
+    insert into auth.users (id, instance_id, aud, role, email, raw_user_meta_data, created_at, updated_at,
+      confirmation_token, recovery_token, email_change, email_change_token_new) values
       ${users.join(',\n      ')};
     insert into public.access_roles (id, name) values ${roles.map((name) => `(${lit(roleId(name))}, ${text(`Access test: ${name}`)})`).join(', ')};
     insert into public.access_role_permissions (role_id, entity, read_level, write_level, delete_level) values

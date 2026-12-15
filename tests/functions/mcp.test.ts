@@ -10,16 +10,26 @@ import {
 } from '../../supabase/functions/_shared/mcp-protocol.ts'
 import {
   abilityOf,
+  answersByKey,
   assistantInstructions,
-  capText,
+  auditEntry,
   cardLink,
+  cardsMatching,
   changesSomething,
   fileLink,
+  imageType,
   matchPeople,
+  MAX_AUDIT_DETAIL,
+  MAX_NEW_CARDS,
   MAX_UPLOAD_BYTES,
   parseToolArgs,
+  pickAllByName,
   pickByName,
+  requiredAnswersRefusal,
   requiredFieldsRefusal,
+  stagesAfter,
+  textPart,
+  toBase64,
   TOOL_NAMES,
   toolsFor,
   uploadBytes,
@@ -28,7 +38,7 @@ import { ASSISTANT_ABILITIES, type AssistantAbility } from '../../supabase/funct
 
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e'
 const ID2 = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
-const READING: AssistantAbility[] = ['files.find', 'files.read', 'places.see', 'boards.see']
+const READING: AssistantAbility[] = ['files.find', 'files.read', 'places.see', 'boards.see', 'people.see', 'audit.read']
 const ALL = [...ASSISTANT_ABILITIES]
 
 function server(abilities: AssistantAbility[] = READING) {
@@ -64,7 +74,7 @@ describe('answer', () => {
       result: {
         protocolVersion: '2025-03-26',
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'Docket', version: '1.0.0' },
+        serverInfo: { name: 'Docket', title: 'Docket', version: '1.0.0' },
         instructions: 'Hello.',
       },
     })
@@ -131,17 +141,22 @@ describe('toolsFor', () => {
 
   it('offers the tools of each ability ticked, and only those', () => {
     const names = (abilities: AssistantAbility[]) => toolsFor('on', abilities).map((t) => t.name).sort()
-    expect(names(['files.find'])).toEqual(['get_file', 'search_files'])
+    expect(names(['files.find'])).toEqual(['get_file', 'list_categories', 'search_files'])
     expect(names(['files.read'])).toEqual(['read_file'])
     expect(names(['files.upload'])).toEqual(['upload_file'])
+    expect(names(['files.details'])).toEqual(['update_file_details'])
     expect(names(['files.organise'])).toEqual(['move_file', 'rename_file'])
-    expect(names(['places.see'])).toEqual(['list_clients', 'list_engagements', 'list_folders'])
+    expect(names(['places.see'])).toEqual(['list_clients', 'list_engagement_types', 'list_engagements', 'list_folders', 'list_teams'])
     expect(names(['places.folders'])).toEqual(['create_folder'])
     expect(names(['places.records'])).toEqual(['create_client', 'create_engagement'])
-    expect(names(['boards.see'])).toEqual(['get_card', 'list_boards', 'my_cards', 'search_cards'])
-    expect(names(['boards.comment'])).toEqual(['add_card_comment'])
-    expect(names(['boards.cards'])).toEqual(['create_card', 'update_card'])
+    expect(names(['places.edit'])).toEqual(['update_client', 'update_engagement'])
+    expect(names(['boards.see'])).toEqual(['get_card', 'list_board_people', 'list_boards', 'list_cards', 'my_cards', 'search_cards'])
+    expect(names(['boards.comment'])).toEqual(['add_card_comment', 'resolve_card_comment'])
+    expect(names(['boards.cards'])).toEqual(['add_checklist_item', 'create_card', 'create_cards', 'remove_checklist_item', 'update_card', 'update_checklist_item'])
     expect(names(['boards.create'])).toEqual(['create_board'])
+    expect(names(['boards.manage'])).toEqual(['add_stage', 'create_label', 'update_board', 'update_label', 'update_stage'])
+    expect(names(['people.see'])).toEqual(['list_people'])
+    expect(names(['audit.read'])).toEqual(['get_item_history', 'search_audit_log'])
     expect(names(ALL)).toEqual([...TOOL_NAMES].sort())
   })
 
@@ -162,10 +177,15 @@ describe('toolsFor', () => {
   })
 
   it('marks every new tool as changing something', () => {
-    for (const name of ['upload_file', 'rename_file', 'move_file', 'create_folder', 'create_client', 'create_engagement', 'update_card', 'create_board']) {
+    for (const name of ['upload_file', 'rename_file', 'move_file', 'create_folder', 'create_client', 'create_engagement', 'update_card', 'create_board',
+      'update_file_details', 'update_client', 'update_engagement', 'create_cards', 'add_checklist_item', 'remove_checklist_item', 'resolve_card_comment',
+      'update_board', 'add_stage', 'update_stage', 'create_label', 'update_label']) {
       expect(changesSomething(name)).toBe(true)
     }
-    for (const name of ['search_files', 'get_file', 'read_file', 'list_clients', 'get_card']) expect(changesSomething(name)).toBe(false)
+    for (const name of ['search_files', 'get_file', 'read_file', 'list_clients', 'get_card', 'list_cards', 'list_board_people', 'list_teams', 'list_categories', 'list_engagement_types',
+      'list_people', 'search_audit_log', 'get_item_history']) {
+      expect(changesSomething(name)).toBe(false)
+    }
   })
 
   it('puts choices and lists in the schema', () => {
@@ -195,8 +215,9 @@ describe('parseToolArgs', () => {
     expect(parseToolArgs('nothing', {})).toMatchObject({ ok: false })
   })
 
-  it('needs something to search by, and one place for folders', () => {
-    expect(parseToolArgs('search_files', {})).toMatchObject({ ok: false })
+  it('searches with nothing at all, and needs one place for folders', () => {
+    expect(parseToolArgs('search_files', {})).toEqual({ ok: true, args: {} })
+    expect(parseToolArgs('search_files', { cursor: ' abc ' })).toEqual({ ok: true, args: { cursor: 'abc' } })
     expect(parseToolArgs('search_files', { folderId: ID })).toMatchObject({ ok: true })
     expect(parseToolArgs('list_folders', {})).toMatchObject({ ok: false })
     expect(parseToolArgs('list_folders', { clientId: ID, engagementId: ID })).toMatchObject({ ok: false })
@@ -205,9 +226,22 @@ describe('parseToolArgs', () => {
 })
 
 describe('what a tool gives back', () => {
-  it('cuts a long text and says so', () => {
-    expect(capText('abc', 5)).toEqual({ text: 'abc', cut: false })
-    expect(capText('abcdef', 5)).toEqual({ text: 'abcde', cut: true })
+  it('gives a long text a part at a time, saying where the next starts', () => {
+    expect(textPart('abc', 0, 5)).toEqual({ text: 'abc', total: 3, next: null })
+    expect(textPart('abcdefgh', 0, 5)).toEqual({ text: 'abcde', total: 8, next: 5 })
+    expect(textPart('abcdefgh', 5, 5)).toEqual({ text: 'fgh', total: 8, next: null })
+    expect(textPart('abc', 9, 5)).toEqual({ text: '', total: 3, next: null })
+  })
+
+  it('shows the pictures a client can draw, as base64', () => {
+    expect(imageType('png')).toBe('image/png')
+    expect(imageType('jpg')).toBe('image/jpeg')
+    expect(imageType('webp')).toBe('image/webp')
+    expect(imageType('tif')).toBeNull()
+    expect(imageType('docx')).toBeNull()
+    expect(toBase64(new Uint8Array([104, 105]))).toBe('aGk=')
+    const big = new Uint8Array(100_000).map((_, i) => i % 256)
+    expect(Buffer.from(toBase64(big), 'base64')).toEqual(Buffer.from(big))
   })
 
   it('makes the links the Windows app opens', () => {
@@ -223,10 +257,13 @@ describe('what a tool gives back', () => {
     expect(read).toContain('customers and their matters')
     expect(read).toContain('find files and their details, read a file\'s text')
     expect(read).toContain('Nothing can be changed here.')
+    expect(read).toContain('list people and their teams, read the audit log, where the person may')
     const all = assistantInstructions(terms, ALL)
     expect(all).toContain('upload new files and new versions')
     expect(all).toContain('add boards')
-    expect(all).toContain('Nothing can be deleted, archived or approved here.')
+    expect(all).toContain("change a file's details")
+    expect(all).toContain('set up boards (their name, stages and labels)')
+    expect(all).toContain("can't be deleted, archived or approved here, and who can see what can't be changed.")
     expect(assistantInstructions(terms, [])).toContain('switched nothing on')
   })
 })
@@ -323,5 +360,200 @@ describe('what the new tools work out', () => {
     expect(requiredFieldsRefusal('client', [])).toBeNull()
     expect(requiredFieldsRefusal('client', ['Industry'])).toBe('The client form has required field an assistant can\'t fill in: "Industry". Add the client in Docket instead.')
     expect(requiredFieldsRefusal('engagement', ['A', 'B'])).toMatch(/required fields an assistant can't fill in: "A", "B"/)
+  })
+})
+
+describe('the third round of tools', () => {
+  it('offers the upload details only while file details are ticked too', () => {
+    const upload = (abilities: AssistantAbility[]) => (toolsFor('on', abilities).find((t) => t.name === 'upload_file')!.inputSchema as { properties: Record<string, unknown> }).properties
+    expect(upload(['files.upload'])).not.toHaveProperty('status')
+    expect(upload(['files.upload'])).not.toHaveProperty('fields')
+    expect(upload(['files.upload', 'files.details'])).toHaveProperty('status')
+    expect(upload(['files.upload', 'files.details']).fields).toMatchObject({ type: 'object', additionalProperties: { type: 'string' } })
+    const file = { clientId: ID, name: 'a.txt', category: 'Other', text: 'x', status: 'Draft' }
+    expect(parseToolArgs('upload_file', file, ['files.upload'])).toMatchObject({ ok: false, error: expect.stringMatching(/^status can't be given/) })
+    expect(parseToolArgs('upload_file', file, ['files.upload', 'files.details'])).toMatchObject({ ok: true, args: { status: 'draft' } })
+    expect(parseToolArgs('upload_file', { ...file, effectiveFrom: 'soon' })).toMatchObject({ ok: false })
+    expect(parseToolArgs('upload_file', { fileId: ID, text: 'x', note: 'n' })).toMatchObject({ ok: false, error: expect.stringMatching(/update_file_details/) })
+  })
+
+  it('changes a file\'s details, one thing at least, never to an approval', () => {
+    expect(parseToolArgs('update_file_details', { fileId: ID, status: 'signed', reference: 'none', fields: { 'PO Number': 42 } }))
+      .toEqual({ ok: true, args: { fileId: ID, status: 'signed', reference: 'none', fields: { 'PO Number': '42' } } })
+    expect(parseToolArgs('update_file_details', { fileId: ID })).toEqual({ ok: false, error: 'Give at least one thing to change.' })
+    expect(parseToolArgs('update_file_details', { fileId: ID, fields: {} })).toEqual({ ok: false, error: 'Give at least one thing to change.' })
+    expect(parseToolArgs('update_file_details', { fileId: ID, status: 'approved' })).toMatchObject({ ok: false, error: 'status must be one of: draft, final, signed.' })
+    expect(parseToolArgs('update_file_details', { fileId: ID, effectiveTo: 'none' })).toMatchObject({ ok: true })
+    expect(parseToolArgs('update_file_details', { fileId: ID, effectiveTo: '31/12/2026' })).toMatchObject({ ok: false })
+    expect(parseToolArgs('update_file_details', { fileId: ID, fields: ['a'] })).toMatchObject({ ok: false })
+    expect(parseToolArgs('update_file_details', { fileId: ID, fields: { a: { b: 1 } } })).toMatchObject({ ok: false, error: 'The answer to "a" must be text.' })
+  })
+
+  it('changes clients and engagements, and lists engagements a page at a time', () => {
+    expect(parseToolArgs('update_client', { clientId: ID, fields: { Industry: 'Mining' } })).toMatchObject({ ok: true })
+    expect(parseToolArgs('update_client', { clientId: ID })).toEqual({ ok: false, error: 'Give at least one thing to change.' })
+    expect(parseToolArgs('update_engagement', { engagementId: ID, status: 'Closed' })).toEqual({ ok: true, args: { engagementId: ID, status: 'closed' } })
+    expect(parseToolArgs('update_engagement', { engagementId: ID, status: 'archived' })).toMatchObject({ ok: false })
+    expect(parseToolArgs('list_engagements', {})).toEqual({ ok: true, args: {} })
+    expect(parseToolArgs('list_engagements', { limit: 201 })).toMatchObject({ ok: false })
+    expect(parseToolArgs('list_categories', { clientId: ID, engagementId: ID2 })).toMatchObject({ ok: false })
+    expect(parseToolArgs('list_categories', {})).toEqual({ ok: true, args: {} })
+  })
+
+  it('reads a file from an offset', () => {
+    expect(parseToolArgs('read_file', { fileId: ID, offset: 100000 })).toEqual({ ok: true, args: { fileId: ID, offset: 100000 } })
+    expect(parseToolArgs('read_file', { fileId: ID, offset: -1 })).toMatchObject({ ok: false })
+  })
+
+  it('lists, adds and changes cards with their details', () => {
+    expect(parseToolArgs('list_cards', { boardId: ID, status: 'blocked', dueTo: '2027-01-31', assignee: 'me' })).toMatchObject({ ok: true })
+    expect(parseToolArgs('list_cards', { boardId: ID, dueFrom: 'today' })).toMatchObject({ ok: false })
+    const card = { boardId: ID, title: 'Plan', priority: 'urgent', status: 'in_progress', dueDate: '2027-02-01', assign: ['a@x.com'], labels: ['High'], checklist: ['One', 'Two'] }
+    expect(parseToolArgs('create_card', card)).toMatchObject({ ok: true, args: { checklist: ['One', 'Two'], labels: ['High'] } })
+    expect(parseToolArgs('create_card', { ...card, dueDate: 'soon' })).toMatchObject({ ok: false })
+    expect(parseToolArgs('update_card', { cardId: ID, revision: 1, addLabels: ['A'], removeLabels: ['a'] })).toMatchObject({ ok: false, error: expect.stringMatching(/both added and removed/) })
+    expect(parseToolArgs('update_card', { cardId: ID, revision: 1, removeLabels: ['A'] })).toMatchObject({ ok: true })
+  })
+
+  it('adds many cards at once, checking each, up to the cap', () => {
+    expect(parseToolArgs('create_cards', { boardId: ID, cards: [{ title: 'One' }, { title: 'Two', stage: 'Done', priority: 'low' }] }))
+      .toEqual({ ok: true, args: { boardId: ID, cards: [{ title: 'One' }, { title: 'Two', stage: 'Done', priority: 'low' }] } })
+    expect(parseToolArgs('create_cards', { boardId: ID, cards: [{ title: 'One' }, { stage: 'Done' }] })).toEqual({ ok: false, error: 'cards 2: title is required.' })
+    expect(parseToolArgs('create_cards', { boardId: ID, cards: [{ title: 'One', dueDate: 'x' }] })).toMatchObject({ ok: false, error: expect.stringMatching(/^cards 1: dueDate/) })
+    expect(parseToolArgs('create_cards', { boardId: ID, cards: [{ title: 'One', colour: 'red' }] })).toEqual({ ok: false, error: "cards 1: colour isn't something it takes." })
+    expect(parseToolArgs('create_cards', { boardId: ID, cards: ['One'] })).toMatchObject({ ok: false })
+    expect(parseToolArgs('create_cards', { boardId: ID, cards: Array.from({ length: MAX_NEW_CARDS + 1 }, (_, i) => ({ title: `C${i}` })) })).toMatchObject({ ok: false })
+    expect(parseToolArgs('create_cards', { boardId: ID })).toEqual({ ok: false, error: 'cards is required.' })
+    const schema = toolsFor('on', ['boards.cards']).find((t) => t.name === 'create_cards')!.inputSchema as { properties: { cards: { items: { required: string[] } } } }
+    expect(schema.properties.cards.items.required).toEqual(['title'])
+  })
+
+  it('ticks, assigns and dates checklist items, and replies to and resolves comments', () => {
+    expect(parseToolArgs('add_checklist_item', { cardId: ID, text: 'Call', assign: 'ann@x.com', dueDate: '2027-01-01' })).toMatchObject({ ok: true })
+    expect(parseToolArgs('update_checklist_item', { itemId: ID, done: true })).toEqual({ ok: true, args: { itemId: ID, done: true } })
+    expect(parseToolArgs('update_checklist_item', { itemId: ID, done: 'false' })).toEqual({ ok: true, args: { itemId: ID, done: false } })
+    expect(parseToolArgs('update_checklist_item', { itemId: ID, done: 'yes' })).toEqual({ ok: false, error: 'done must be true or false.' })
+    expect(parseToolArgs('update_checklist_item', { itemId: ID })).toEqual({ ok: false, error: 'Give at least one thing to change.' })
+    expect(parseToolArgs('update_checklist_item', { itemId: ID, assign: 'none', dueDate: 'none' })).toMatchObject({ ok: true })
+    expect(parseToolArgs('remove_checklist_item', { itemId: ID })).toMatchObject({ ok: true })
+    expect(parseToolArgs('add_card_comment', { cardId: ID, text: 'Yes', replyTo: ID2 })).toMatchObject({ ok: true })
+    expect(parseToolArgs('resolve_card_comment', { commentId: ID, resolved: false })).toEqual({ ok: true, args: { commentId: ID, resolved: false } })
+    expect(parseToolArgs('resolve_card_comment', { commentId: ID })).toEqual({ ok: false, error: 'resolved is required.' })
+  })
+
+  it('sets a board up: its name and home, stages and labels', () => {
+    expect(parseToolArgs('update_board', { boardId: ID, unlink: true })).toMatchObject({ ok: true })
+    expect(parseToolArgs('update_board', { boardId: ID, unlink: true, clientId: ID2 })).toMatchObject({ ok: false })
+    expect(parseToolArgs('update_board', { boardId: ID })).toEqual({ ok: false, error: 'Give at least one thing to change.' })
+    expect(parseToolArgs('add_stage', { boardId: ID, name: 'Review', position: 2, limit: 5, limitHolds: true })).toMatchObject({ ok: true })
+    expect(parseToolArgs('add_stage', { boardId: ID, name: 'Review', limit: 0 })).toMatchObject({ ok: false })
+    expect(parseToolArgs('update_stage', { boardId: ID, stage: 'Review', limit: 0 })).toMatchObject({ ok: true })
+    expect(parseToolArgs('update_stage', { boardId: ID, stage: 'Review' })).toEqual({ ok: false, error: 'Give at least one thing to change.' })
+    expect(parseToolArgs('create_label', { boardId: ID, name: 'Tax', colour: 'Purple' })).toEqual({ ok: true, args: { boardId: ID, name: 'Tax', colour: 'purple' } })
+    expect(parseToolArgs('create_label', { boardId: ID, name: 'Tax', colour: 'pink' })).toMatchObject({ ok: false })
+    expect(parseToolArgs('update_label', { boardId: ID, label: 'Tax' })).toEqual({ ok: false, error: 'Give a new name or colour.' })
+  })
+})
+
+describe('what the third round works out', () => {
+  const stages = [
+    { id: 'a', name: 'To Do', done: false, limit: null, limitHolds: false },
+    { id: 'b', name: 'Doing', done: false, limit: 3, limitHolds: true },
+    { id: 'c', name: 'Done', done: true, limit: null, limitHolds: false },
+  ]
+  const names = (list: { name: string }[]) => list.map((s) => s.name)
+
+  it('adds a stage at the end or where asked, taking Done from any other', () => {
+    expect(names(stagesAfter(stages, null, { name: 'Later' }))).toEqual(['To Do', 'Doing', 'Done', 'Later'])
+    const first = stagesAfter(stages, null, { name: 'Inbox', position: 1, limit: 4 })
+    expect(first[0]).toEqual({ name: 'Inbox', done: false, limit: 4, limitHolds: false })
+    expect(names(stagesAfter(stages, null, { name: 'Far', position: 40 }))).toEqual(['To Do', 'Doing', 'Done', 'Far'])
+    const done = stagesAfter(stages, null, { name: 'Shipped', done: true })
+    expect(done.filter((s) => s.done).map((s) => s.name)).toEqual(['Shipped'])
+    expect(stages[2].done).toBe(true)
+  })
+
+  it('changes a stage in place, moving it only when asked, keeping its id', () => {
+    const renamed = stagesAfter(stages, 1, { name: 'In Progress', limit: 0, limitHolds: false })
+    expect(renamed[1]).toEqual({ id: 'b', name: 'In Progress', done: false, limit: null, limitHolds: false })
+    expect(names(stagesAfter(stages, 2, { position: 1 }))).toEqual(['Done', 'To Do', 'Doing'])
+    expect(names(stagesAfter(stages, 0, { position: 3 }))).toEqual(['Doing', 'Done', 'To Do'])
+    const moved = stagesAfter(stages, 0, { done: true })
+    expect(moved.map((s) => s.done)).toEqual([true, false, false])
+    expect(moved.map((s) => s.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('narrows a board\'s cards by every filter given', () => {
+    const cards = [
+      { id: 1, stage: 'To Do', status: 'not_started', priority: 'low', dueDate: '2027-01-05', personIds: ['p1'], labels: ['High'] },
+      { id: 2, stage: 'Done', status: 'completed', priority: 'urgent', dueDate: null, personIds: ['p2'], labels: [] },
+      { id: 3, stage: 'to do', status: 'blocked', priority: 'urgent', dueDate: '2027-02-01', personIds: ['p1', 'p2'], labels: ['high', 'Tax'] },
+    ]
+    const ids = (by: Parameters<typeof cardsMatching>[1]) => cardsMatching(cards, by).map((c) => c.id)
+    expect(ids({})).toEqual([1, 2, 3])
+    expect(ids({ stage: 'TO DO' })).toEqual([1, 3])
+    expect(ids({ personId: 'p2' })).toEqual([2, 3])
+    expect(ids({ label: 'High' })).toEqual([1, 3])
+    expect(ids({ priority: 'urgent', status: 'blocked' })).toEqual([3])
+    expect(ids({ dueFrom: '2027-01-10' })).toEqual([3])
+    expect(ids({ dueTo: '2027-01-31' })).toEqual([1])
+  })
+
+  it('takes answers by a field\'s name or key, naming the fields when one is not there', () => {
+    const fields = [{ key: 'industry', label: 'Industry' }, { key: 'f_po', label: 'PO Number' }]
+    expect(answersByKey(fields, { INDUSTRY: 'Mining', 'po number': '7' }, 'client form')).toEqual({ ok: true, answers: { industry: 'Mining', f_po: '7' } })
+    expect(answersByKey(fields, { f_po: '' }, 'client form')).toEqual({ ok: true, answers: { f_po: '' } })
+    expect(answersByKey(fields, { Colour: 'Red' }, 'client form')).toEqual({ ok: false, error: '"Colour" is not a field of the client form. Its fields: "Industry", "PO Number".' })
+    expect(answersByKey([], { Colour: 'Red' }, '"Other" category\'s form')).toMatchObject({ ok: false, error: expect.stringMatching(/has none/) })
+  })
+
+  it('picks several by name, once each', () => {
+    const labels = [{ id: '1', name: 'High' }, { id: '2', name: 'Low' }]
+    expect(pickAllByName(labels, ['low', 'HIGH', 'Low'], 'label')).toEqual({ ok: true, items: [labels[1], labels[0]] })
+    expect(pickAllByName(labels, ['Mid'], 'label')).toMatchObject({ ok: false, error: expect.stringMatching(/Choose from: "High", "Low"/) })
+  })
+
+  it('names the required fields a change leaves without an answer', () => {
+    expect(requiredAnswersRefusal('client', [])).toBeNull()
+    expect(requiredAnswersRefusal('engagement', ['Reference', 'Partner'])).toBe('The engagement form needs an answer to every required field: "Reference", "Partner". Give the missing ones in fields.')
+  })
+})
+
+describe('people and the audit log', () => {
+  it('lists people by team and words, a page at a time', () => {
+    expect(parseToolArgs('list_people', {})).toEqual({ ok: true, args: {} })
+    expect(parseToolArgs('list_people', { teamId: ID, words: ' ann ', limit: 10, offset: 20 })).toEqual({ ok: true, args: { teamId: ID, words: 'ann', limit: 10, offset: 20 } })
+    expect(parseToolArgs('list_people', { limit: 201 })).toMatchObject({ ok: false })
+  })
+
+  it('searches the audit log in one scope, with days in order', () => {
+    expect(parseToolArgs('search_audit_log', {})).toEqual({ ok: true, args: {} })
+    expect(parseToolArgs('search_audit_log', { teamId: ID, from: '2026-12-01', to: '2026-12-15', actions: ['card_moved'], kinds: ['card'], who: 'ann@x.com', words: 'tax' }))
+      .toMatchObject({ ok: true, args: { teamId: ID, actions: ['card_moved'] } })
+    expect(parseToolArgs('search_audit_log', { teamId: ID, engagementId: ID2 })).toEqual({ ok: false, error: 'Give teamId or engagementId, not both.' })
+    expect(parseToolArgs('search_audit_log', { from: '1 Dec' })).toEqual({ ok: false, error: 'from and to must be dates as YYYY-MM-DD.' })
+    expect(parseToolArgs('search_audit_log', { from: '2026-12-15', to: '2026-12-01' })).toEqual({ ok: false, error: 'from must not be after to.' })
+    expect(parseToolArgs('search_audit_log', { limit: 101 })).toMatchObject({ ok: false })
+  })
+
+  it("reads one item's history by its kind", () => {
+    expect(parseToolArgs('get_item_history', { kind: 'Engagement', id: ID })).toEqual({ ok: true, args: { kind: 'engagement', id: ID } })
+    expect(parseToolArgs('get_item_history', { kind: 'folder', id: ID })).toMatchObject({ ok: false, error: 'kind must be one of: file, card, client, engagement.' })
+    expect(parseToolArgs('get_item_history', { kind: 'file' })).toEqual({ ok: false, error: 'id is required.' })
+    expect(parseToolArgs('get_item_history', { kind: 'file', id: ID, offset: 501 })).toMatchObject({ ok: false })
+  })
+
+  it('gives an audit line as a person reads it', () => {
+    const line = {
+      atUtc: '2026-12-15T10:03:04.5+00:00', actorId: ID, actorName: 'Ann Lee', action: 'card_moved', targetKind: 'card', targetName: 'Plan',
+      teamName: 'Tax', clientName: null, engagementName: null, boardName: 'Launch', detail: ' From "To Do" to "Done". ',
+    }
+    expect(auditEntry(line)).toEqual({
+      at: '2026-12-15T10:03:04.500Z', who: 'Ann Lee', action: 'Card moved', what: 'Card "Plan" in team "Tax", board "Launch"', details: 'From "To Do" to "Done".',
+    })
+    expect(auditEntry({ ...line, actorId: null, actorName: null, targetName: '', teamName: null, boardName: null, detail: null }))
+      .toMatchObject({ who: 'Docket (automatic)', what: 'Card', details: '' })
+    expect(auditEntry({ ...line, actorName: null }).who).toBe('Unknown')
+    expect(auditEntry({ ...line, detail: 'x'.repeat(MAX_AUDIT_DETAIL + 5) }).details).toHaveLength(MAX_AUDIT_DETAIL + 3)
   })
 })

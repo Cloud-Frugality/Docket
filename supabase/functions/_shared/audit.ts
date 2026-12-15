@@ -44,11 +44,13 @@ export const AUDIT_ONLY_ACTIONS = [
   "auditors_set",
   "project_owners_set",
   // An assistant (Claude, Copilot and the like) connected or taken off, what it searched for, and each change
-  // it made for the person (beside the change's own line, on the thing it changed).
+  // it made for the person (beside the change's own line, on the thing it changed). A person's own say in what
+  // assistants may do for them is assistant_settings_saved.
   "assistant_connected",
   "assistant_disconnected",
   "assistant_searched",
   "assistant_changed",
+  "assistant_settings_saved",
 ] as const;
 export type AuditOnlyAction = (typeof AUDIT_ONLY_ACTIONS)[number];
 

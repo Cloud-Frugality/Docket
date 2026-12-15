@@ -45,6 +45,21 @@ export function scopeRefusal(scope: AuditScope, reader: AuditReader, engagementT
   return allowed ? null : PROJECT_LOG_REFUSAL;
 }
 
+/** What one item's own history can be read for. */
+export const HISTORY_KINDS = ["file", "card", "client", "engagement"] as const;
+export const CLIENT_HISTORY_REFUSAL = "Only the client's team admins or an auditor can read this client's history.";
+
+/**
+ * Why the caller may not read a client's or an engagement's own history, or null. It is part of that team's or
+ * that engagement's log, so it goes by the same rule (`teamId` is the record's team, null when it has gone).
+ * A file's or a card's goes by whether the caller can see it, which the function checks.
+ */
+export function recordHistoryRefusal(kind: "client" | "engagement", id: string, reader: AuditReader, teamId: string | null): string | null {
+  if (kind === "engagement") return scopeRefusal({ kind: "project", id }, reader, teamId);
+  if (reader.auditor) return null;
+  return teamId !== null && reader.adminTeamIds.includes(teamId) ? null : CLIENT_HISTORY_REFUSAL;
+}
+
 // ---------------------------------------------------------------- what a search asks for
 
 export interface AuditFilters {

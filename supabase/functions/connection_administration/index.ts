@@ -4,18 +4,22 @@ import { getEnvVars } from "../_shared/env.ts";
 import { RATE_LIMIT_RESPONSE, takeRateLimitToken } from "../_shared/rate-limit.ts";
 import { isUuid } from "../_shared/validation.ts";
 import { audited } from "../_shared/audit-guard.ts";
-import { assistantSettings } from "../_shared/assistant-store.ts";
+import { assistantSettings, myAssistants } from "../_shared/assistant-store.ts";
 import {
-  ASSISTANTS_OFF, firstRedirectUri, isAuthorizationId, isWebAddress, mcpAddresses, NOT_A_WEB_PAGE, redirectHost, REQUEST_GONE,
-  type AssistantAbility, type AssistantSetting,
+  firstRedirectUri, isAuthorizationId, isWebAddress, mcpAddresses, NOT_A_WEB_PAGE, parseAbilities, redirectHost, REQUEST_GONE,
+  type AssistantSetting,
 } from "../_shared/assistants.ts";
+import {
+  allowedFor, allowedOverall, nothingAllowedMessage, offMessage, SERVICE_NAMES, serviceOf,
+  type AssistantService, type MyAssistants, type ServiceAbilities,
+} from "../_shared/assistant-services.ts";
 import type { ServiceClient } from "../_shared/service-client.ts";
 
 // Docket for assistants: the person's own connections. Supabase Auth's OAuth server sends a sign-in request to
 // the oauth_consent function, which hands it to the Windows app; the app reads it here and the person approves
 // or denies it here. Approving writes the ledger row (assistant_approvals) that mcp needs before it takes the
-// app's tokens, and this function, unlike Auth, needs MFA. Everyone manages their own connections only; the
-// organisation's setting decides whether any may be made.
+// app's tokens, and this function, unlike Auth, needs MFA. Everyone manages their own connections and their own
+// say in what assistants may do for them (save_mine); the organisation's settings decide what any may do.
 
 type Row = Record<string, unknown>;
 
@@ -23,9 +27,11 @@ interface Ctx {
   request: Request;
   serviceClient: ServiceClient;
   callerId: string;
-  /** The organisation's switch, and what assistants may do when it is on. */
+  /** The organisation's switch, and what each service it has switched on may do. */
   assistants: AssistantSetting;
-  abilities: AssistantAbility[];
+  services: ServiceAbilities;
+  /** The caller's own switch and list. */
+  mine: MyAssistants;
   params: URLSearchParams;
   payload: Row;
 }
@@ -53,6 +59,8 @@ interface SignInRequest {
   clientId: string;
   name: string;
   redirectUri: string;
+  /** Claude, ChatGPT and so on, from all of the app's return addresses. */
+  service: AssistantService;
   /** Approved before: Auth only gave where to send the browser. */
   alreadyConnected: boolean;
   redirectUrl: string | null;
@@ -80,6 +88,7 @@ async function signInRequest(ctx: Ctx, authorizationId: unknown): Promise<SignIn
     clientId: String(client.id ?? kept.clientId ?? ""),
     name: String(client.name ?? kept.clientName ?? ""),
     redirectUri: String(given.body.redirect_uri ?? kept.redirectUri ?? ""),
+    service: serviceOf(kept.clientRedirectUris ?? kept.redirectUri),
     alreadyConnected,
     redirectUrl: alreadyConnected ? String(given.body.redirect_url) : null,
   };
@@ -88,9 +97,12 @@ async function signInRequest(ctx: Ctx, authorizationId: unknown): Promise<SignIn
   return found;
 }
 
-/** GET ?action=list: the apps the caller has connected, the organisation's setting and the address of Docket's MCP server. */
+/**
+ * GET ?action=list: the apps the caller has connected, the organisation's settings, the caller's own, what they
+ * allow across the services switched on, and the address of Docket's MCP server.
+ */
 async function readList(ctx: Ctx): Promise<Response> {
-  const { request, serviceClient, callerId, assistants, abilities } = ctx;
+  const { request, serviceClient, callerId, assistants, services, mine } = ctx;
   const { data, error } = await serviceClient.rpc("assistant_connections", { p_user: callerId });
   if (error) return internalError(request, error, "connections");
   const apps = ((data ?? []) as Row[]).map((app) => ({
@@ -100,23 +112,37 @@ async function readList(ctx: Ctx): Promise<Response> {
     connectedAt: app.connectedAt ?? null,
     // When the app last fetched a fresh token or first signed in, whichever is later.
     lastUsedAt: app.lastUsedAt ?? null,
+    service: serviceOf(app.redirectUris),
   }));
-  return jsonResponse({ assistants, abilities, mcpUrl: "error" in env ? "" : mcpAddresses(env.supabaseUrl).resource, apps }, request);
+  return jsonResponse({
+    assistants,
+    mcpUrl: "error" in env ? "" : mcpAddresses(env.supabaseUrl).resource,
+    services,
+    mine,
+    apps,
+    abilities: allowedOverall(assistants, services, mine),
+  }, request);
 }
 
 /** GET ?action=authorization&authorizationId=: one sign-in request, for the person to approve or deny. */
 async function readAuthorization(ctx: Ctx): Promise<Response> {
-  const { request, assistants, abilities, params } = ctx;
-  if (assistants === "off") return jsonResponse({ error: ASSISTANTS_OFF }, request, 403);
+  const { request, assistants, services, mine, params } = ctx;
+  if (assistants === "off") return jsonResponse({ error: offMessage("organisation", "other") }, request, 403);
   const found = await signInRequest(ctx, params.get("authorizationId"));
   if (found instanceof Response) return found;
+  const allowed = allowedFor(assistants, services, mine, found.service);
   return jsonResponse({
     clientId: found.clientId,
     name: found.name,
     redirectHost: redirectHost(found.redirectUri),
     redirectUri: found.redirectUri,
     assistants,
-    abilities,
+    service: found.service,
+    serviceName: SERVICE_NAMES[found.service],
+    serviceAllowed: services[found.service] !== undefined,
+    mineOn: mine.on,
+    // What this app could do for the person: the organisation's list for its service and their own.
+    abilities: allowed.abilities,
     alreadyConnected: found.alreadyConnected,
   }, request);
 }
@@ -128,10 +154,14 @@ const COULD_NOT_FINISH = "The app could not be connected. Start connecting again
  * so the session the app signs in to next is taken by mcp. Answers where to send the browser.
  */
 async function approve(ctx: Ctx): Promise<Response> {
-  const { request, serviceClient, callerId, assistants, payload } = ctx;
-  if (assistants === "off") return jsonResponse({ error: ASSISTANTS_OFF }, request, 403);
+  const { request, serviceClient, callerId, assistants, services, mine, payload } = ctx;
+  if (assistants === "off") return jsonResponse({ error: offMessage("organisation", "other") }, request, 403);
   const found = await signInRequest(ctx, payload.authorizationId);
   if (found instanceof Response) return found;
+  // Nothing is connected that could do nothing: the service and the person must both be on, with something in common.
+  const allowed = allowedFor(assistants, services, mine, found.service);
+  if (allowed.off) return jsonResponse({ error: offMessage(allowed.off, found.service) }, request, 400);
+  if (allowed.abilities.length === 0) return jsonResponse({ error: nothingAllowedMessage(found.service) }, request, 400);
   let redirectUrl = found.redirectUrl;
   const failed = await audited(serviceClient, request, {
     actor: callerId,
@@ -139,7 +169,7 @@ async function approve(ctx: Ctx): Promise<Response> {
     kind: "assistant",
     targetId: found.clientId,
     targetName: found.name,
-    detail: `Returns to ${redirectHost(found.redirectUri)}.`,
+    detail: `${SERVICE_NAMES[found.service]}. Returns to ${redirectHost(found.redirectUri)}.`,
   }, async () => {
     if (!found.alreadyConnected) {
       const given = await auth(ctx, "POST", `/oauth/authorizations/${encodeURIComponent(found.authorizationId)}/consent`, { action: "approve" });
@@ -192,6 +222,33 @@ async function disconnect(ctx: Ctx): Promise<Response> {
   return failed ?? jsonResponse({ ok: true }, request);
 }
 
+/**
+ * POST { on, abilities }: the caller's own say in what assistants may do for them. The list need not be within
+ * the organisation's: the two are both applied when an app asks.
+ */
+async function saveMine(ctx: Ctx): Promise<Response> {
+  const { request, serviceClient, callerId, mine, payload } = ctx;
+  const on = payload.on;
+  if (typeof on !== "boolean") return jsonResponse({ error: "on must be true or false." }, request, 400);
+  const parsed = parseAbilities(payload.abilities, "abilities");
+  if (!parsed.ok) return jsonResponse({ error: parsed.error }, request, 400);
+  const describe = (on: boolean, abilities: readonly string[]) => `${on ? "On" : "Off"}; ${abilities.length ? abilities.join(", ") : "nothing ticked"}`;
+  const failed = await audited(serviceClient, request, {
+    actor: callerId,
+    action: "assistant_settings_saved",
+    kind: "assistant",
+    targetId: callerId,
+    detail: `From ${describe(mine.on, mine.abilities)}. To ${describe(on, parsed.abilities)}.`.slice(0, 500),
+  }, async () => {
+    const { error } = await serviceClient.from("assistant_preferences").upsert(
+      { user_id: callerId, enabled: on, abilities: parsed.abilities, updated_at: new Date().toISOString() },
+      { onConflict: "user_id" },
+    );
+    return error ? internalError(request, error, "assistant preferences") : null;
+  });
+  return failed ?? jsonResponse({ on, abilities: parsed.abilities }, request);
+}
+
 const READS: Record<string, (ctx: Ctx) => Promise<Response>> = {
   list: readList,
   authorization: readAuthorization,
@@ -202,14 +259,15 @@ const MUTATIONS: Record<string, (ctx: Ctx) => Promise<Response>> = {
   approve,
   deny,
   disconnect,
+  save_mine: saveMine,
 };
 
 Deno.serve((request) =>
   withAuthorizedCaller(request, async ({ request, serviceClient, callerId }) => {
-    let setting: { assistants: AssistantSetting; abilities: AssistantAbility[] };
+    let setting: { assistants: AssistantSetting; services: ServiceAbilities; mine: MyAssistants };
     try {
-      const { assistants, abilities } = await assistantSettings(serviceClient);
-      setting = { assistants, abilities };
+      const [{ assistants, services }, mine] = await Promise.all([assistantSettings(serviceClient), myAssistants(serviceClient, callerId)]);
+      setting = { assistants, services, mine };
     } catch (error) {
       return internalError(request, error, "organisation");
     }

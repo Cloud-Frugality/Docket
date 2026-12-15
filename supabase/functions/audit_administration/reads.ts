@@ -5,7 +5,7 @@ import { callerLevel, LEVEL_OWN } from "../_shared/permissions.ts";
 import { clientsFor, engagementsFor, registerFor } from "../_shared/document-access-load.ts";
 import { boardLevel, BOARDS_OFF, homeSeen, type AccessEntry, type AccessKind } from "../_shared/boards.ts";
 import { writeAudit } from "../_shared/audit.ts";
-import { cursorOf, MAX_AUDIT_PEOPLE, MAX_ITEM_ENTRIES, parseCursor, parseLimit, searchText } from "../_shared/audit-rules.ts";
+import { cursorOf, HISTORY_KINDS, MAX_AUDIT_PEOPLE, MAX_ITEM_ENTRIES, parseCursor, parseLimit, recordHistoryRefusal, searchText } from "../_shared/audit-rules.ts";
 import { checkedSearch, readRows, toLines, type AuditContext, type Row } from "./context.ts";
 
 // The audit log's reads.
@@ -68,7 +68,8 @@ export async function readLog(ctx: AuditContext, params: URLSearchParams): Promi
         targetName: search.scope.label,
         teamId: search.scope.teamId,
         engagementId: search.scope.engagementId,
-        detail: searchText(search.scope.label, search.filters),
+        // An assistant reading for the person is named, as its changes are.
+        detail: searchText(search.scope.label, search.filters) + (ctx.via ? `. By the assistant "${ctx.via}"` : ""),
       });
     }
     return jsonResponse({ entries, nextCursor: rows.length > limit ? cursorOf(page[page.length - 1]) : null }, request);
@@ -137,19 +138,25 @@ async function seenCard(ctx: AuditContext, id: string): Promise<boolean | Respon
 }
 
 /**
- * GET ?action=item&kind=file|card&id=: everything the log holds about one file (by its family id or a
- * version's id) or one card, newest first, for whoever can see it. Reading it is not itself logged.
+ * GET ?action=item&kind=file|card|client|engagement&id=: everything the log holds about one file (by its family
+ * id or a version's id), card, client or engagement, newest first. A file's or card's is for whoever can see it;
+ * a client's or engagement's for whoever may read its team's or engagement's log. Reading it is not itself logged.
  */
 export async function readItem(ctx: AuditContext, params: URLSearchParams): Promise<Response> {
   const { request, serviceClient } = ctx;
   const kind = params.get("kind");
   const id = (params.get("id") ?? "").trim().toLowerCase();
-  if (kind !== "file" && kind !== "card") return jsonResponse({ error: "kind must be file or card." }, request, 400);
-  if (!isUuid(id)) return jsonResponse({ error: kind === "file" ? "Invalid document." : "Invalid card." }, request, 400);
+  if (!(HISTORY_KINDS as readonly unknown[]).includes(kind)) return jsonResponse({ error: "kind must be file, card, client or engagement." }, request, 400);
+  if (!isUuid(id)) return jsonResponse({ error: `Invalid ${kind === "file" ? "document" : kind}.` }, request, 400);
   try {
     let targetId: string | null = id;
     if (kind === "file") targetId = await seenFile(ctx, id);
-    else {
+    else if (kind === "client" || kind === "engagement") {
+      const { data, error } = await serviceClient.from(kind === "client" ? "clients" : "engagements").select("team_id").eq("id", id).maybeSingle();
+      if (error) throw error;
+      const refusal = recordHistoryRefusal(kind, id, ctx.reader, typeof data?.team_id === "string" ? data.team_id : null);
+      if (refusal) return jsonResponse({ error: refusal }, request, 403);
+    } else {
       const seen = await seenCard(ctx, id);
       if (seen instanceof Response) return seen;
       if (!seen) targetId = null;

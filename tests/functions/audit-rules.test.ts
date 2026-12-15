@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AUDITORS_ONLY,
+  CLIENT_HISTORY_REFUSAL,
   csvCell,
   csvOf,
   csvWhen,
@@ -12,6 +13,7 @@ import {
   parseScope,
   plainName,
   PROJECT_LOG_REFUSAL,
+  recordHistoryRefusal,
   scopeRefusal,
   searchText,
   TEAM_LOG_REFUSAL,
@@ -78,6 +80,29 @@ describe('scopeRefusal', () => {
 
   it('gives an engagement that has gone to its auditors alone', () => {
     expect(scopeRefusal(project, teamAdmin, null)).toBe(PROJECT_LOG_REFUSAL)
+  })
+})
+
+describe('recordHistoryRefusal', () => {
+  it("gives a client's history to its team's admins and auditors", () => {
+    expect(recordHistoryRefusal('client', id(5), teamAdmin, TEAM)).toBeNull()
+    expect(recordHistoryRefusal('client', id(5), auditor, OTHER_TEAM)).toBeNull()
+    expect(recordHistoryRefusal('client', id(5), teamAdmin, OTHER_TEAM)).toBe(CLIENT_HISTORY_REFUSAL)
+    expect(recordHistoryRefusal('client', id(5), owner, TEAM)).toBe(CLIENT_HISTORY_REFUSAL)
+    expect(recordHistoryRefusal('client', id(5), nobody, TEAM)).toBe(CLIENT_HISTORY_REFUSAL)
+  })
+
+  it("gives a client that has gone to auditors alone", () => {
+    expect(recordHistoryRefusal('client', id(5), teamAdmin, null)).toBe(CLIENT_HISTORY_REFUSAL)
+    expect(recordHistoryRefusal('client', id(5), auditor, null)).toBeNull()
+  })
+
+  it("gives an engagement's history to whoever reads its log", () => {
+    expect(recordHistoryRefusal('engagement', PROJECT, owner, OTHER_TEAM)).toBeNull()
+    expect(recordHistoryRefusal('engagement', PROJECT, teamAdmin, TEAM)).toBeNull()
+    expect(recordHistoryRefusal('engagement', PROJECT, auditor, null)).toBeNull()
+    expect(recordHistoryRefusal('engagement', OTHER_PROJECT, owner, OTHER_TEAM)).toBe(PROJECT_LOG_REFUSAL)
+    expect(recordHistoryRefusal('engagement', PROJECT, nobody, TEAM)).toBe(PROJECT_LOG_REFUSAL)
   })
 })
 

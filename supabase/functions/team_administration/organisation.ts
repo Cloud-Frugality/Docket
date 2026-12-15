@@ -7,7 +7,8 @@ import { parseBinDays, parseOpenedMonths } from "../_shared/document-rules.ts";
 import { parseUploadRules, uploadMimeTypes } from "../_shared/upload-rules.ts";
 import { parseChecksOff, UPLOAD_CHECKS } from "../_shared/file-inspection.ts";
 import { changedKeys } from "../_shared/admin-events.ts";
-import { ASSISTANT_SETTINGS, assistantSetting, parseAbilities, storedAbilities, type AssistantSetting } from "../_shared/assistants.ts";
+import { ASSISTANT_SETTINGS, assistantSetting, type AssistantSetting } from "../_shared/assistants.ts";
+import { parseServices, storedServices } from "../_shared/assistant-services.ts";
 import { GLOBAL_ONLY, type TeamContext, theOrganisation } from "./context.ts";
 
 // The organisation: its settings and its upload checks.
@@ -63,13 +64,14 @@ export const updateOrganisation = async (ctx: TeamContext): Promise<Response> =>
     : org.folders_deleted_with_files === true;
   // Off: every board read and change is refused. The boards stay as they are.
   const boardsEnabled = typeof payload.boardsEnabled === "boolean" ? payload.boardsEnabled : org.boards_enabled !== false;
-  // Whether assistants such as Claude may act for people, and what they may do: each kept unless sent.
+  // Whether assistants such as Claude may act for people, and what each service may do: each kept unless sent.
+  // An older app's assistantAbilities is ignored: what is allowed is now per service.
   if (payload.assistants !== undefined && !(ASSISTANT_SETTINGS as readonly unknown[]).includes(payload.assistants)) {
     return jsonResponse({ error: "assistants must be off or on." }, request, 400);
   }
   const assistants = payload.assistants === undefined ? assistantSetting(org.assistants) : payload.assistants as AssistantSetting;
-  const abilities = payload.assistantAbilities === undefined ? { ok: true as const, abilities: storedAbilities(org.assistant_abilities) } : parseAbilities(payload.assistantAbilities);
-  if (!abilities.ok) return jsonResponse({ error: abilities.error }, request, 400);
+  const services = payload.assistantServices === undefined ? { ok: true as const, services: storedServices(org.assistant_services) } : parseServices(payload.assistantServices);
+  if (!services.ok) return jsonResponse({ error: services.error }, request, 400);
   // Kept unless sent; null switches the automatic delete off.
   const binDays = payload.binRetentionDays === undefined
     ? { ok: true as const, days: typeof org.bin_retention_days === "number" ? org.bin_retention_days : null }
@@ -114,7 +116,7 @@ export const updateOrganisation = async (ctx: TeamContext): Promise<Response> =>
     folders_deleted_with_files: foldersDeletedWithFiles,
     boards_enabled: boardsEnabled,
     assistants,
-    assistant_abilities: abilities.abilities,
+    assistant_services: services.services,
     bin_retention_days: binDays.days,
     opened_events_keep_months: openedMonths.months,
   };

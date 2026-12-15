@@ -9,6 +9,7 @@ import { parseChecksOff } from "../_shared/file-inspection.ts";
 import { parseListColumns, storedListColumns } from "../_shared/list-columns.ts";
 import { changedKeys } from "../_shared/admin-events.ts";
 import { assistantSetting, storedAbilities } from "../_shared/assistants.ts";
+import { storedServices } from "../_shared/assistant-services.ts";
 import { canManageMembers, cleanTeamDetails, joiningIds, newTeamChoices, normalizeTeamSettings, normalizeMembers, normalizeTeamIds, personTeamsError, selfLockoutError, type TeamRole } from "../_shared/team-rules.ts";
 import { GLOBAL_ONLY, roleInTeam, type TeamContext, teamExists, theOrganisation } from "./context.ts";
 
@@ -112,9 +113,11 @@ return jsonResponse({
     foldersDeletedWithFiles: org.folders_deleted_with_files === true,
     // Off: no board is read or changed, and none is deleted.
     boardsEnabled: org.boards_enabled !== false,
-    // Whether assistants such as Claude may act for people (off or on), and what they may do.
+    // Whether assistants such as Claude may act for people (off or on), and what each service switched on may do.
     assistants: assistantSetting(org.assistants),
-    assistantAbilities: storedAbilities(org.assistant_abilities),
+    assistantServices: storedServices(org.assistant_services),
+    // For an older app: what any service may do.
+    assistantAbilities: storedAbilities(Object.values(storedServices(org.assistant_services)).flat()),
     binRetentionDays: typeof org.bin_retention_days === "number" ? org.bin_retention_days : null,
     openedEventsKeepMonths: typeof org.opened_events_keep_months === "number" ? org.opened_events_keep_months : null,
     // The kinds of file that may be uploaded, and how big one may be.
