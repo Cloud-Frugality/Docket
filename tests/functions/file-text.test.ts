@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest'
+import { deflateRawSync } from 'node:zlib'
+import { emailText, endingOf, fileText } from '../../supabase/functions/_shared/file-text.ts'
+
+/** A small zip of the parts given, each packed as Office packs them (deflate) unless `stored`. */
+function zip(parts: Record<string, string>, stored = false): Uint8Array {
+  const locals: Buffer[] = []
+  const central: Buffer[] = []
+  let offset = 0
+  for (const [name, text] of Object.entries(parts)) {
+    const raw = Buffer.from(text, 'utf8')
+    const data = stored ? raw : deflateRawSync(raw)
+    const nameBytes = Buffer.from(name, 'utf8')
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(stored ? 0 : 8, 8)
+    local.writeUInt32LE(data.length, 18)
+    local.writeUInt32LE(raw.length, 22)
+    local.writeUInt16LE(nameBytes.length, 26)
+    const entry = Buffer.alloc(46)
+    entry.writeUInt32LE(0x02014b50, 0)
+    entry.writeUInt16LE(stored ? 0 : 8, 10)
+    entry.writeUInt32LE(data.length, 20)
+    entry.writeUInt32LE(raw.length, 24)
+    entry.writeUInt16LE(nameBytes.length, 28)
+    entry.writeUInt32LE(offset, 42)
+    locals.push(local, nameBytes, data)
+    central.push(entry, nameBytes)
+    offset += 30 + nameBytes.length + data.length
+  }
+  const directory = Buffer.concat(central)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(Object.keys(parts).length, 8)
+  end.writeUInt16LE(Object.keys(parts).length, 10)
+  end.writeUInt32LE(directory.length, 12)
+  end.writeUInt32LE(offset, 16)
+  return new Uint8Array(Buffer.concat([...locals, directory, end]))
+}
+
+const text = (value: string) => new TextEncoder().encode(value)
+
+describe('endingOf', () => {
+  it('reads the end of a name in lower case', () => {
+    expect(endingOf('Plan.DOCX')).toBe('docx')
+    expect(endingOf('notes')).toBe('')
+  })
+})
+
+describe('fileText', () => {
+  it('gives plain text as it is', async () => {
+    expect(await fileText(text('a,b\n1,2'), 'figures.csv')).toEqual({ ok: true, text: 'a,b\n1,2' })
+    expect(await fileText(new Uint8Array([0xff, 0xfe, 0x68, 0x00, 0x69, 0x00]), 'wide.txt')).toEqual({ ok: true, text: 'hi' })
+  })
+
+  it("reads a Word document's paragraphs", async () => {
+    const docx = zip({
+      '[Content_Types].xml': '<Types/>',
+      'word/document.xml': '<w:document><w:body><w:p><w:r><w:t>Lease &amp; terms</w:t></w:r></w:p><w:p><w:r><w:t>Rent</w:t><w:tab/><w:t>R10</w:t></w:r></w:p></w:body></w:document>',
+    })
+    expect(await fileText(docx, 'Lease.docx')).toEqual({ ok: true, text: 'Lease & terms\nRent\tR10' })
+  })
+
+  it("reads a workbook's sheets, shared and inline strings and numbers", async () => {
+    const xlsx = zip({
+      'xl/workbook.xml': '<workbook><sheets><sheet name="Budget" r:id="rId1"/><sheet name="Notes" r:id="rId2"/></sheets></workbook>',
+      'xl/sharedStrings.xml': '<sst><si><t>Item</t></si><si><r><t>Co</t></r><r><t>st</t></r></si></sst>',
+      'xl/worksheets/sheet1.xml': '<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Paper</t></is></c><c r="B2"><v>12.5</v></c></row></sheetData>',
+      'xl/worksheets/sheet2.xml': '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>None</t></is></c></row></sheetData>',
+    }, true)
+    expect(await fileText(xlsx, 'Budget.xlsx')).toEqual({ ok: true, text: '# Budget\nItem\tCost\nPaper\t12.5\n\n# Notes\nNone' })
+  })
+
+  it("reads a presentation's slides in their order", async () => {
+    const slide = (words: string) => `<p:sld><a:p><a:r><a:t>${words}</a:t></a:r></a:p></p:sld>`
+    const pptx = zip({ 'ppt/slides/slide10.xml': slide('Ten'), 'ppt/slides/slide2.xml': slide('Two'), 'ppt/slides/slide1.xml': slide('One') })
+    const read = await fileText(pptx, 'Deck.pptx')
+    expect(read).toMatchObject({ ok: true })
+    expect(read.ok && read.text).toBe('# Slide 1\nOne\n\n# Slide 2\nTwo\n\n# Slide 3\nTen')
+  })
+
+  it('reads an OpenDocument text', async () => {
+    const odt = zip({ 'content.xml': '<office:text><text:h>Title</text:h><text:p>Body <text:span>here</text:span></text:p></office:text>' })
+    expect(await fileText(odt, 'Note.odt')).toEqual({ ok: true, text: 'Title\nBody here' })
+  })
+
+  it('says when a file is not one it reads, or is broken', async () => {
+    expect(await fileText(text('x'), 'photo.png')).toEqual({ ok: false, error: "A .png file can't be read as text here." })
+    expect(await fileText(text('not a zip'), 'Broken.docx')).toEqual({ ok: false, error: 'This file could not be read.' })
+    expect(await fileText(zip({ 'other.xml': '<x/>' }), 'Empty.docx')).toEqual({ ok: false, error: 'This file could not be read.' })
+  })
+})
+
+describe('emailText', () => {
+  it('gives the headers and the plain text body of a multipart message', () => {
+    const raw = [
+      'From: Ann <ann@example.com>',
+      'To: Bob <bob@example.com>',
+      'Subject: The lease',
+      'Content-Type: multipart/alternative; boundary="b1"',
+      '',
+      '--b1',
+      'Content-Type: text/plain; charset=utf-8',
+      'Content-Transfer-Encoding: quoted-printable',
+      '',
+      'Caf=C3=A9 at ten, =',
+      'please.',
+      '--b1',
+      'Content-Type: text/html',
+      '',
+      '<p>Ignored</p>',
+      '--b1--',
+    ].join('\r\n')
+    expect(emailText(raw)).toBe('From: Ann <ann@example.com>\nTo: Bob <bob@example.com>\nSubject: The lease\n\nCafé at ten, please.')
+  })
+
+  it('falls back to the HTML without its tags, and reads base64', () => {
+    const html = Buffer.from('<p>Hello <b>there</b></p><script>x()</script>').toString('base64')
+    const raw = `Subject: Hi\r\nContent-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\n${html}`
+    expect(emailText(raw)).toBe('Subject: Hi\n\nHello there')
+  })
+})

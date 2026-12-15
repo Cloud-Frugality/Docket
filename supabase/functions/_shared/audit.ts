@@ -43,11 +43,17 @@ export const AUDIT_ONLY_ACTIONS = [
   "audit_exported",
   "auditors_set",
   "project_owners_set",
+  // An assistant (Claude, Copilot and the like) connected or taken off, what it searched for, and each change
+  // it made for the person (beside the change's own line, on the thing it changed).
+  "assistant_connected",
+  "assistant_disconnected",
+  "assistant_searched",
+  "assistant_changed",
 ] as const;
 export type AuditOnlyAction = (typeof AUDIT_ONLY_ACTIONS)[number];
 
 /** What a line is about, where the functions here name it. The admin history brings more (role, person, approver_group and so on). */
-export const AUDIT_KINDS = ["file", "card", "board", "board_template", "client", "engagement", "folder", "audit_log", "auditor"] as const;
+export const AUDIT_KINDS = ["file", "card", "board", "board_template", "client", "engagement", "folder", "audit_log", "auditor", "assistant"] as const;
 
 /** The name of the line written when something that had to be recorded first then failed. */
 export const failedOf = (action: string) => `${action}_failed`;

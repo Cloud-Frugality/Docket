@@ -53,8 +53,24 @@ while (siblingQueue.length) {
   siblings.set(name, text)
   for (const m of text.matchAll(/from ['"]\.\/([\w-]+)\.ts['"]/g)) siblingQueue.push(m[1])
 }
+// It may also run another function's modules (mcp runs the Documents, Clients, Engagements and Boards handlers). They ship as
+// <function>/<name>.ts beside source/ and _shared/, where their own ./ and ../ imports still resolve.
+const borrowed = new Map()
+const borrowedIn = (text) => [...text.matchAll(/from ['"]\.\.\/([\w-]+)\/([\w-]+)\.ts['"]/g)]
+  .filter((m) => m[1] !== '_shared')
+  .map((m) => `${m[1]}/${m[2]}`)
+const borrowQueue = [entry, ...siblings.values()].flatMap(borrowedIn)
+while (borrowQueue.length) {
+  const rel = borrowQueue.pop()
+  if (borrowed.has(rel)) continue
+  const fn = rel.split('/')[0]
+  const text = lf(readFileSync(join('supabase', 'functions', `${rel}.ts`), 'utf8'))
+  borrowed.set(rel, text)
+  for (const m of text.matchAll(/from ['"]\.\/([\w-]+)\.ts['"]/g)) borrowQueue.push(`${fn}/${m[1]}`)
+  borrowQueue.push(...borrowedIn(text))
+}
 const shared = new Set()
-const queue = [entry, ...siblings.values()].flatMap((text) =>
+const queue = [entry, ...siblings.values(), ...borrowed.values()].flatMap((text) =>
   [...text.matchAll(/from ['"]\.\.\/_shared\/([\w-]+)\.ts['"]/g)].map((m) => m[1]),
 )
 while (queue.length) {
@@ -71,6 +87,10 @@ mkdirSync(join(stage, 'source'))
 mkdirSync(join(stage, '_shared'))
 const files = [{ rel: 'source/index.ts', text: entry }]
 for (const [name, text] of siblings) files.push({ rel: `source/${name}.ts`, text })
+for (const [rel, text] of borrowed) {
+  mkdirSync(join(stage, rel.split('/')[0]), { recursive: true })
+  files.push({ rel: `${rel}.ts`, text })
+}
 for (const name of shared)
   files.push({ rel: `_shared/${name}.ts`, text: lf(readFileSync(join(sharedDir, `${name}.ts`), 'utf8')) })
 for (const f of files) writeFileSync(join(stage, f.rel), f.text)
