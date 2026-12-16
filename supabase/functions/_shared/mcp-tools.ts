@@ -301,7 +301,7 @@ const TOOLS: readonly Tool[] = [
   {
     name: "update_client",
     title: "Update Client",
-    description: "Changes a client, as the person: its name and the answers on its form (industry, country, contact and the organisation's own fields). " +
+    description: "Changes a client, as the person: its name and the answers on its form (industry, country and the organisation's own fields). " +
       "Only what is given changes. A form whose required fields have no answer is refused, naming them.",
     ability: "places.edit",
     changes: true,

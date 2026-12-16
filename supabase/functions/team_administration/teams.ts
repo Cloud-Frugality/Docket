@@ -10,6 +10,7 @@ import { parseListColumns, storedListColumns } from "../_shared/list-columns.ts"
 import { changedKeys } from "../_shared/admin-events.ts";
 import { assistantSetting, storedAbilities } from "../_shared/assistants.ts";
 import { storedServices } from "../_shared/assistant-services.ts";
+import { storedCompany } from "../_shared/company.ts";
 import { canManageMembers, cleanTeamDetails, joiningIds, newTeamChoices, normalizeTeamSettings, normalizeMembers, normalizeTeamIds, personTeamsError, selfLockoutError, type TeamRole } from "../_shared/team-rules.ts";
 import { GLOBAL_ONLY, roleInTeam, type TeamContext, teamExists, theOrganisation } from "./context.ts";
 
@@ -113,6 +114,8 @@ return jsonResponse({
     foldersDeletedWithFiles: org.folders_deleted_with_files === true,
     // Off: no board is read or changed, and none is deleted.
     boardsEnabled: org.boards_enabled !== false,
+    // Its own company details: registered and trading names, numbers and registered address.
+    company: storedCompany(org.company),
     // Whether assistants such as Claude may act for people (off or on), and what each service switched on may do.
     assistants: assistantSetting(org.assistants),
     assistantServices: storedServices(org.assistant_services),

@@ -223,7 +223,7 @@ describe('parseLayout', () => {
 
 describe('the standard fields on a form', () => {
   it('starts each form with the fields it had, until a layout is saved', () => {
-    expect(standardOn('client', [])).toEqual(['industry', 'country', 'contact-name', 'contact-email'])
+    expect(standardOn('client', [])).toEqual(['industry', 'country'])
     expect(standardOn('engagement', [])).toEqual(['country', 'reference', 'dates'])
     expect(standardOn('folder', [])).toEqual([])
     expect(standardOn('category', [])).toEqual([])
@@ -242,7 +242,7 @@ describe('the standard fields on a form', () => {
 
   it('keeps every form its name, and an engagement its client, team and type', () => {
     expect(MANDATORY_FIELDS).toEqual({ client: ['name'], engagement: ['client', 'name', 'team', 'type'], folder: ['name'] })
-    expect(STANDARD_FIELDS.map((f) => f.id)).toEqual(['industry', 'country', 'contact-name', 'contact-email', 'reference', 'dates', 'priority'])
+    expect(STANDARD_FIELDS.map((f) => f.id)).toEqual(['industry', 'country', 'reference', 'dates', 'priority'])
   })
 
   describe('priority', () => {
@@ -330,11 +330,11 @@ describe('parseStandardAnswers', () => {
   const client = (raw: unknown, required: string[] = [], layout: string[] = []) => parseStandardAnswers('client', layout, required, raw)
 
   it('keeps an answer to each field on the form, as text', () => {
-    expect(client({ industry: 'Retail', country: 'za', 'contact-name': ' Ana Dlamini ', 'contact-email': 'Ana@Meridian.Example' })).toEqual({
+    expect(client({ industry: 'Retail', country: 'za' })).toEqual({
       ok: true,
-      values: { industry: 'Retail', country: 'ZA', 'contact-name': 'Ana Dlamini', 'contact-email': 'ana@meridian.example' },
+      values: { industry: 'Retail', country: 'ZA' },
     })
-    expect(parseStandardAnswers('engagement', [], [], { reference: 'SOW-0042', dates: '2026-01-01/2026-12-31' })).toEqual({
+    expect(parseStandardAnswers('engagement', [], [], { reference: ' SOW-0042 ', dates: '2026-01-01/2026-12-31' })).toEqual({
       ok: true,
       values: { reference: 'SOW-0042', dates: '2026-01-01/2026-12-31' },
     })
@@ -351,8 +351,6 @@ describe('parseStandardAnswers', () => {
     expect(client({ industry: 'Farming' })).toMatchObject({ ok: false, error: expect.stringMatching(/^"Industry" must be one of: Accounting, /) })
     expect(client({ country: 'ZAF' })).toEqual({ ok: false, error: '"Country" must be a two-letter country code.' })
     expect(client({ country: '1!' })).toEqual({ ok: false, error: '"Country" must be a two-letter country code.' })
-    expect(client({ 'contact-email': 'not an email' })).toEqual({ ok: false, error: '"Contact Email" must be an email address.' })
-    expect(client({ 'contact-name': 'x'.repeat(201) })).toEqual({ ok: false, error: '"Contact Name" must be 200 characters or fewer.' })
     expect(client({ industry: 7 })).toEqual({ ok: false, error: '"Industry" has an answer of the wrong kind.' })
     const engagement = (raw: unknown) => parseStandardAnswers('engagement', [], [], raw)
     expect(engagement({ reference: 'x'.repeat(101) })).toEqual({ ok: false, error: '"Reference" must be 100 characters or fewer.' })
@@ -386,15 +384,15 @@ describe('parseStandardAnswers', () => {
   })
 
   it('clears a field on the form that is left out, and keeps what is stored for one taken off', () => {
-    const stored = { industry: 'Retail', country: 'ZA', 'contact-name': 'Ana' }
+    const stored = { industry: 'Retail', country: 'ZA', reference: 'R-1' }
     // Only the name and the country are on the form now.
     expect(parseStandardAnswers('client', ['built-in:name', 'built-in:country'], [], {}, stored)).toEqual({
       ok: true,
-      values: { industry: 'Retail', 'contact-name': 'Ana' },
+      values: { industry: 'Retail', reference: 'R-1' },
     })
     expect(parseStandardAnswers('client', ['built-in:name', 'built-in:country'], [], { country: 'GB', industry: 'Banking' }, stored)).toEqual({
       ok: true,
-      values: { industry: 'Retail', 'contact-name': 'Ana', country: 'GB' },
+      values: { industry: 'Retail', reference: 'R-1', country: 'GB' },
     })
   })
 
@@ -429,7 +427,7 @@ describe('the limits on the country and the industry', () => {
     const refused = (raw: unknown, error: string) => expect(parseLimits(raw, 'client')).toEqual({ ok: false, error })
     for (const raw of ['ZA', ['ZA'], 5, true]) refused(raw, 'limits must be an object of fields and what each offers.')
     refused({ reference: ['A'] }, 'Only the country and the industry can be limited.')
-    refused({ country: ['ZA'], 'contact-name': [] }, 'Only the country and the industry can be limited.')
+    refused({ country: ['ZA'], dates: [] }, 'Only the country and the industry can be limited.')
     refused({ country: 'ZA' }, 'The limit on "Country" must be a list of text.')
     refused({ country: ['ZA', 7] }, 'The limit on "Country" must be a list of text.')
     refused({ industry: { Banking: true } }, 'The limit on "Industry" must be a list of text.')
@@ -517,18 +515,18 @@ describe('the limits on the country and the industry', () => {
 
 describe('where a standard answer is kept', () => {
   it("uses the client's own columns, and `standard` for the rest", () => {
-    const values = { industry: 'Retail', country: 'ZA', 'contact-email': 'ana@meridian.example', reference: 'R-1', dates: '2026-01-01/2026-03-31' }
+    const values = { industry: 'Retail', country: 'ZA', reference: 'R-1', dates: '2026-01-01/2026-03-31' }
     const row = standardToRow('client', values)
     expect(row).toEqual({
       industry: 'Retail',
       country_code: 'ZA',
-      primary_contact_name: '',
-      primary_contact_email: 'ana@meridian.example',
       standard: { reference: 'R-1', dates: '2026-01-01/2026-03-31' },
     })
     expect(standardFromRow('client', row)).toEqual(values)
-    // Nothing answered: no industry or country, and the text columns stay text.
-    expect(standardToRow('client', {})).toEqual({ industry: null, country_code: null, primary_contact_name: '', primary_contact_email: '', standard: {} })
+    // Nothing answered: no industry or country.
+    expect(standardToRow('client', {})).toEqual({ industry: null, country_code: null, standard: {} })
+    // The old contact columns are no longer read or written.
+    expect(standardFromRow('client', { primary_contact_name: 'Ana', primary_contact_email: 'ana@meridian.example', standard: {} })).toEqual({})
   })
 
   it("keeps an engagement's dates as its two days", () => {
@@ -615,24 +613,22 @@ describe('a record code', () => {
 })
 
 describe("a standard field's settings on a form", () => {
-  // A client's form starts with industry, country and the contact; an engagement's with reference, country and dates.
+  // A client's form starts with industry and country; an engagement's with reference, country and dates.
   const save = (raw: unknown, kind: 'client' | 'engagement' | 'folder' | 'category' = 'client', layout: string[] = [], fields: CategoryField[] = ORG) =>
     parseStandardSettings(raw, kind, layout, fields)
   const no = (error: string) => ({ ok: false, error })
 
   it('keeps what is set, tidied, and leaves out what is empty', () => {
     expect(save({
-      'industry': { help: '  The main  one. ', default: 'Banking' },
-      'country': { default: 'za' },
-      'contact-name': { placeholder: 'e.g. Thandi Nkosi', help: '' },
-      'contact-email': { default: 'Info@Example.com', showWhen: { key: 'built-in:contact-name', values: [] } },
-    })).toEqual({
+      industry: { help: '  The main  one. ', default: 'Banking' },
+      country: { default: 'za', showWhen: { key: 'built-in:reference', values: [] } },
+      reference: { placeholder: 'e.g. SOW-104', help: '', default: ' R-1 ' },
+    }, 'client', ['built-in:name', 'built-in:industry', 'built-in:country', 'built-in:reference'])).toEqual({
       ok: true,
       settings: {
-        'industry': { help: 'The main one.', default: 'Banking' },
-        'country': { default: 'ZA' },
-        'contact-name': { placeholder: 'e.g. Thandi Nkosi' },
-        'contact-email': { default: 'info@example.com', showWhen: { key: 'built-in:contact-name', values: [] } },
+        industry: { help: 'The main one.', default: 'Banking' },
+        country: { default: 'ZA', showWhen: { key: 'built-in:reference', values: [] } },
+        reference: { placeholder: 'e.g. SOW-104', default: 'R-1' },
       },
     })
     expect(save({ industry: {}, country: null })).toEqual({ ok: true, settings: {} })
@@ -666,8 +662,6 @@ describe("a standard field's settings on a form", () => {
   it('checks a default as an answer to its field', () => {
     expect(save({ industry: { default: 'Alchemy' } })).toMatchObject({ ok: false, error: expect.stringMatching(/^The default of "Industry" doesn't fit it: "Industry" must be one of: /) })
     expect(save({ country: { default: 'South Africa' } })).toEqual(no('The default of "Country" doesn\'t fit it: "Country" must be a two-letter country code.'))
-    expect(save({ 'contact-email': { default: 'nobody' } })).toEqual(no('The default of "Contact Email" doesn\'t fit it: "Contact Email" must be an email address.'))
-    expect(save({ 'contact-name': { default: 'x'.repeat(201) } })).toEqual(no('The default of "Contact Name" doesn\'t fit it: "Contact Name" must be 200 characters or fewer.'))
     expect(save({ reference: { default: 'x'.repeat(101) } }, 'engagement')).toEqual(no('The default of "Reference" doesn\'t fit it: "Reference" must be 100 characters or fewer.'))
     expect(save({ country: { default: 7 } })).toEqual(no('The default of "Country" doesn\'t fit it: "Country" has an answer of the wrong kind.'))
     // The dates have none, not even today.
@@ -677,7 +671,7 @@ describe("a standard field's settings on a form", () => {
 
   it('takes an example on a text field only', () => {
     expect(save({ reference: { placeholder: 'e.g. SOW-104' } }, 'engagement')).toEqual({ ok: true, settings: { reference: { placeholder: 'e.g. SOW-104' } } })
-    expect(save({ 'contact-email': { placeholder: 'e.g. info@example.com' } })).toMatchObject({ ok: true })
+    expect(save({ reference: { placeholder: 'e.g. SOW-104' } }, 'client', ['built-in:name', 'built-in:reference'])).toMatchObject({ ok: true })
     for (const [id, label] of [['industry', 'Industry'], ['country', 'Country']]) {
       expect(save({ [id]: { placeholder: 'e.g.' } })).toEqual(no(`"${label}" isn't a text field, so it can't have an example.`))
     }

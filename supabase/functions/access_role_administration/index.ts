@@ -1,3 +1,4 @@
+import { buildDisplayNameMap } from "../_shared/display-names.ts";
 import { internalError, jsonResponse, readPayload } from "../_shared/http.ts";
 import { withAuthorizedCaller } from "../_shared/serve.ts";
 import type { ServiceClient } from "../_shared/service-client.ts";
@@ -160,7 +161,9 @@ Deno.serve((request) =>
     if (!locale.clientsEnabled) merged.delete("Clients");
     if (!locale.engagementsEnabled) merged.delete("Engagements");
     const permissions = [...merged].map(([entity, levels]) => ({ entity, ...levels }));
-    return jsonResponse({ permissions }, request);
+    // Their own name too, for the profile in the app's title bar: not everyone may read the people list.
+    const displayName = (await buildDisplayNameMap(serviceClient, new Set([callerId]))).get(callerId) ?? null;
+    return jsonResponse({ permissions, displayName }, request);
   }
 
   // Everything else here is the roles themselves: reading them needs read on

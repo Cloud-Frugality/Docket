@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { folderDeleteRefusal, folderFilesRefusal, folderMoveRefusal, MAX_FOLDER_DELETE_VERSIONS, MAX_FOLDER_NAME, parseFolderName } from '../../supabase/functions/_shared/document-folders.ts'
+import { folderDeleteRefusal, folderFilesMoveRefusal, folderFilesRefusal, folderMoveRefusal, MAX_FOLDER_DELETE_VERSIONS, MAX_FOLDER_NAME, parseFolderName } from '../../supabase/functions/_shared/document-folders.ts'
 
 describe('parseFolderName', () => {
   it('trims and collapses spaces', () => {
@@ -68,6 +68,14 @@ describe('folderFilesRefusal', () => {
     expect(said).toMatch(/^3 files in this folder can't/)
     expect(said).toContain('This file is on hold.')
     expect(said).not.toContain('Someone is editing')
+  })
+})
+
+describe('folderFilesMoveRefusal', () => {
+  it('is null when every file can go, else says how many and the first reason', () => {
+    expect(folderFilesMoveRefusal([])).toBeNull()
+    expect(folderFilesMoveRefusal(['This file is on hold, so it stays where it is filed.', 'x']))
+      .toBe("2 files in this folder can't move, so nothing was moved. This file is on hold, so it stays where it is filed.")
   })
 })
 

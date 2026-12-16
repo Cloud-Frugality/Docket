@@ -350,8 +350,10 @@ export async function handleMoveDocument(ctx: MutationContext): Promise<Response
     folderName = String(folder.name);
   }
 
+  // `check` asks only whether the file may go, for a folder moving with its files: their names go with them.
+  const checkOnly = payload.check === true;
   try {
-    if (await nameTaken(folderId)) return jsonResponse({ error: SAME_FILE_NAME }, request, 409);
+    if (!checkOnly && await nameTaken(folderId)) return jsonResponse({ error: SAME_FILE_NAME }, request, 409);
   } catch (nameError) {
     return internalError(request, nameError, "check document name");
   }
@@ -396,6 +398,7 @@ export async function handleMoveDocument(ctx: MutationContext): Promise<Response
   if (!offered.includes(String(row.document_type))) {
     return jsonResponse({ error: `"${row.document_type}" is not a category offered on "${target.name}". Change the file's category first, then move it.` }, request, 400);
   }
+  if (checkOnly) return jsonResponse({ message: "It can move." }, request);
 
   // A client's files and an engagement's are kept in different buckets, so
   // the stored versions go across first and come back if the rows don't follow.

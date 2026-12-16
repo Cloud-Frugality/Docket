@@ -7,6 +7,8 @@ export const AUDIT_ONLY_ACTIONS = [
   // A file previewed rather than opened.
   "viewed",
   "folder_deleted",
+  // A folder moved to another client or engagement, its files with it.
+  "folder_moved",
   // A client big enough to be deleted in the background: client_deleted follows when it has gone.
   "client_delete_started",
   "card_viewed",

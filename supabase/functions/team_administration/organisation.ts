@@ -9,6 +9,7 @@ import { parseChecksOff, UPLOAD_CHECKS } from "../_shared/file-inspection.ts";
 import { changedKeys } from "../_shared/admin-events.ts";
 import { ASSISTANT_SETTINGS, assistantSetting, type AssistantSetting } from "../_shared/assistants.ts";
 import { parseServices, storedServices } from "../_shared/assistant-services.ts";
+import { parseCompany, storedCompany } from "../_shared/company.ts";
 import { GLOBAL_ONLY, type TeamContext, theOrganisation } from "./context.ts";
 
 // The organisation: its settings and its upload checks.
@@ -72,6 +73,9 @@ export const updateOrganisation = async (ctx: TeamContext): Promise<Response> =>
   const assistants = payload.assistants === undefined ? assistantSetting(org.assistants) : payload.assistants as AssistantSetting;
   const services = payload.assistantServices === undefined ? { ok: true as const, services: storedServices(org.assistant_services) } : parseServices(payload.assistantServices);
   if (!services.ok) return jsonResponse({ error: services.error }, request, 400);
+  // Its own company details, kept unless sent.
+  const company = payload.company === undefined ? { ok: true as const, company: storedCompany(org.company) } : parseCompany(payload.company);
+  if (!company.ok) return jsonResponse({ error: company.error }, request, 400);
   // Kept unless sent; null switches the automatic delete off.
   const binDays = payload.binRetentionDays === undefined
     ? { ok: true as const, days: typeof org.bin_retention_days === "number" ? org.bin_retention_days : null }
@@ -117,6 +121,7 @@ export const updateOrganisation = async (ctx: TeamContext): Promise<Response> =>
     boards_enabled: boardsEnabled,
     assistants,
     assistant_services: services.services,
+    company: company.company,
     bin_retention_days: binDays.days,
     opened_events_keep_months: openedMonths.months,
   };

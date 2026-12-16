@@ -8,7 +8,7 @@ import {
   type CategoryField,
 } from "./document-fields.ts";
 import { MAX_REFERENCE } from "./engagement-rules.ts";
-import { MAX_NAME, isCountryCode, isIsoDateString } from "./validation.ts";
+import { isCountryCode, isIsoDateString } from "./validation.ts";
 import { INDUSTRIES, PRIORITIES } from "./vocabularies.ts";
 
 export const FORM_KINDS = ["client", "engagement", "folder", "category"] as const;
@@ -137,10 +137,10 @@ export const MANDATORY_FIELDS: Readonly<Record<RecordKind, readonly string[]>> =
 export interface StandardField {
   id: string;
   label: string;
-  type: "choice" | "country" | "text" | "email" | "date-range";
+  type: "choice" | "country" | "text" | "date-range";
   /** What a choice offers. */
   options?: readonly string[];
-  /** The most characters a text or an email takes. */
+  /** The most characters a text takes. */
   maxLength?: number;
 }
 
@@ -148,8 +148,6 @@ export interface StandardField {
 export const STANDARD_FIELDS: readonly StandardField[] = [
   { id: "industry", label: "Industry", type: "choice", options: INDUSTRIES },
   { id: "country", label: "Country", type: "country" },
-  { id: "contact-name", label: "Contact Name", type: "text", maxLength: MAX_NAME },
-  { id: "contact-email", label: "Contact Email", type: "email", maxLength: MAX_NAME },
   { id: "reference", label: "Reference", type: "text", maxLength: MAX_REFERENCE },
   { id: "dates", label: "Dates", type: "date-range" },
   // No form starts with it, and the organisation can't limit what it offers.
@@ -177,7 +175,7 @@ export const MANDATORY_LABELS: Readonly<Record<RecordKind, Readonly<Record<strin
  * the app draws them: the ones it always has and the standard ones it starts with.
  */
 export const DEFAULT_BUILT_INS: Readonly<Record<RecordKind, readonly string[]>> = {
-  client: ["name", "industry", "country", "contact-name", "contact-email"],
+  client: ["name", "industry", "country"],
   engagement: ["client", "name", "reference", "team", "type", "country", "dates"],
   folder: ["name"],
 };
@@ -339,7 +337,6 @@ const asField = (field: StandardField, required: boolean): CategoryField => ({
   options: [...(field.options ?? [])],
   required,
   ...(field.type === "date-range" ? { mode: "range" as const } : {}),
-  ...(field.type === "email" ? { format: "email" as const } : {}),
   ...(field.maxLength ? { maxLength: field.maxLength } : {}),
 });
 
@@ -349,7 +346,7 @@ export interface StandardSetting {
   help?: string;
   /** What a new form starts with: a valid answer. */
   default?: string;
-  /** The example in the empty box, on a text or an email. */
+  /** The example in the empty box, on a text. */
   placeholder?: string;
   /** Shown, asked and kept only while another field of the form has one of these answers, as an extra field's is. */
   showWhen?: { key: string; values: string[] };
@@ -431,7 +428,7 @@ function parseSetting(kind: RecordKind, layout: readonly string[], field: Standa
   if (help) one.help = help;
 
   if (set(row.placeholder)) {
-    if (field.type !== "text" && field.type !== "email") return `${name} isn't a text field, so it can't have an example.`;
+    if (field.type !== "text") return `${name} isn't a text field, so it can't have an example.`;
     if (typeof row.placeholder !== "string") return `The example in ${name} must be text.`;
     const placeholder = tidy(row.placeholder);
     if (placeholder.length > MAX_FIELD_PLACEHOLDER) return `The example in ${name} can be at most ${MAX_FIELD_PLACEHOLDER} characters.`;
@@ -549,8 +546,8 @@ function readStandard(on: readonly StandardField[], raw: unknown): { ok: true; a
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") return { ok: false, error: `"${field.label}" has an answer of the wrong kind.` };
     const answer = value.trim();
-    // An email is kept in small letters and a country in capitals, however they were typed.
-    answers[field.id] = field.type === "email" ? answer.toLowerCase() : field.type === "country" ? answer.toUpperCase() : answer;
+    // A country is kept in capitals, however it was typed.
+    answers[field.id] = field.type === "country" ? answer.toUpperCase() : answer;
   }
   return { ok: true, answers };
 }
@@ -593,7 +590,7 @@ export function shownStandard(kind: RecordKind, layout: readonly string[], all: 
 
 // Where a standard field's answer is kept when its table has a column for it. The rest sit in the row's `standard`.
 const COLUMNS: Readonly<Record<RecordKind, Readonly<Record<string, string>>>> = {
-  client: { "industry": "industry", "country": "country_code", "contact-name": "primary_contact_name", "contact-email": "primary_contact_email" },
+  client: { industry: "industry", country: "country_code" },
   engagement: { reference: "reference", country: "country_code" },
   folder: {},
 };
