@@ -76,18 +76,35 @@ export const ACCESS_ENTITIES = [
   // uploaded); Write changes a file's details from it; Delete removes other
   // people's files and restores or erases removed ones.
   "Documents",
+  // Settings a role may be given without making someone a global admin. Each is
+  // all or nothing; Write changes it and Delete, where there is one, removes from it.
+  // Organisation: its details, levels, file settings and upload checks.
+  "Organisation",
+  // Switching assistants and their services on for the organisation.
+  "AI Assistants",
+  // Engagement types and document categories.
+  "Lists",
+  // The organisation's own form fields (a team's are its team admins').
+  "Form Fields",
+  "Folder Templates",
+  // The organisation's approver groups (a team's are its team admins').
+  "Groups",
 ] as const;
 
 export const ACCESS_READONLY_ENTITIES = [] as const;
 
+// The settings entities: anyone signed in reads what they hold, so a role grants
+// only changing them, and a submitted Read is stored as None.
+export const ACCESS_SETTINGS_ENTITIES = ["Organisation", "AI Assistants", "Lists", "Form Fields", "Folder Templates", "Groups"] as const;
+
 // Entities with no meaningful "my own": a submitted Own is promoted to All
 // rather than stored as a scope that would do nothing.
-export const ACCESS_NO_OWN_ENTITIES = ["Users & Access Roles"] as const;
+export const ACCESS_NO_OWN_ENTITIES = ["Users & Access Roles", ...ACCESS_SETTINGS_ENTITIES] as const;
 
 // Entities whose Delete level no role but the built-in Administrator holds:
 // nothing reads it for roles, and deleting a client or engagement outright is
 // the Administrator's alone. A submitted Delete is stored as None.
-export const ACCESS_NO_DELETE_ENTITIES = ["Clients", "Engagements", "Users & Access Roles"] as const;
+export const ACCESS_NO_DELETE_ENTITIES = ["Clients", "Engagements", "Users & Access Roles", "Organisation", "AI Assistants", "Form Fields"] as const;
 
 // A person's role within one team. Not an access role: access roles say what
 // you may do, this says whether you run the team. Keep in step with TEAM_ROLES

@@ -8,7 +8,7 @@ import {
 } from "../_shared/form-fields.ts";
 import { loadFormFields, loadStandardLimits } from "../_shared/form-field-sets.ts";
 import { canManageMembers } from "../_shared/team-rules.ts";
-import { roleInTeam, type TeamContext } from "./context.ts";
+import { SETTING, mayManage, roleInTeam, type TeamContext } from "./context.ts";
 
 // The extra fields on the client, engagement, folder and category forms: the organisation's and a team's.
 
@@ -22,6 +22,10 @@ import { roleInTeam, type TeamContext } from "./context.ts";
 // `system`, which Docket fills in. The labels use
 // the standard words; the app swaps in the organisation's. Anyone signed in
 // reads the organisation's; a team's are for its members and global admins.
+// The organisation's own fields: Form Fields, or for a category's (kept with the category) Lists too.
+const mayEditOrganisationFields = async (ctx: TeamContext, kind: string) =>
+  (await mayManage(ctx, SETTING.formFields, "write")) || (kind === "category" && await mayManage(ctx, SETTING.lists, "write"));
+
 export async function readFormFields(ctx: TeamContext, url: URL): Promise<Response> {
   const { request, serviceClient, callerId, globalAdmin } = ctx;
   const kind = url.searchParams.get("kind");
@@ -56,7 +60,7 @@ export async function readFormFields(ctx: TeamContext, url: URL): Promise<Respon
         })),
         system: SYSTEM_FIELDS,
       }),
-      canEditOrganisation: globalAdmin,
+      canEditOrganisation: await mayEditOrganisationFields(ctx, kind),
       canEditTeam: !!teamId && canManageMembers(globalAdmin, role),
     }, request);
   } catch (error) {
@@ -99,7 +103,7 @@ export const saveFormFields = async (ctx: TeamContext): Promise<Response> => {
   if ((kind === "category") !== (categoryId !== null)) {
     return jsonResponse({ error: "A category's fields need its categoryId, and only a category's." }, request, 400);
   }
-  if (teamId === null && !globalAdmin) return jsonResponse({ error: "Only a global admin can change the organisation's fields." }, request, 403);
+  if (teamId === null && !(await mayEditOrganisationFields(ctx, kind))) return jsonResponse({ error: "Your access role doesn't let you change the organisation's fields." }, request, 403);
   if (teamId !== null) {
     const [{ data: team, error }, role] = await Promise.all([
       serviceClient.from("teams").select("id").eq("id", teamId).maybeSingle(),

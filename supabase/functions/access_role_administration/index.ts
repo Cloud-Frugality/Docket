@@ -7,6 +7,7 @@ import {
   ACCESS_NO_DELETE_ENTITIES,
   ACCESS_NO_OWN_ENTITIES,
   ACCESS_READONLY_ENTITIES,
+  ACCESS_SETTINGS_ENTITIES,
 } from "../_shared/vocabularies.ts";
 import { MAX_NAME, isUuid, overMaxLength } from "../_shared/validation.ts";
 import { requirePermission } from "../_shared/permissions.ts";
@@ -19,6 +20,7 @@ import { audited } from "../_shared/audit-guard.ts";
 const READONLY_ENTITIES = new Set<string>(ACCESS_READONLY_ENTITIES);
 const NO_OWN_ENTITIES = new Set<string>(ACCESS_NO_OWN_ENTITIES);
 const NO_DELETE_ENTITIES = new Set<string>(ACCESS_NO_DELETE_ENTITIES);
+const SETTINGS_ENTITIES = new Set<string>(ACCESS_SETTINGS_ENTITIES);
 
 /** Own (1) on an entity that can't scope becomes All (2): access is what was
  *  meant, and a stored 1 would look like a narrower grant no code honours. */
@@ -66,7 +68,7 @@ function normalizePermissions(raw: unknown): Array<{
     const readonly = READONLY_ENTITIES.has(entity);
     rows.push({
       entity,
-      read_level: scopeFor(entity, level(p.readLevel)),
+      read_level: SETTINGS_ENTITIES.has(entity) ? 0 : scopeFor(entity, level(p.readLevel)),
       write_level: readonly ? 0 : scopeFor(entity, level(p.writeLevel)),
       delete_level: readonly || NO_DELETE_ENTITIES.has(entity) ? 0 : scopeFor(entity, level(p.deleteLevel)),
     });

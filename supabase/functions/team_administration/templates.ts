@@ -4,14 +4,14 @@ import { selectAllRows, selectForIds } from "../_shared/paging.ts";
 import { parseTemplateFolders } from "../_shared/folder-templates.ts";
 import { EVERYWHERE_BATCH, engagementsTaking, missingFolderRows } from "../_shared/folder-template-everywhere.ts";
 import { loadOrgLocale, switchedOffError } from "../_shared/organisation-locale.ts";
-import { type TeamContext } from "./context.ts";
+import { NOT_YOURS, SETTING, mayManage, type TeamContext } from "./context.ts";
 
 // Folder templates: the folders new clients and engagements start with.
 
 // The folders new clients and engagements start with, for Settings.
 export async function readFolderTemplates(ctx: TeamContext): Promise<Response> {
-  const { request, serviceClient, globalAdmin } = ctx;
-  if (!globalAdmin) return jsonResponse({ error: "Only a global admin can read the folder templates." }, request, 403);
+  const { request, serviceClient } = ctx;
+  if (!(await mayManage(ctx, SETTING.templates, "write"))) return jsonResponse({ error: NOT_YOURS }, request, 403);
   const { data, error } = await selectAllRows(() =>
     serviceClient.from("folder_templates").select("id, kind, team_id, engagement_type_id, folders").order("id")
   );
@@ -29,10 +29,9 @@ export async function readFolderTemplates(ctx: TeamContext): Promise<Response> {
 
 // One template for each thing it can be for: clients, or engagements of a
 // team, a type, both or neither. What it is for is fixed once it is made.
-const TEMPLATES_ONLY = "Only a global admin can change the folder templates.";
 export const saveFolderTemplate = async (ctx: TeamContext): Promise<Response> => {
-  const { request, serviceClient, callerId, globalAdmin, payload, history } = ctx;
-  if (!globalAdmin) return jsonResponse({ error: TEMPLATES_ONLY }, request, 403);
+  const { request, serviceClient, callerId, payload, history } = ctx;
+  if (!(await mayManage(ctx, SETTING.templates, "write"))) return jsonResponse({ error: NOT_YOURS }, request, 403);
   const parsed = parseTemplateFolders(payload.folders);
   if (!parsed.ok) return jsonResponse({ error: parsed.error }, request, 400);
   const stamp = { folders: parsed.folders, updated_by: callerId, updated_at: new Date().toISOString() };
@@ -70,8 +69,8 @@ export const saveFolderTemplate = async (ctx: TeamContext): Promise<Response> =>
 };
 
 export const deleteFolderTemplate = async (ctx: TeamContext): Promise<Response> => {
-  const { request, serviceClient, globalAdmin, payload, history } = ctx;
-  if (!globalAdmin) return jsonResponse({ error: TEMPLATES_ONLY }, request, 403);
+  const { request, serviceClient, payload, history } = ctx;
+  if (!(await mayManage(ctx, SETTING.templates, "delete"))) return jsonResponse({ error: NOT_YOURS }, request, 403);
   if (!isUuid(payload.templateId)) return jsonResponse({ error: "Invalid template id." }, request, 400);
   const { error } = await serviceClient.from("folder_templates").delete().eq("id", payload.templateId);
   if (error) return internalError(request, error, "folder template delete");
@@ -83,8 +82,8 @@ export const deleteFolderTemplate = async (ctx: TeamContext): Promise<Response> 
 // clients or engagements already there, a batch a call: the app sends `next`
 // back as `after` until it is null. A dry run counts and writes nothing.
 export const applyTemplateEverywhere = async (ctx: TeamContext): Promise<Response> => {
-  const { request, serviceClient, callerId, globalAdmin, payload, history } = ctx;
-  if (!globalAdmin) return jsonResponse({ error: TEMPLATES_ONLY }, request, 403);
+  const { request, serviceClient, callerId, payload, history } = ctx;
+  if (!(await mayManage(ctx, SETTING.templates, "write"))) return jsonResponse({ error: NOT_YOURS }, request, 403);
   if (!isUuid(payload.templateId)) return jsonResponse({ error: "Invalid template id." }, request, 400);
   const after = payload.after === undefined || payload.after === null || payload.after === "" ? null : payload.after;
   if (after !== null && !isUuid(after)) return jsonResponse({ error: "Invalid place to carry on from." }, request, 400);
