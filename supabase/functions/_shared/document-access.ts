@@ -90,6 +90,63 @@ export function pastEndRefusal(before: readonly AccessPerson[], after: readonly 
   return null;
 }
 
+/**
+ * What an item's access looked like when it was read, as one short word to send back with a save: a list
+ * someone else has changed meanwhile is refused, not written over.
+ */
+export function accessStamp(restricted: boolean, rows: readonly AccessPerson[]): string {
+  const text = [restricted ? "r" : "o", ...rows.map((r) => `${accessKey(r)}|${r.canEdit ? 1 : 0}|${r.expiresAt ?? ""}`).sort()].join("\n");
+  // Only told apart, never trusted: a plain 53-bit hash is enough.
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+
+export const LIST_CHANGED = "Someone else has changed who has access since you opened this. Close it and open it again to see their changes, then make yours.";
+
+/** The rows a save adds, or changes, as Can view: what must not take editing away from someone who has it. */
+export function newViewRows(before: readonly AccessPerson[], after: readonly AccessPerson[]): AccessPerson[] {
+  const was = new Map(before.map((row) => [accessKey(row), row]));
+  return after.filter((row) => !row.canEdit && was.get(accessKey(row))?.canEdit !== false);
+}
+
+export const wouldLoseEditing = (name: string) =>
+  `${name} can already edit this. Can View here would take that away, so only the team's admins or a global admin can set it.`;
+
+/**
+ * The rows with none lasting longer than `until`, the end of the giver's own access (null for no end): someone
+ * let in until Friday can't let others in for good. Only what they give now is cut, never a row left as it was.
+ */
+export function endNoLaterThan(until: string | null, before: readonly AccessPerson[], after: readonly AccessPerson[]): AccessPerson[] {
+  if (until === null) return [...after];
+  const was = new Map(before.map((row) => [accessKey(row), row]));
+  return after.map((row) => {
+    const old = was.get(accessKey(row));
+    if (old && old.canEdit === row.canEdit && old.expiresAt === row.expiresAt) return row;
+    return row.expiresAt === null || row.expiresAt > until ? { ...row, expiresAt: until } : row;
+  });
+}
+
+export const LEAVES_RESTRICTION = "leaves_restriction";
+export const LEAVING_RESTRICTION = "This is in a restricted place, and everyone in the team could see it where it is going. Move it in Docket, which asks first.";
+
+/**
+ * Whether a move takes something out from under a restriction to where nothing restricts it. A restriction on
+ * the thing itself goes with it, so only one above counts.
+ */
+export function leavesRestriction(item: { id: string; lockRoot: string | null }, destinationLocked: boolean): boolean {
+  if (destinationLocked || item.lockRoot === null) return false;
+  // `lockRoot` is the nearest restriction: on the thing itself, it still has its own.
+  return item.lockRoot !== item.id;
+}
+
 export const MANAGERS_ONLY = "Only the team's admins or a global admin can restrict this or change who has access. A file's uploader can for their own file, until an admin has.";
 export const VIEW_ROWS_ONLY = "You can give people and teams Can View access, and change or take back what you gave. Anything else is for the team's admins or a global admin.";
 export const RESTRICTED_LIST = "Only the team's admins or a global admin can change who has access to something restricted.";
@@ -132,7 +189,8 @@ export function accessChangeRefusal(input: {
 
 /**
  * Locking an item and adding people to it is for global admins and the item's
- * team admins; a file's uploader may do it for their own file.
+ * team admins; a file's uploader may do it for their own file, while they can
+ * still edit it and nothing above it is restricted (`uploadedByCaller` says all that).
  */
 export function mayManageAccess(input: {
   globalAdmin: boolean;

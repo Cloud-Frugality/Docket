@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { binScope, MAX_BIN_DAYS, MAX_OPENED_MONTHS, parseBinDays, parseOpenedMonths, peopleOptions } from '../../supabase/functions/_shared/document-rules.ts'
+import { binScope, MAX_BIN_DAYS, MAX_OPENED_MONTHS, parseBinDays, parseOpenedMonths, peopleOptions, removedReadable } from '../../supabase/functions/_shared/document-rules.ts'
 
 const NONE = 0
 const OWN = 1
 const ALL = 2
+
+describe('removedReadable', () => {
+  it('opens a removed file only for whoever sees it in the bin, and a live one for everyone', () => {
+    expect(removedReadable(false, ALL, NONE, 'me', 'them')).toBe(true)
+    expect(removedReadable(true, ALL, NONE, 'me', 'me')).toBe(false)
+    expect(removedReadable(true, ALL, OWN, 'me', 'me')).toBe(true)
+    expect(removedReadable(true, ALL, OWN, 'me', 'them')).toBe(false)
+    expect(removedReadable(true, ALL, ALL, 'me', 'them')).toBe(true)
+  })
+})
 
 describe('binScope', () => {
   it('is closed without Documents delete', () => {

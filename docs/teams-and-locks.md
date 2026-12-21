@@ -23,10 +23,12 @@ The design for making everything a team's, letting team admins lock any part of 
 - **A file is seen whole.** Whoever sees a file sees every version of it, and a version count never counts versions someone can't see.
 - **Can view wins.** Who may change an item (their access role still caps it): its team's admins and global admins always; otherwise the nearest item at or above it that the person is added to, at or below every lock above, decides: Can view there means view only, even for a team member who could otherwise change it; Can edit means they may. Added nowhere that counts, a team member may change what no lock covers, and a locked file's uploader may change it. A share never lets anyone change anything. This holds for clients, engagements and folders as for files.
 - **A disabled person sees nothing**, in the database as well as at the door (`withAuthorizedCaller`).
-- **Who decides.** The team's admins and global admins add people and set locks. An uploader may lock their own file and add people to it.
+- **Who decides.** The team's admins and global admins add people and set locks. An uploader may lock their own file and add people to it, while they can still edit it and nothing above it is restricted: inside a place an admin restricted, only the admins decide.
 - **Where it is kept.** `document_access` is the list of people added. It gains `client_id`, `engagement_id` (one target per row: client, engagement, folder or file family) and `can_edit`. Rows name people; existing team rows are expanded to the team's members.
 
-## Shares
+## Shares (until December 2026)
+
+Shares and people added are now one list, `document_access`: a person or a team, Can view or Can edit, with an end or none. The table is gone; what follows is how it was.
 
 - A share gives a Docket user **view-only** access to one item and what is inside it, **until an end date** (`document_shares.expires_at`; none means until taken back). The person who shared it, the team's admins and global admins can take it back.
 - Nobody shares an item with themselves. A share someone gives a team they are in opens nothing more to them, and someone whose Documents write is Own shares only the files they uploaded (the item's team admins and global admins aside): a share must not be a way to widen what the sharer sees.
@@ -68,7 +70,7 @@ The design for making everything a team's, letting team admins lock any part of 
 
 ## Change log, for folder sync
 
-- `sync_log` (bigserial id, team_id, kind, item id, action, at, parent_id, name), written by triggers on clients, engagements, folders, files, `document_access`, `document_shares` and `team_members`. The team, parent and name come from the row itself, so a line written while a client is being deleted still has its team. A file moving between a client and an engagement is one row changing, so it logs one "moved". Working the markers out again is not logged; the lock or move that caused it is.
+- `sync_log` (bigserial id, team_id, kind, item id, action, at, parent_id, name), written by triggers on clients, engagements, folders, files, `document_access`, `team_members` and check-outs (a file, changed). The team, parent and name come from the row itself, so a line written while a client is being deleted still has its team. A file moving between a client and an engagement is one row changing, so it logs one "moved". Working the markers out again is not logged; the lock or move that caused it is.
 - **Kinds**: client, engagement, folder, file, access, share, member. **Actions**: created, renamed, moved, changed, removed, restored, deleted, locked.
 - A sync client reads it from its last id. A lock change is logged because it can make things disappear from someone's view without anything being deleted.
 - **Lines are kept 90 days** (the nightly `trim_history`). A sync client whose last id is older than the oldest line left, or that has not synced for 90 days, can't trust the log to be whole: it does a full resync (reads everything it sees again) and carries on from the newest id.

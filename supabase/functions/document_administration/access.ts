@@ -4,8 +4,9 @@ import type { ServiceClient } from "../_shared/service-client.ts";
 import { internalError, jsonResponse } from "../_shared/http.ts";
 import { callerLevel, LEVEL_OWN, type CallerTeams } from "../_shared/permissions.ts";
 import { buildDisplayNameMap } from "../_shared/display-names.ts";
+import { selectForIds } from "../_shared/paging.ts";
 import { inspectionRefusal } from "../_shared/document-rules.ts";
-import { accessChangeRefusal, accessSummary, mayManageAccess, ownWriteRefusal, parseAccessPeople, pastEndRefusal, parseAccessTarget, pathInReach, placeRefusal, type AccessTarget } from "../_shared/document-access.ts";
+import { accessChangeRefusal, accessStamp, accessSummary, endNoLaterThan, LIST_CHANGED, mayManageAccess, newViewRows, ownWriteRefusal, parseAccessPeople, pastEndRefusal, wouldLoseEditing, parseAccessTarget, pathInReach, placeRefusal, type AccessTarget } from "../_shared/document-access.ts";
 import { fileCanEdit, loadReach, placeFor, registerFor } from "../_shared/document-access-load.ts";
 import { fileEntry, logDocumentEvent } from "../_shared/document-events-log.ts";
 import { adminEntry, logAdminEvent, type AdminEventInput } from "../_shared/admin-events.ts";
@@ -25,7 +26,7 @@ interface AccessItem {
   restricted: boolean;
   /** Restricted here or above. */
   locked: boolean;
-  /** A file whose first version the caller uploaded. */
+  /** A file whose first version the caller uploaded, that they can still edit and that nothing above restricts. */
   uploadedByCaller: boolean;
   /** Can edit on it, by the visibility rule (team admins and global admins always). */
   canEdit: boolean;
@@ -68,8 +69,9 @@ async function accessItem(
         restricted: latest.restricted === true,
         locked: latest.restricted === true || where?.locked === true,
         // Whoever uploaded the file first is its uploader; a later version's doesn't make it theirs.
-        // Once an admin has chosen who sees the file, only admins change it.
-        uploadedByCaller: latest.file_uploaded_by === callerId && latest.access_by_admin !== true,
+        // Once an admin has chosen who sees the file, or restricted the place it is in, only admins change it;
+        // and someone who has lost the file's place has lost this with it.
+        uploadedByCaller: latest.file_uploaded_by === callerId && latest.access_by_admin !== true && canEdit && where?.locked !== true,
         canEdit,
         file: latest,
         name: String(latest.file_name ?? ""),
@@ -100,6 +102,15 @@ function standing(item: AccessItem, caller: CallerTeams, kind: AccessTarget["kin
   return { manager, mayAdd: writeLevel > 0 && !ownOnly && !item.locked && item.canEdit };
 }
 
+/** The list as stored, in the shape the rules read. */
+const asPeople = (rows: readonly Row[]) => rows.map((r) => ({
+  personId: typeof r.profile_id === "string" ? r.profile_id : null,
+  teamId: typeof r.team_id === "string" ? r.team_id : null,
+  canEdit: r.can_edit === true,
+  expiresAt: typeof r.expires_at === "string" ? new Date(r.expires_at).toISOString() : null,
+  addedBy: typeof r.added_by === "string" ? r.added_by : null,
+}));
+
 /**
  * GET ?kind=client|engagement|folder|file&id=&record=: whether an item is restricted, who is listed on it
  * (people and teams, each Can view or Can edit until an end), who reaches it from a place above, and what
@@ -119,8 +130,18 @@ export async function handleAccess(reader: Reader, request: Request, params: URL
   ]);
   if (listed.error ?? over.error) return internalError(request, listed.error ?? over.error, "read access");
   const rows = (listed.data ?? []) as Row[];
-  const aboveData = (over.data ?? {}) as { hiddenBy?: { kind: string; name: string } | null; rows?: Row[] };
-  const above = aboveData.rows ?? [];
+  const aboveData = (over.data ?? {}) as { hiddenBy?: { kind: string; id: string; name: string } | null; rows?: Row[] };
+  // Someone let into only part of a restricted place isn't told the name of the place, nor who is listed on it.
+  const overhead = new Map([...(aboveData.hiddenBy ? [aboveData.hiddenBy] : []), ...(aboveData.rows ?? []).map((r) => ({ kind: String(r.from_kind), id: String(r.from_id) }))].map((p) => [p.id, p.kind]));
+  let seenAbove: Set<string>;
+  try {
+    const places = await Promise.all([...overhead].map(([id, kind]) => placeFor(serviceClient, callerId, kind, id)));
+    seenAbove = new Set(places.filter((p) => p?.seen).map((p) => p!.id));
+  } catch (error) {
+    return internalError(request, error, "read places above");
+  }
+  const above = (aboveData.rows ?? []).filter((r) => seenAbove.has(String(r.from_id)) || r.profile_id === callerId);
+  const hiddenBy = aboveData.hiddenBy ? { kind: aboveData.hiddenBy.kind, name: seenAbove.has(aboveData.hiddenBy.id) ? aboveData.hiddenBy.name : "" } : null;
   const idsOf = (from: Row[], key: string) => from.map((r) => r[key]).filter((id): id is string => typeof id === "string");
   const personIds = idsOf(rows, "profile_id");
   const teamIds = [...new Set([item.teamId, ...idsOf(rows, "team_id"), ...idsOf(above, "team_id")])];
@@ -164,7 +185,10 @@ export async function handleAccess(reader: Reader, request: Request, params: URL
       restricted: item.restricted,
       locked: item.locked,
       // The place above that restricts it, when it is not restricted itself.
-      hiddenBy: !item.restricted && item.locked ? (aboveData.hiddenBy ?? null) : null,
+      // Its name is left empty when the caller doesn't see it.
+      hiddenBy: !item.restricted && item.locked ? hiddenBy : null,
+      // Sent back with a save, so a list changed meanwhile is not written over.
+      stamp: accessStamp(item.restricted, asPeople(rows)),
       teamId: item.teamId,
       teamName: teamNames.get(item.teamId) ?? "",
       people: rows.filter((r) => seesAll || mine(r)).map((r) => ({
@@ -186,7 +210,7 @@ export async function handleAccess(reader: Reader, request: Request, params: URL
         canEdit: r.can_edit === true,
         expiresAt: r.expires_at ?? null,
         fromKind: r.from_kind,
-        fromName: r.from_name,
+        fromName: seenAbove.has(String(r.from_id)) ? r.from_name : "",
       })),
       // Not offered when adding: they have access without being listed.
       admins,
@@ -200,9 +224,9 @@ export async function handleAccess(reader: Reader, request: Request, params: URL
 }
 
 /**
- * POST { kind, id, record?, restricted, people: [{ personId | teamId, canEdit, expiresAt? }] }: restrict an
- * item or not, and save its whole list. For global admins and the item's team admins; a file's uploader may
- * for their own file. Anyone else who can edit it may give Can view rows and change or take back the ones
+ * POST { kind, id, record?, restricted, people: [{ personId | teamId, canEdit, expiresAt? }], stamp? }: restrict
+ * an item or not, and save its whole list. With `stamp`, as the read gave it, a list someone else has changed
+ * since is refused (409). For global admins and the item's team admins; a file's uploader may for their own file. Anyone else who can edit it may give Can view rows and change or take back the ones
  * they gave, where nothing is restricted (accessChangeRefusal). At Documents write Own, only for a file the
  * caller uploaded.
  */
@@ -211,8 +235,8 @@ export async function handleSetAccess(ctx: MutationContext): Promise<Response> {
   const target = parseAccessTarget(payload);
   if ("error" in target) return jsonResponse({ error: target.error }, request, 400);
   if (typeof payload.restricted !== "boolean") return jsonResponse({ error: "restricted must be true or false." }, request, 400);
-  const people = parseAccessPeople(payload.people);
-  if ("error" in people) return jsonResponse({ error: people.error }, request, 400);
+  const wanted = parseAccessPeople(payload.people);
+  if ("error" in wanted) return jsonResponse({ error: wanted.error }, request, 400);
   const item = await accessItem(serviceClient, callerId, request, target, ctx.readLevel === LEVEL_OWN ? { caller: ctx.caller } : null);
   if (item instanceof Response) return item;
   const writeLevel = await callerLevel(serviceClient, callerId, ENTITY, "write");
@@ -224,13 +248,9 @@ export async function handleSetAccess(ctx: MutationContext): Promise<Response> {
   const column = ITEM_COLUMN[target.kind];
   const { data: listed, error: listError } = await serviceClient.from("document_access").select("profile_id, team_id, can_edit, expires_at, added_by").eq(column, target.id);
   if (listError) return internalError(request, listError, "read access");
-  const before = ((listed ?? []) as Row[]).map((r) => ({
-    personId: typeof r.profile_id === "string" ? r.profile_id : null,
-    teamId: typeof r.team_id === "string" ? r.team_id : null,
-    canEdit: r.can_edit === true,
-    expiresAt: typeof r.expires_at === "string" ? new Date(r.expires_at).toISOString() : null,
-    addedBy: typeof r.added_by === "string" ? r.added_by : null,
-  }));
+  const before = asPeople((listed ?? []) as Row[]);
+  if (typeof payload.stamp === "string" && payload.stamp !== accessStamp(item.restricted, before)) return jsonResponse({ error: LIST_CHANGED }, request, 409);
+  let people = wanted;
   const refused = accessChangeRefusal({
     manager,
     mayAdd,
@@ -244,6 +264,15 @@ export async function handleSetAccess(ctx: MutationContext): Promise<Response> {
   if (refused) return jsonResponse({ error: refused }, request, 403);
   const pastEnd = pastEndRefusal(before, people, new Date());
   if (pastEnd) return jsonResponse({ error: pastEnd }, request, 400);
+  if (!manager) {
+    try {
+      const losing = await losingEditing(serviceClient, target, item.teamId, newViewRows(before, people));
+      if (losing) return jsonResponse({ error: wouldLoseEditing(losing) }, request, 403);
+      people = endNoLaterThan(await ownEnd(serviceClient, target, ctx.caller, item.teamId, callerId, before), before, people);
+    } catch (error) {
+      return internalError(request, error, "check who has access");
+    }
+  }
   // A file not yet checked is not opened to more people by someone who only shares it.
   if (!manager && item.file) {
     const unchecked = inspectionRefusal(item.file.inspection, item.file.inspection_note);
@@ -291,4 +320,60 @@ export async function handleSetAccess(ctx: MutationContext): Promise<Response> {
   if (item.file) await logDocumentEvent(serviceClient, item.file, "access_changed", callerId, summary, true);
   else await logAdminEvent(serviceClient, event);
   return jsonResponse({ message: "Access saved." }, request);
+}
+
+/**
+ * The name of someone, or of a team with someone in it, that these Can view rows would take editing away from,
+ * since the nearest row decides; null when there is nobody. A row for the item's own team never does: being in
+ * the team counts for more.
+ */
+async function losingEditing(serviceClient: ServiceClient, target: AccessTarget, itemTeam: string, rows: readonly { personId: string | null; teamId: string | null }[]): Promise<string | null> {
+  const people = rows.flatMap((r) => (r.personId ? [r.personId] : []));
+  const teams = rows.flatMap((r) => (r.teamId && r.teamId !== itemTeam ? [r.teamId] : []));
+  if (people.length + teams.length === 0) return null;
+  const inTeams = teams.length > 0 ? await selectForIds(teams, (chunk) => serviceClient.from("team_members").select("id, team_id, user_id").in("team_id", chunk).order("id")) : { data: [], error: null };
+  if (inTeams.error) throw inTeams.error;
+  // Someone with a row of their own goes by that one, not their team's.
+  const { data: own, error: ownError } = await serviceClient.from("document_access").select("profile_id").eq(ITEM_COLUMN[target.kind], target.id).not("profile_id", "is", null);
+  if (ownError) throw ownError;
+  const named = new Set(((own ?? []) as Row[]).map((r) => String(r.profile_id)));
+  const members = inTeams.data.filter((m) => !named.has(String(m.user_id)));
+  // The admins edit whatever is listed.
+  const [editors, admins, global] = await Promise.all([
+    serviceClient.rpc("who_can_edit", { p_kind: target.kind, p_id: target.id, p_users: [...new Set([...people, ...members.map((m) => String(m.user_id))])] }),
+    serviceClient.from("team_members").select("user_id").eq("team_id", itemTeam).eq("role", "team_admin"),
+    serviceClient.rpc("global_admin_ids"),
+  ]);
+  if (editors.error ?? admins.error ?? global.error) throw editors.error ?? admins.error ?? global.error;
+  const always = new Set([
+    ...((admins.data ?? []) as Row[]).map((m) => String(m.user_id)),
+    ...((global.data ?? []) as unknown[]).map((row) => String(row && typeof row === "object" ? Object.values(row)[0] : row)),
+  ]);
+  const can = new Set(((editors.data ?? []) as Row[]).map((e) => String(e.user_id)).filter((id) => !always.has(id)));
+  const person = people.find((id) => can.has(id));
+  if (person) return (await buildDisplayNameMap(serviceClient, new Set([person]))).get(person) ?? "Someone";
+  const member = members.find((m) => can.has(String(m.user_id)));
+  if (!member) return null;
+  const { data: team, error } = await serviceClient.from("teams").select("name").eq("id", member.team_id).maybeSingle();
+  if (error) throw error;
+  return `Someone in ${String(team?.name ?? "that team")}`;
+}
+
+/** When the caller's own editing of an item ends, for someone who can only edit it: null when it doesn't. */
+async function ownEnd(
+  serviceClient: ServiceClient,
+  target: AccessTarget,
+  caller: CallerTeams,
+  itemTeam: string,
+  callerId: string,
+  here: readonly { personId: string | null; teamId: string | null; canEdit: boolean; expiresAt: string | null }[],
+): Promise<string | null> {
+  if (caller.teamIds.includes(itemTeam)) return null;
+  const { data, error } = await serviceClient.rpc("document_access_above", { p_kind: target.kind, p_id: target.id });
+  if (error) throw error;
+  const now = new Date().toISOString();
+  const theirs = [...here, ...asPeople(((data as { rows?: Row[] } | null)?.rows ?? []))].filter((r) =>
+    r.canEdit && (r.expiresAt === null || r.expiresAt > now) && (r.personId === callerId || (r.teamId !== null && caller.teamIds.includes(r.teamId))));
+  if (theirs.length === 0 || theirs.some((r) => r.expiresAt === null)) return null;
+  return theirs.map((r) => r.expiresAt!).sort().at(-1) ?? null;
 }

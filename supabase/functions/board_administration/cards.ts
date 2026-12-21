@@ -309,18 +309,11 @@ export async function readArchivedCards(ctx: BoardContext, params: URLSearchPara
   }
 }
 
-/** When each person last signed in, by id. It is kept on the login, not the profile, and read 1,000 at a time. Throws on a read error. */
-async function lastSignIns(serviceClient: ServiceClient): Promise<Map<string, string>> {
-  const seen = new Map<string, string>();
-  for (let page = 1; ; page++) {
-    const { data, error } = await serviceClient.auth.admin.listUsers({ page, perPage: 1000 });
-    if (error) throw error;
-    for (const user of data.users) {
-      if (user.last_sign_in_at) seen.set(user.id, user.last_sign_in_at);
-    }
-    if (data.users.length < 1000) break;
-  }
-  return seen;
+/** When each of these people last signed in, by id. It is kept on the login, not the profile. Throws on a read error. */
+async function lastSignIns(serviceClient: ServiceClient, ids: readonly string[]): Promise<Map<string, string>> {
+  const { data, error } = await selectForIds([...ids], (chunk) => serviceClient.rpc("sign_ins_of", { p_users: chunk }).order("user_id"));
+  if (error) throw error;
+  return new Map(data.filter((u) => typeof u.last_sign_in_at === "string").map((u) => [String(u.user_id), String(u.last_sign_in_at)]));
 }
 
 /**
@@ -336,7 +329,7 @@ export async function readBoardPeople(ctx: BoardContext, params: URLSearchParams
     const seen = await boardPeople(serviceClient, board);
     const [countries, signedIn] = await Promise.all([
       selectForIds([...seen.keys()], (chunk) => serviceClient.from("profiles").select("id, country_code").in("id", chunk).order("id")),
-      lastSignIns(serviceClient),
+      lastSignIns(serviceClient, [...seen.keys()]),
     ]);
     if (countries.error) throw countries.error;
     const countryOf = new Map(countries.data.map((p) => [String(p.id), String(p.country_code ?? "").trim().toUpperCase() || null]));

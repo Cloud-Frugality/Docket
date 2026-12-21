@@ -14,21 +14,27 @@ import {
 } from '../../supabase/functions/_shared/assistant-services.ts'
 
 describe('serviceOfAddress', () => {
-  it('knows each service by its hosts and the hosts under them', () => {
+  it('knows each service by the hosts its assistant returns to', () => {
     expect(serviceOfAddress('https://claude.ai/api/mcp/auth_callback')).toBe('anthropic')
     expect(serviceOfAddress('https://claude.com/cb')).toBe('anthropic')
-    expect(serviceOfAddress('https://app.claude.ai/cb')).toBe('anthropic')
     expect(serviceOfAddress('https://chatgpt.com/connector_platform_oauth_redirect')).toBe('openai')
     expect(serviceOfAddress('https://chat.openai.com/aip/x/oauth/callback')).toBe('openai')
     expect(serviceOfAddress('https://platform.openai.com/cb')).toBe('openai')
     expect(serviceOfAddress('https://gemini.google.com/cb')).toBe('google')
-    expect(serviceOfAddress('https://vertexaisearch.cloud.google.com/cb')).toBe('google')
     expect(serviceOfAddress('https://copilot.microsoft.com/cb')).toBe('microsoft')
-    expect(serviceOfAddress('https://teams.cloud.microsoft/cb')).toBe('microsoft')
-    expect(serviceOfAddress('https://www.office.com/cb')).toBe('microsoft')
+    expect(serviceOfAddress('https://m365.cloud.microsoft/cb')).toBe('microsoft')
     expect(serviceOfAddress('https://vscode.dev/redirect')).toBe('microsoft')
     expect(serviceOfAddress('https://insiders.vscode.dev/redirect')).toBe('microsoft')
     expect(serviceOfAddress('https://CLAUDE.AI./cb')).toBe('anthropic')
+  })
+
+  it('takes a page anyone can put on a service\'s domain as another app', () => {
+    expect(serviceOfAddress('https://script.google.com/macros/s/x/exec')).toBe('other')
+    expect(serviceOfAddress('https://sites.google.com/cb')).toBe('other')
+    expect(serviceOfAddress('https://vertexaisearch.cloud.google.com/oauth-redirect')).toBe('other')
+    expect(serviceOfAddress('https://forms.office.com/cb')).toBe('other')
+    expect(serviceOfAddress('https://x.vscode.dev/cb')).toBe('other')
+    expect(serviceOfAddress('https://app.claude.ai/cb')).toBe('other')
   })
 
   it('takes look-alikes, this PC and anything not https as another app', () => {

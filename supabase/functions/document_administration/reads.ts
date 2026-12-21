@@ -8,6 +8,7 @@ import { isUuid } from "../_shared/validation.ts";
 import { isPastTheEnd } from "../_shared/paging.ts";
 import { buildDisplayNameMap } from "../_shared/display-names.ts";
 import { inspectionRefusal } from "../_shared/document-rules.ts";
+import { removedFileReadable } from "../_shared/document-handlers.ts";
 import { listJobs, readJob } from "../_shared/job-store.ts";
 import { disposalTeams } from "../_shared/document-disposal.ts";
 import { pathInReach } from "../_shared/document-access.ts";
@@ -64,6 +65,13 @@ export async function handleUrl(reader: Reader, request: Request, params: URLSea
     (readLevel >= LEVEL_ALL || row.file_uploaded_by === callerId || pathInReach(row.path, reader.reach) ||
       (await standingOn(serviceClient, callerId, row))?.right.ok === true);
   if (!row || !visible) return jsonResponse({ error: "Document not found." }, request, 404);
+  try {
+    if (row.archived_at && !(await removedFileReadable(serviceClient, callerId, readLevel, row.family_id, [row.uploaded_by, row.file_uploaded_by]))) {
+      return jsonResponse({ error: "Document not found." }, request, 404);
+    }
+  } catch (removedError) {
+    return internalError(request, removedError, "read document state");
+  }
   const unchecked = inspectionRefusal(row.inspection, row.inspection_note);
   if (unchecked) return jsonResponse({ error: unchecked }, request, 409);
 

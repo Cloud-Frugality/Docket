@@ -53,6 +53,9 @@ function serviceClient(): Promise<ServiceClient> {
   return client
 }
 
+/** The same client, for the tests of other functions' handlers. */
+export const testService = serviceClient
+
 const callers = new Map<PersonKey, BoardCaller>()
 
 /** The context a handler is given for a request by `who`, built as the function's entry builds it. */

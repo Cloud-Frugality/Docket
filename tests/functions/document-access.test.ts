@@ -6,6 +6,10 @@ import {
   RESTRICTED_LIST,
   VIEW_ROWS_ONLY,
   accessChangeRefusal,
+  accessStamp,
+  endNoLaterThan,
+  leavesRestriction,
+  newViewRows,
   mayManageAccess,
   ownWriteRefusal,
   parseAccessPeople,
@@ -17,6 +21,50 @@ import {
 
 const ID = '11111111-1111-4111-8111-111111111111'
 const OTHER = '22222222-2222-4222-8222-222222222222'
+
+const person = (personId: string, canEdit = false, expiresAt: string | null = null) => ({ personId, teamId: null, canEdit, expiresAt })
+
+describe('accessStamp', () => {
+  it('is the same for the same list in any order, and differs when anything in it does', () => {
+    const list = [person(ID), person(OTHER, true)]
+    const stamp = accessStamp(false, list)
+    expect(accessStamp(false, [...list].reverse())).toBe(stamp)
+    expect(accessStamp(true, list)).not.toBe(stamp)
+    expect(accessStamp(false, [person(ID, true), person(OTHER, true)])).not.toBe(stamp)
+    expect(accessStamp(false, [person(ID, false, '2027-01-01T00:00:00.000Z'), person(OTHER, true)])).not.toBe(stamp)
+    expect(accessStamp(false, [person(ID)])).not.toBe(stamp)
+    expect(accessStamp(false, [{ ...person(ID), personId: null, teamId: ID }, person(OTHER, true)])).not.toBe(stamp)
+  })
+})
+
+describe('newViewRows', () => {
+  it('names who is newly given Can view, and who is taken down to it', () => {
+    expect(newViewRows([], [person(ID), person(OTHER, true)])).toEqual([person(ID)])
+    expect(newViewRows([person(ID, true)], [person(ID)])).toEqual([person(ID)])
+    expect(newViewRows([person(ID)], [person(ID, false, '2027-01-01T00:00:00.000Z')])).toEqual([])
+  })
+})
+
+describe('endNoLaterThan', () => {
+  const friday = '2026-12-25T23:59:59.999Z'
+  it("cuts what someone gives to the end of their own access, and leaves others' rows", () => {
+    const old = person(OTHER)
+    expect(endNoLaterThan(friday, [old], [old, person(ID)])).toEqual([old, person(ID, false, friday)])
+    expect(endNoLaterThan(friday, [], [person(ID, false, '2027-01-01T23:59:59.999Z')])[0].expiresAt).toBe(friday)
+    expect(endNoLaterThan(friday, [], [person(ID, false, '2026-12-24T23:59:59.999Z')])[0].expiresAt).toBe('2026-12-24T23:59:59.999Z')
+    expect(endNoLaterThan(null, [], [person(ID)])).toEqual([person(ID)])
+  })
+})
+
+describe('leavesRestriction', () => {
+  it('counts a restriction above, going where there is none', () => {
+    expect(leavesRestriction({ id: ID, lockRoot: OTHER }, false)).toBe(true)
+    expect(leavesRestriction({ id: ID, lockRoot: OTHER }, true)).toBe(false)
+    expect(leavesRestriction({ id: ID, lockRoot: null }, false)).toBe(false)
+    // Its own goes with it.
+    expect(leavesRestriction({ id: ID, lockRoot: ID }, false)).toBe(false)
+  })
+})
 
 describe('parseAccessTarget', () => {
   it('takes a client, engagement or folder by its id', () => {

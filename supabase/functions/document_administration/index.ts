@@ -83,7 +83,9 @@ Deno.serve((request) =>
       const action = params.get("action") ?? "list";
       // The costly reads take a token from the caller's read buckets.
       const heavy = action === "facets" || action === "dashboard" || action === "all_folders" || action === "waiting_count" ||
-        (action === "list" && (params.get("search") ?? "").trim() !== "");
+        action === "column_values" ||
+        // Text looked for inside names and details can't use an index.
+        (action === "list" && ["search", "find", "nameContains"].some((key) => (params.get(key) ?? "").trim() !== ""));
       const within = action === "document_url"
         ? await takeDownloadToken(serviceClient, callerId, downloadCeilingReached(serviceClient, callerId, DOWNLOADS_AN_HOUR))
         : !heavy || await takeHeavyReadToken(serviceClient, callerId);

@@ -199,6 +199,20 @@ describe('macros and programs inside Office files', () => {
     expect(await inspectFile(await zip({ ...DOCX, 'word/_rels/document.xml.rels': rels('image', 'https://example.com/logo.png') }), 'a.docx')).toBeNull()
   })
 
+  it("refuses a picture kept on another computer, which would be sent the reader's sign-in", async () => {
+    const rels = (type: string, target: string, external = true) => `<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"${external ? ' TargetMode="External"' : ''}/></Relationships>`
+    const doc = async (part: string) => inspectFile(await zip({ ...DOCX, 'word/_rels/document.xml.rels': part }), 'a.docx')
+    for (const target of ['\\\\server\\share\\x.png', '//server/share/x.png', 'file://server/share/x.png', 'file:///\\\\server\\share\\x.png', 'file:///%5C%5Cserver%5Cshare%5Cx.png']) {
+      expect(await doc(rels('image', target)), target).toBe(REFUSED.template)
+    }
+    // On the author's own disk, inside the document, or only a link to click.
+    expect(await doc(rels('image', 'file:///C:\\Users\\me\\x.png'))).toBeNull()
+    expect(await doc(rels('image', 'media/image1.png', false))).toBeNull()
+    expect(await doc(rels('hyperlink', '\\\\server\\share\\plan.docx'))).toBeNull()
+    expect(await inspectFile(text('{\\rtf1{\\field{\\*\\fldinst INCLUDEPICTURE "\\\\\\\\\\\\\\\\server\\\\\\\\share\\\\\\\\x.png" \\\\d}}}'), 'a.rtf')).toBe(REFUSED.template)
+    expect(await inspectFile(text('{\\rtf1{\\field{\\*\\fldinst INCLUDEPICTURE "C:\\\\\\\\me\\\\\\\\x.png"}}}'), 'a.rtf')).toBeNull()
+  })
+
   it('refuses an email with a program attached', async () => {
     const eml = (attachment: string) => text(`Received: from mail\r\nSubject: Scope\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Disposition: attachment; ${attachment}\r\n\r\nAAAA\r\n--b--`)
     expect(await inspectFile(eml('filename="update.exe"'), 'a.eml')).toBe(REFUSED.program)

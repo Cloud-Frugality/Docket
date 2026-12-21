@@ -366,11 +366,12 @@ try {
       from jsonb_to_recordset(${json(access)}) as x(folder uuid, family uuid, who text)
       join seed_who w on w.key = x.who;
 
-    insert into public.document_shares (folder_id, family_id, profile_id, team_id)
-    select x.folder, x.family, w.id, t.id
+    insert into public.document_access (folder_id, family_id, profile_id, team_id, can_edit)
+    select x.folder, x.family, w.id, t.id, false
       from jsonb_to_recordset(${json(shares)}) as x(folder uuid, family uuid, who text, team text)
       left join seed_who w on w.key = x.who
-      left join public.teams t on t.name = x.team;
+      left join public.teams t on t.name = x.team
+    on conflict do nothing;
 
     insert into public.document_events (record, document_id, family_id, file_name, action, actor, detail, created_at)
     select x.rec, x.doc, x.family, x.file, x.action, w.id, x.detail, now() - x.days * interval '1 day'

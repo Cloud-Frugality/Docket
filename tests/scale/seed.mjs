@@ -28,7 +28,7 @@ const CHUNK = 20000
 // The free plan stops at 500 MB.
 const MAX_MB = Number(process.env.SCALE_MAX_MB ?? 350)
 
-const TABLES = ['clients', 'engagements', 'document_folders', 'document_access', 'document_shares']
+const TABLES = ['clients', 'engagements', 'document_folders', 'document_access']
 const quiet = (statements) => `
   ${TABLES.map((t) => `alter table public.${t} disable trigger user;`).join('\n  ')}
   alter table public.files disable trigger log_sync;
@@ -44,7 +44,6 @@ const teamOfClient = (c) => `((((${c}) - 1) % ${TEAMS}) + 1)`
 async function wipe() {
   await sql(quiet(`
     delete from public.document_access where ${ours('id')};
-    delete from public.document_shares where ${ours('id')};
     delete from public.files where ${ours('id')};
     delete from public.file_counts where ${ours('id')};
     delete from public.document_folders where ${ours('id')};
@@ -124,16 +123,16 @@ async function seedPlaces() {
       select ${sid('access', '200000 + f')}, ${sid('folder', 'f')}, ${sid('person', `(f * 7) % ${PEOPLE} + 1`)}, f % 200 = 13
         from generate_series(1, ${(ENGAGEMENTS + CLIENTS) * FOLDERS_EACH}) f where f % 100 = 13;
 
-    -- Shares: clients to teams, engagements and folders to people. One in three has run out, one in three ends in 2099.
-    insert into public.document_shares (id, client_id, team_id, expires_at)
-      select ${sid('share', 'c')}, ${sid('client', 'c')}, ${sid('team', `(c + 5) % ${TEAMS} + 1`)}, null
+    -- Can view rows, some with an end: clients to teams, engagements and folders to people. One in three has run out, one in three ends in 2099.
+    insert into public.document_access (id, client_id, team_id, can_edit, expires_at)
+      select ${sid('share', 'c')}, ${sid('client', 'c')}, ${sid('team', `(c + 5) % ${TEAMS} + 1`)}, false, null
         from generate_series(1, ${CLIENTS}) c where c % 100 = 1;
-    insert into public.document_shares (id, engagement_id, profile_id, expires_at)
-      select ${sid('share', '100000 + e')}, ${sid('engagement', 'e')}, ${sid('person', `(e * 11) % ${PEOPLE} + 1`)},
+    insert into public.document_access (id, engagement_id, profile_id, can_edit, expires_at)
+      select ${sid('share', '100000 + e')}, ${sid('engagement', 'e')}, ${sid('person', `(e * 11) % ${PEOPLE} + 1`)}, false,
              case e % 3 when 0 then timestamptz '2020-01-01' when 1 then timestamptz '2099-01-01' end
         from generate_series(1, ${ENGAGEMENTS}) e where e % 40 = 3;
-    insert into public.document_shares (id, folder_id, profile_id, expires_at)
-      select ${sid('share', '200000 + f')}, ${sid('folder', 'f')}, ${sid('person', `(f * 11) % ${PEOPLE} + 1`)},
+    insert into public.document_access (id, folder_id, profile_id, can_edit, expires_at)
+      select ${sid('share', '200000 + f')}, ${sid('folder', 'f')}, ${sid('person', `(f * 11) % ${PEOPLE} + 1`)}, false,
              case f % 3 when 0 then timestamptz '2020-01-01' when 1 then timestamptz '2099-01-01' end
         from generate_series(1, ${(ENGAGEMENTS + CLIENTS) * FOLDERS_EACH}) f where f % 300 = 1;
   `))
@@ -217,8 +216,8 @@ async function seedFiles(from, to) {
     -- A few files have someone from anywhere added, and a few are shared.
     insert into public.document_access (id, family_id, profile_id, can_edit)
       select ${sid('access', '1000000 + n')}, ${sid('family', 'n')}, ${sid('person', `h % ${PEOPLE} + 1`)}, n % 1000 = 0 from fam where n % 500 = 0;
-    insert into public.document_shares (id, family_id, profile_id, expires_at)
-      select ${sid('share', '1000000 + n')}, ${sid('family', 'n')}, ${sid('person', `h % ${PEOPLE} + 1`)},
+    insert into public.document_access (id, family_id, profile_id, can_edit, expires_at)
+      select ${sid('share', '1000000 + n')}, ${sid('family', 'n')}, ${sid('person', `h % ${PEOPLE} + 1`)}, false,
              case n % 3 when 0 then timestamptz '2020-01-01' when 1 then timestamptz '2099-01-01' end
         from fam where n % 700 = 0 and not locked;
   `))
