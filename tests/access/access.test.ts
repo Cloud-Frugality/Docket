@@ -30,6 +30,8 @@ const inTeam = (who: PersonKey, it: Item) => it.team in person(who).teams
 const adminOf = (who: PersonKey, it: Item) => globalAdmin(who) || person(who).teams[it.team] === 'team_admin'
 const uploaded = (who: PersonKey, it: Item) => it.versions.some((v) => v.by === who)
 const addedOn = (who: PersonKey, path: Item[]) => path.some((p) => who in p.added)
+const teamOn = (who: PersonKey, path: Item[], grant?: 'edit') =>
+  path.some((p) => Object.entries(p.addedTeams).some(([team, given]) => team in person(who).teams && (!grant || given === grant)))
 const sharedOn = (who: PersonKey, path: Item[]) =>
   path.some((p) => p.shares.some((s) => s.ends !== 'past' && (s.to === who || (s.to.startsWith('team ') && s.to.slice(5) in person(who).teams))))
 
@@ -78,7 +80,7 @@ describe('rules that hold over the whole world', () => {
   it('outside your teams you see only what you uploaded, are added to or are shared', () => {
     expect(violations((who, it_) =>
       sees(who, it_) && !globalAdmin(who) && !inTeam(who, it_) &&
-      !uploaded(who, it_) && !addedOn(who, pathUp(it_)) && !sharedOn(who, pathUp(it_)))).toEqual([])
+      !uploaded(who, it_) && !addedOn(who, pathUp(it_)) && !sharedOn(who, pathUp(it_)) && !teamOn(who, pathUp(it_)))).toEqual([])
   })
 
   it('nothing at or under a lock is seen without being added at or below the lock', () => {
@@ -86,14 +88,15 @@ describe('rules that hold over the whole world', () => {
       if (!sees(who, it_) || adminOf(who, it_) || uploaded(who, it_)) return false
       const path = pathUp(it_)
       // Every lock on the way up needs the person added somewhere from the item up to it.
-      return path.some((lock, i) => lock.locked && !addedOn(who, path.slice(0, i + 1)))
+      const listed = (above: Item[]) => addedOn(who, above) || sharedOn(who, above) || teamOn(who, above)
+      return path.some((lock, i) => lock.locked && !listed(path.slice(0, i + 1)))
     })).toEqual([])
   })
 
   it('a share never lets anyone change anything', () => {
     expect(violations((who, it_) =>
       edits(who, it_) && !adminOf(who, it_) && !inTeam(who, it_) && it_.versions[0]?.by !== who &&
-      !pathUp(it_).some((p) => p.added[who] === 'edit'))).toEqual([])
+      !pathUp(it_).some((p) => p.added[who] === 'edit') && !teamOn(who, pathUp(it_), 'edit'))).toEqual([])
   })
 
   it('a share that has run out opens nothing', () => {

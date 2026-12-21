@@ -35,16 +35,16 @@ export const EXPECTED: Record<string, string> = {
   F2:                 'E    E    E    E    E    -    V    -    V',
   F3:                 'E    E    E    E    E    -    V    -    V',
   msa:                'E    E    E    E    E    -    V    -    V', // Owen is added to F1, so it is in his reach
-  // A locked folder, Abby added Can edit. The shares to Ben (folder and file) and Nora's on the client stop at the lock.
-  FL:                 'E    E    -    -    E    -    -    -    -',
-  note:               'E    E    -    -    E    -    -    -    -',
-  FLi:                'E    E    -    -    E    -    -    -    -',
-  inner:              'E    E    -    V    E    -    -    -    -', // Max uploaded it: he sees it, and changes follow the folder
+  // A locked folder, Abby added Can edit and Ben listed Can view on it (and on a file inside). Nora's row on the client stops at the lock.
+  FL:                 'E    E    -    -    E    V    -    -    -',
+  note:               'E    E    -    -    E    V    -    -    -',
+  FLi:                'E    E    -    -    E    V    -    -    -',
+  inner:              'E    E    -    V    E    V    -    -    -', // Max uploaded it: he sees it, and changes follow the folder
   profile:            'E    E    E    V    E    -    V    -    -', // Max is added Can view to the file itself
   old:                'E    E    E    E    E    -    V    -    -', // in the bin
   // A locked file. Mia uploaded its first version, so it is hers, every version;
-  // Max uploaded its second and gets nothing from that. Abby is added Can view.
-  salary:             'E    E    E    -    V    -    -    -    -',
+  // Max uploaded its second and gets nothing from that. Abby and Ben are listed Can view.
+  salary:             'E    E    E    -    V    V    -    -    -',
   E1:                 'E    E    E    E    E    -    V    -    E',
   EF1:                'E    E    E    E    E    -    V    -    E',
   binned:             'E    E    E    E    E    -    V    -    -', // in the bin
@@ -60,7 +60,7 @@ export const EXPECTED: Record<string, string> = {
   E2F1:               'E    E    -    V    -    E    -    -    -',
   E2F2:               'E    E    -    V    -    E    -    -    -',
   bid:                'E    E    -    V    -    E    -    -    -',
-  terms:              'E    E    -    V    -    -    -    -    -', // the share to Lee is inside a lock
+  terms:              'E    E    -    V    -    -    -    V    -', // Lee is listed on the file, below the lock
   // Lee's uploads, from before he left team A.
   E3:                 'E    E    E    E    E    -    V    -    E',
   lee1:               'E    E    E    E    E    -    V    V    -',
@@ -97,6 +97,10 @@ export const EXPECTED: Record<string, string> = {
   C1:                 'E    -    -    -    -    -    -    -    -',
   C1E1:               'E    -    -    -    -    -    -    -    -',
   solo:               'E    -    -    -    -    -    -    -    -',
+  lentview:           'E    V    V    V    V    -    -    -    V', // team A is listed Can view on the file alone
+  // Restricted, team B listed Can edit. Nora's row ran out in 2020.
+  C1F:                'E    -    -    -    E    E    -    -    -',
+  lent:               'E    -    -    -    E    E    -    -    -',
 }
 
 export interface Expected {

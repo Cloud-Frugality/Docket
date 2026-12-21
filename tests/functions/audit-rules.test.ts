@@ -9,6 +9,9 @@ import {
   entryOf,
   parseAuditFilters,
   parseCursor,
+  dashboardFilterText,
+  parseDashboardDays,
+  parseDashboardFilter,
   parseLimit,
   parseScope,
   plainName,
@@ -244,5 +247,62 @@ describe('the CSV', () => {
       '2026-12-11 01:15:00,Docket (automatic),Deleted,File,Old.pdf,,,,,After 30 days in the recycle bin\r\n',
     )
     expect(csvOf([])).toBe('When (UTC),Who,Action,Kind,Item,Team,Client,Project,Board,Detail\r\n')
+  })
+})
+
+describe('parseDashboardDays', () => {
+  it('takes the spans the dashboard offers, and 30 days when none is named', () => {
+    expect(parseDashboardDays(null)).toEqual({ ok: true, days: 30 })
+    expect(parseDashboardDays('')).toEqual({ ok: true, days: 30 })
+    for (const days of [7, 30, 90, 365]) expect(parseDashboardDays(String(days))).toEqual({ ok: true, days })
+  })
+
+  it('refuses any other span', () => {
+    for (const raw of ['0', '31', '-7', 'week', '3650']) {
+      expect(parseDashboardDays(raw)).toEqual({ ok: false, error: 'days must be 7, 30, 90 or 365.' })
+    }
+  })
+})
+
+describe('parseDashboardFilter', () => {
+  const person = 'ACCE5500-0002-4000-8000-000000050000'
+  const client = '21be0758-a725-43fb-9b9e-580b9f55acd3'
+
+  it('is no filter when nothing is sent', () => {
+    expect(parseDashboardFilter({ action: 'dashboard', scope: 'all', days: '30' })).toEqual({ ok: true, filter: {} })
+  })
+
+  it('takes each pick, ids in lower case', () => {
+    expect(parseDashboardFilter({
+      person, did: 'card_moved', from: '2026-12-01', endings: '["PDF",""]', client, category: 'none', status: 'Final', approval: 'sent_back',
+    })).toEqual({
+      ok: true,
+      filter: {
+        person: person.toLowerCase(), action: 'card_moved', from: '2026-12-01', endings: ['pdf', ''], client, category: 'none', status: 'Final', approval: 'sent_back',
+      },
+    })
+    expect(parseDashboardFilter({ category: client })).toEqual({ ok: true, filter: { category: client } })
+  })
+
+  it('refuses what is not what it should be', () => {
+    expect(parseDashboardFilter({ person: 'sam' })).toEqual({ ok: false, error: 'person must be an id.' })
+    expect(parseDashboardFilter({ client: "x' or 1=1" })).toEqual({ ok: false, error: 'client must be an id.' })
+    expect(parseDashboardFilter({ did: 'Opened!' })).toEqual({ ok: false, error: 'did must be an action.' })
+    expect(parseDashboardFilter({ from: '1 Dec' })).toEqual({ ok: false, error: 'from must be a date, as 2026-12-31.' })
+    expect(parseDashboardFilter({ category: 'contracts' })).toEqual({ ok: false, error: 'category must be an id, or none.' })
+    expect(parseDashboardFilter({ approval: 'maybe' })).toEqual({ ok: false, error: 'approval must be none, pending, approved or sent_back.' })
+    expect(parseDashboardFilter({ status: 'x'.repeat(61) })).toEqual({ ok: false, error: 'status is too long.' })
+    for (const endings of ['pdf', '[]', '[1]', '{"a":1}', JSON.stringify(Array(61).fill('pdf'))]) {
+      expect(parseDashboardFilter({ endings })).toEqual({ ok: false, error: 'endings must be a list of up to 60 file endings.' })
+    }
+  })
+})
+
+describe('dashboardFilterText', () => {
+  it('names what a read was narrowed by', () => {
+    expect(dashboardFilterText({})).toBe('')
+    expect(dashboardFilterText({ person: 'p' })).toBe(', narrowed by person')
+    expect(dashboardFilterText({ endings: ['pdf'], client: 'c' })).toBe(', narrowed by file type and client')
+    expect(dashboardFilterText({ person: 'p', action: 'opened', status: 'Final' })).toBe(', narrowed by person, action and status')
   })
 })

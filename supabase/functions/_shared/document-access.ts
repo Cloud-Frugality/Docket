@@ -26,18 +26,108 @@ export function parseAccessTarget(raw: { kind?: unknown; id?: unknown; record?: 
   return { kind, id: raw.id, record: raw.record };
 }
 
-/** The people to add, one row each; the same person twice keeps Can edit if either says so. */
-export function parseAccessPeople(raw: unknown): { personId: string; canEdit: boolean }[] | { error: string } {
+/** A row of an item's access list: a person or a team, Can edit or not, and until when (null for good). */
+export interface AccessPerson {
+  personId: string | null;
+  teamId: string | null;
+  canEdit: boolean;
+  expiresAt: string | null;
+}
+
+/** What names a row: the person or the team it is for. */
+export const accessKey = (row: { personId: string | null; teamId: string | null }): string =>
+  row.personId ? `p:${row.personId}` : `t:${row.teamId}`;
+
+/**
+ * The list to save, one row a person or team; the same one twice keeps Can edit if either says so, and the
+ * later end (for good beating any day). An end is a day (kept as its last moment, UTC) or a time; one already
+ * past is kept, as it opens nothing, so a list with someone who has run out can be saved again.
+ */
+export function parseAccessPeople(raw: unknown): AccessPerson[] | { error: string } {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) return { error: "people must be a list." };
-  const byId = new Map<string, boolean>();
+  const byKey = new Map<string, AccessPerson>();
   for (const entry of raw) {
-    const person = entry && typeof entry === "object" ? entry as Record<string, unknown> : {};
-    if (!isId(person.personId)) return { error: "Everyone added needs a valid personId." };
-    byId.set(person.personId, byId.get(person.personId) === true || person.canEdit === true);
+    const row = entry && typeof entry === "object" ? entry as Record<string, unknown> : {};
+    const personId = isId(row.personId) ? row.personId : null;
+    const teamId = isId(row.teamId) ? row.teamId : null;
+    if ((personId === null) === (teamId === null)) return { error: "Each row needs one valid personId or teamId." };
+    let expiresAt: string | null = null;
+    if (row.expiresAt !== undefined && row.expiresAt !== null && row.expiresAt !== "") {
+      const text = typeof row.expiresAt === "string" ? row.expiresAt.trim() : "";
+      const at = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T23:59:59.999Z`) : new Date(text);
+      if (text === "" || Number.isNaN(at.getTime())) return { error: "An end date must be a date." };
+      expiresAt = at.toISOString();
+    }
+    const key = accessKey({ personId, teamId });
+    const was = byKey.get(key);
+    byKey.set(key, {
+      personId,
+      teamId,
+      canEdit: was?.canEdit === true || row.canEdit === true,
+      expiresAt: was === undefined ? expiresAt : was.expiresAt === null || expiresAt === null ? null : was.expiresAt > expiresAt ? was.expiresAt : expiresAt,
+    });
   }
-  if (byId.size > MAX_PEOPLE) return { error: "That is too many people." };
-  return [...byId].map(([personId, canEdit]) => ({ personId, canEdit }));
+  if (byKey.size > MAX_PEOPLE) return { error: "That is too many people and teams." };
+  return [...byKey.values()];
+}
+
+export const PAST_END = "An end date can't be in the past.";
+
+/**
+ * An end newly set, or moved, to a day already over is refused; one that was already past and is sent back
+ * as it was is kept. A day's grace, as the day is the PC's own and is kept as its last moment in UTC.
+ */
+export function pastEndRefusal(before: readonly AccessPerson[], after: readonly AccessPerson[], now: Date): string | null {
+  const was = new Map(before.map((row) => [accessKey(row), row]));
+  const day = (end: string | null) => (end === null ? null : end.slice(0, 10));
+  const oldest = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+  for (const row of after) {
+    if (row.expiresAt === null || row.expiresAt >= oldest) continue;
+    const old = was.get(accessKey(row));
+    if (!old || day(old.expiresAt) !== day(row.expiresAt)) return PAST_END;
+  }
+  return null;
+}
+
+export const MANAGERS_ONLY = "Only the team's admins or a global admin can restrict this or change who has access. A file's uploader can for their own file, until an admin has.";
+export const VIEW_ROWS_ONLY = "You can give people and teams Can View access, and change or take back what you gave. Anything else is for the team's admins or a global admin.";
+export const RESTRICTED_LIST = "Only the team's admins or a global admin can change who has access to something restricted.";
+
+/**
+ * Why a save of an item's access is refused, or null. Whoever manages it (its team's admins, global admins,
+ * a file's uploader until an admin has) may do anything. Someone who can only edit it may give Can view
+ * rows and change or take back the rows they gave, where nothing is restricted; never the restriction,
+ * Can edit, someone else's row, or themselves.
+ */
+export function accessChangeRefusal(input: {
+  manager: boolean;
+  /** Can edit the item and has Documents write. */
+  mayAdd: boolean;
+  /** Restricted here or above. */
+  locked: boolean;
+  callerId: string;
+  restrictedNow: boolean;
+  restrictedWanted: boolean;
+  before: readonly (AccessPerson & { addedBy: string | null })[];
+  after: readonly AccessPerson[];
+}): string | null {
+  if (input.manager) return null;
+  if (!input.mayAdd) return MANAGERS_ONLY;
+  if (input.restrictedNow !== input.restrictedWanted) return MANAGERS_ONLY;
+  if (input.locked) return RESTRICTED_LIST;
+  const was = new Map(input.before.map((row) => [accessKey(row), row]));
+  const day = (end: string | null) => (end === null ? null : end.slice(0, 10));
+  for (const row of input.after) {
+    const old = was.get(accessKey(row));
+    was.delete(accessKey(row));
+    if (old && old.canEdit === row.canEdit && day(old.expiresAt) === day(row.expiresAt)) continue;
+    if (row.canEdit || row.personId === input.callerId) return VIEW_ROWS_ONLY;
+    if (old && old.addedBy !== input.callerId) return VIEW_ROWS_ONLY;
+  }
+  // What is left was taken off.
+  for (const old of was.values()) if (old.addedBy !== input.callerId) return VIEW_ROWS_ONLY;
+  return null;
 }
 
 /**
@@ -53,18 +143,7 @@ export function mayManageAccess(input: {
   return input.globalAdmin || (!!input.teamId && input.adminTeamIds.includes(input.teamId)) || input.uploadedByCaller;
 }
 
-/** Taking a share back: whoever gave it, the item's team admins, global admins. */
-export function mayRemoveShare(input: {
-  callerId: string;
-  sharedBy: string | null;
-  globalAdmin: boolean;
-  adminTeamIds: readonly string[];
-  teamId: string | null;
-}): boolean {
-  return input.sharedBy === input.callerId || input.globalAdmin || (!!input.teamId && input.adminTeamIds.includes(input.teamId));
-}
-
-export const OWN_FILES_ONLY = "You can only share, lock or add people to files you uploaded.";
+export const OWN_FILES_ONLY = "You can only change who has access to files you uploaded.";
 
 /**
  * At Documents write Own, sharing, locking and adding people are for the
@@ -77,27 +156,13 @@ export function ownWriteRefusal(writeLevel: number, kind: AccessKind, uploadedBy
   return kind === "file" && uploadedByCaller ? null : OWN_FILES_ONLY;
 }
 
-export const LOCKED_SHARE = "A locked item can't be shared. Add the person to it instead.";
 export const VIEW_ONLY = "You can view this file but not change it.";
 
-/**
- * When a share runs out, as stored: null for never. A date alone lasts to the
- * end of that day (UTC). It has to be in the future.
- */
-export function parseShareExpiry(raw: unknown, now: Date): { ok: true; expiresAt: string | null } | { ok: false; error: string } {
-  if (raw === undefined || raw === null || raw === "") return { ok: true, expiresAt: null };
-  if (typeof raw !== "string") return { ok: false, error: "expiresAt must be a date." };
-  const text = raw.trim();
-  const at = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T23:59:59.999Z`) : new Date(text);
-  if (Number.isNaN(at.getTime())) return { ok: false, error: "expiresAt must be a date." };
-  if (at.getTime() <= now.getTime()) return { ok: false, error: "A share has to end in the future." };
-  return { ok: true, expiresAt: at.toISOString() };
-}
-
-/** What a file's history says when its lock or people change. */
-export function accessSummary(restricted: boolean, people: number): string {
-  const added = people === 0 ? "nobody added" : `${people} ${people === 1 ? "person" : "people"} added`;
-  return `${restricted ? "Locked" : "Not locked"}, ${added}`;
+/** What a file's history says when its access changes. */
+export function accessSummary(restricted: boolean, people: number, teams: number): string {
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const listed = [people > 0 ? count(people, "person", "people") : "", teams > 0 ? count(teams, "team", "teams") : ""].filter(Boolean).join(" and ");
+  return `${restricted ? "Restricted" : "Open to the team"}, ${listed || "nobody"} listed`;
 }
 
 /**

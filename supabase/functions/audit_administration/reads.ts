@@ -5,7 +5,9 @@ import { callerLevel, LEVEL_OWN } from "../_shared/permissions.ts";
 import { clientsFor, engagementsFor, registerFor } from "../_shared/document-access-load.ts";
 import { boardLevel, BOARDS_OFF, homeSeen, type AccessEntry, type AccessKind } from "../_shared/boards.ts";
 import { writeAudit } from "../_shared/audit.ts";
-import { cursorOf, HISTORY_KINDS, MAX_AUDIT_PEOPLE, MAX_ITEM_ENTRIES, parseCursor, parseLimit, recordHistoryRefusal, searchText } from "../_shared/audit-rules.ts";
+import {
+  cursorOf, dashboardFilterText, DASHBOARD_SCOPE, HISTORY_KINDS, MAX_AUDIT_PEOPLE, MAX_ITEM_ENTRIES, parseCursor, parseDashboardDays, parseDashboardFilter, parseLimit, recordHistoryRefusal, searchText,
+} from "../_shared/audit-rules.ts";
 import { checkedSearch, readRows, toLines, type AuditContext, type Row } from "./context.ts";
 
 // The audit log's reads.
@@ -86,6 +88,45 @@ export async function readPeople(ctx: AuditContext, params: URLSearchParams): Pr
   const { data, error } = await serviceClient.rpc("audit_people", { p_team: search.scope.teamId, p_engagement: search.scope.engagementId, p_limit: MAX_AUDIT_PEOPLE });
   if (error) return internalError(request, error, "audit people");
   return jsonResponse({ people: ((data ?? []) as Row[]).map((p) => ({ id: p.id, name: p.name ?? "Unknown" })) }, request);
+}
+
+/**
+ * GET ?action=dashboard&scope=all|team&id=&days=7|30|90|365&zone=: the dashboard's numbers for everything or
+ * one team: what is held (files, storage, kinds, categories, statuses, the largest clients), and what happened
+ * in the last `days` (files added over time, the most active people, what was done, the files opened most).
+ * `cards` is the same for the boards' cards: open, overdue, added and finished, by person, board, priority and status.
+ * A click on it narrows it (`person`, `did`, `from`, `endings`, `client`, `category`, `status`, `approval`):
+ * every number then counts only what matches, but the chart a pick was made on, which keeps its other marks.
+ * It names people, so it is for whoever may read that scope's log, and reading it is written to the log.
+ */
+export async function readDashboard(ctx: AuditContext, params: URLSearchParams): Promise<Response> {
+  const { request, serviceClient, callerId } = ctx;
+  if (params.get("scope") === "project") return jsonResponse({ error: DASHBOARD_SCOPE }, request, 400);
+  const days = parseDashboardDays(params.get("days"));
+  if (!days.ok) return jsonResponse({ error: days.error }, request, 400);
+  const picked = parseDashboardFilter(Object.fromEntries(params));
+  if (!picked.ok) return jsonResponse({ error: picked.error }, request, 400);
+  const search = await checkedSearch(ctx, { scope: params.get("scope"), id: params.get("id"), zone: params.get("zone") });
+  if (search instanceof Response) return search;
+  try {
+    // The files' numbers and the cards', counted side by side.
+    const asked = { p_team: search.scope.teamId, p_days: days.days, p_zone: search.zone, p_filter: picked.filter };
+    const [files, cards] = await Promise.all([serviceClient.rpc("dashboard_summary", asked), serviceClient.rpc("dashboard_cards", asked)]);
+    if (files.error) throw files.error;
+    if (cards.error) throw cards.error;
+    const data = { ...(files.data as Row), cards: cards.data };
+    await writeAudit(serviceClient, {
+      actor: callerId,
+      action: "audit_viewed",
+      kind: "audit_log",
+      targetName: search.scope.label,
+      teamId: search.scope.teamId,
+      detail: `Dashboard for ${search.scope.label}, the last ${days.days} days${dashboardFilterText(picked.filter)}` + (ctx.via ? `. By the assistant "${ctx.via}"` : ""),
+    });
+    return jsonResponse(data, request);
+  } catch (error) {
+    return internalError(request, error, "dashboard");
+  }
 }
 
 /** The file an id names (a version's or the file's own), if the caller may see it. Throws on a read error. */

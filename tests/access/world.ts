@@ -47,6 +47,11 @@ interface Options {
   locked?: boolean
   /** People added to the item. */
   added?: Partial<Record<PersonKey, 'view' | 'edit'>>
+  /** Teams listed on the item. */
+  addedTeams?: Partial<Record<TeamKey, 'view' | 'edit'>>
+  /** People listed on the item whose end has passed. */
+  ended?: PersonKey[]
+  /** Can view rows, to a person or a team, with an end or none. They were shares once; now they are rows of the same list. */
   shares?: Share[]
   /** A file whose lock and people an admin set. */
   byAdmin?: boolean
@@ -174,6 +179,12 @@ const TREE: Node[] = [
   client('C1', 'C', 'Gamma Client', {}, [
     engagement('C1E1', 'Solo', {}, [
       file('solo', 'solo.pdf', ['gail']),
+      // Team A is listed on the file alone, Can view.
+      file('lentview', 'lent-view.pdf', ['gail'], { addedTeams: { A: 'view' } }),
+    ]),
+    // Restricted, with team B listed Can edit. Nora was listed too, until 2020.
+    folder('C1F', 'Lent', { locked: true, addedTeams: { B: 'edit' }, ended: ['nora'] }, [
+      file('lent', 'lent.pdf', ['gail']),
     ]),
   ]),
 ]
@@ -193,6 +204,8 @@ export interface Item {
   locked: boolean
   byAdmin: boolean
   added: Partial<Record<PersonKey, 'view' | 'edit'>>
+  addedTeams: Partial<Record<TeamKey, 'view' | 'edit'>>
+  ended: PersonKey[]
   shares: Share[]
   versions: (Version & { id: string })[]
 }
@@ -231,6 +244,8 @@ function flatten(): Item[] {
       locked: node.locked === true,
       byAdmin: node.byAdmin === true,
       added: node.added ?? {},
+      addedTeams: node.addedTeams ?? {},
+      ended: node.ended ?? [],
       shares: node.shares ?? [],
       versions: (node.versions ?? []).map((v, i) => ({ ...v, id: makeId('version', n, i + 1) })),
     }

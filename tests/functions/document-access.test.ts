@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   accessSummary,
-  LOCKED_SHARE,
+  MANAGERS_ONLY,
+  PAST_END,
+  RESTRICTED_LIST,
+  VIEW_ROWS_ONLY,
+  accessChangeRefusal,
   mayManageAccess,
-  mayRemoveShare,
   ownWriteRefusal,
   parseAccessPeople,
   parseAccessTarget,
-  parseShareExpiry,
+  pastEndRefusal,
   pathInReach,
   placeRefusal,
 } from '../../supabase/functions/_shared/document-access.ts'
@@ -33,11 +36,43 @@ describe('parseAccessTarget', () => {
 })
 
 describe('parseAccessPeople', () => {
+  const P = (personId: string, canEdit = false, expiresAt: string | null = null) => ({ personId, teamId: null, canEdit, expiresAt })
+
   it('keeps one row a person, Can edit if either asked for it', () => {
-    expect(parseAccessPeople([{ personId: ID }, { personId: ID, canEdit: true }, { personId: OTHER, canEdit: false }])).toEqual([
-      { personId: ID, canEdit: true },
-      { personId: OTHER, canEdit: false },
+    expect(parseAccessPeople([{ personId: ID }, { personId: ID, canEdit: true }, { personId: OTHER, canEdit: false }])).toEqual([P(ID, true), P(OTHER)])
+  })
+
+  it('takes a team as a row of its own, apart from a person of the same id', () => {
+    expect(parseAccessPeople([{ teamId: ID, canEdit: true }, { personId: ID }])).toEqual([
+      { personId: null, teamId: ID, canEdit: true, expiresAt: null },
+      P(ID),
     ])
+  })
+
+  it('refuses a row that names both or neither', () => {
+    expect(parseAccessPeople([{ personId: ID, teamId: OTHER }])).toHaveProperty('error')
+    expect(parseAccessPeople([{ canEdit: true }])).toHaveProperty('error')
+  })
+
+  it('keeps a day as its last moment, and a time as it is', () => {
+    expect(parseAccessPeople([{ personId: ID, expiresAt: '2027-01-31' }, { personId: OTHER, expiresAt: '2027-02-01T09:00:00Z' }])).toEqual([
+      P(ID, false, '2027-01-31T23:59:59.999Z'),
+      P(OTHER, false, '2027-02-01T09:00:00.000Z'),
+    ])
+  })
+
+  it('keeps an end already past, so a list with someone run out saves again', () => {
+    expect(parseAccessPeople([{ personId: ID, expiresAt: '2001-01-01' }])).toEqual([P(ID, false, '2001-01-01T23:59:59.999Z')])
+  })
+
+  it('takes the later end when a person comes twice, for good beating any day', () => {
+    expect(parseAccessPeople([{ personId: ID, expiresAt: '2027-01-01' }, { personId: ID, expiresAt: '2027-03-01' }])).toEqual([P(ID, false, '2027-03-01T23:59:59.999Z')])
+    expect(parseAccessPeople([{ personId: ID, expiresAt: '2027-01-01' }, { personId: ID }])).toEqual([P(ID)])
+  })
+
+  it('refuses an end that is not a date', () => {
+    expect(parseAccessPeople([{ personId: ID, expiresAt: 'soon' }])).toEqual({ error: 'An end date must be a date.' })
+    expect(parseAccessPeople([{ personId: ID, expiresAt: 5 }])).toEqual({ error: 'An end date must be a date.' })
   })
 
   it('treats nothing sent as nobody', () => {
@@ -47,6 +82,50 @@ describe('parseAccessPeople', () => {
   it('refuses a bad list or a bad id', () => {
     expect(parseAccessPeople('x')).toHaveProperty('error')
     expect(parseAccessPeople([{ personId: 'x' }])).toHaveProperty('error')
+  })
+})
+
+describe('accessChangeRefusal', () => {
+  const ME = '33333333-3333-4333-8333-333333333333'
+  const row = (personId: string, canEdit = false, expiresAt: string | null = null) => ({ personId, teamId: null, canEdit, expiresAt })
+  const team = (teamId: string, canEdit = false) => ({ personId: null, teamId, canEdit, expiresAt: null })
+  const base = { manager: false, mayAdd: true, locked: false, callerId: ME, restrictedNow: false, restrictedWanted: false, before: [], after: [] }
+
+  it('lets whoever manages it do anything', () => {
+    expect(accessChangeRefusal({ ...base, manager: true, mayAdd: false, locked: true, restrictedWanted: true, after: [row(ID, true), team(OTHER, true)] })).toBeNull()
+  })
+
+  it('refuses someone who can neither manage nor edit', () => {
+    expect(accessChangeRefusal({ ...base, mayAdd: false, after: [row(ID)] })).toBe(MANAGERS_ONLY)
+  })
+
+  it('lets an editor give Can view to people and teams', () => {
+    expect(accessChangeRefusal({ ...base, after: [row(ID), team(OTHER)] })).toBeNull()
+  })
+
+  it('never lets an editor restrict, give Can edit or list themselves', () => {
+    expect(accessChangeRefusal({ ...base, restrictedWanted: true })).toBe(MANAGERS_ONLY)
+    expect(accessChangeRefusal({ ...base, after: [row(ID, true)] })).toBe(VIEW_ROWS_ONLY)
+    expect(accessChangeRefusal({ ...base, after: [row(ME)] })).toBe(VIEW_ROWS_ONLY)
+  })
+
+  it('leaves rows untouched alone, whoever gave them', () => {
+    const theirs = { ...row(ID, true, '2027-01-31T23:59:59.999Z'), addedBy: OTHER }
+    expect(accessChangeRefusal({ ...base, before: [theirs], after: [row(ID, true, '2027-01-31T23:59:59.999Z'), row(OTHER)] })).toBeNull()
+  })
+
+  it('lets an editor change the end of, or take back, only what they gave', () => {
+    const mine = { ...row(ID), addedBy: ME }
+    const theirs = { ...row(OTHER), addedBy: OTHER }
+    expect(accessChangeRefusal({ ...base, before: [mine, theirs], after: [row(ID, false, '2027-01-31T23:59:59.999Z'), row(OTHER)] })).toBeNull()
+    expect(accessChangeRefusal({ ...base, before: [mine, theirs], after: [row(OTHER)] })).toBeNull()
+    expect(accessChangeRefusal({ ...base, before: [mine, theirs], after: [row(ID)] })).toBe(VIEW_ROWS_ONLY)
+    expect(accessChangeRefusal({ ...base, before: [mine, theirs], after: [row(ID), row(OTHER, false, '2027-01-31T23:59:59.999Z')] })).toBe(VIEW_ROWS_ONLY)
+  })
+
+  it('leaves the list of something restricted to whoever manages it', () => {
+    expect(accessChangeRefusal({ ...base, locked: true, after: [row(ID)] })).toBe(RESTRICTED_LIST)
+    expect(accessChangeRefusal({ ...base, locked: true, restrictedNow: true, restrictedWanted: true, after: [row(ID)] })).toBe(RESTRICTED_LIST)
   })
 })
 
@@ -65,58 +144,12 @@ describe('mayManageAccess', () => {
   })
 })
 
-describe('mayRemoveShare', () => {
-  const base = { callerId: 'me', sharedBy: 'ann', globalAdmin: false, adminTeamIds: [] as string[], teamId: 't1' }
-
-  it('lets whoever shared it take it back', () => {
-    expect(mayRemoveShare({ ...base, sharedBy: 'me' })).toBe(true)
-    expect(mayRemoveShare(base)).toBe(false)
-  })
-
-  it('lets the team admins and global admins take it back', () => {
-    expect(mayRemoveShare({ ...base, adminTeamIds: ['t1'] })).toBe(true)
-    expect(mayRemoveShare({ ...base, adminTeamIds: ['t2'] })).toBe(false)
-    expect(mayRemoveShare({ ...base, globalAdmin: true })).toBe(true)
-  })
-})
-
-describe('parseShareExpiry', () => {
-  const now = new Date('2026-11-28T10:00:00Z')
-
-  it('takes no end date as never', () => {
-    expect(parseShareExpiry(undefined, now)).toEqual({ ok: true, expiresAt: null })
-    expect(parseShareExpiry('', now)).toEqual({ ok: true, expiresAt: null })
-  })
-
-  it('lets a share run to the end of the day named', () => {
-    expect(parseShareExpiry('2026-12-01', now)).toEqual({ ok: true, expiresAt: '2026-12-01T23:59:59.999Z' })
-    expect(parseShareExpiry('2026-11-28', now)).toEqual({ ok: true, expiresAt: '2026-11-28T23:59:59.999Z' })
-  })
-
-  it('takes a full time too', () => {
-    expect(parseShareExpiry('2026-11-28T12:00:00Z', now)).toEqual({ ok: true, expiresAt: '2026-11-28T12:00:00.000Z' })
-  })
-
-  it('refuses the past and nonsense', () => {
-    expect(parseShareExpiry('2026-11-27', now).ok).toBe(false)
-    expect(parseShareExpiry('2026-11-28T09:00:00Z', now).ok).toBe(false)
-    expect(parseShareExpiry('soon', now).ok).toBe(false)
-    expect(parseShareExpiry(5, now).ok).toBe(false)
-  })
-})
-
-describe('the locked share message', () => {
-  it('says what to do instead, without an em dash', () => {
-    expect(LOCKED_SHARE).toBe("A locked item can't be shared. Add the person to it instead.")
-    expect(LOCKED_SHARE).not.toMatch(/—/)
-  })
-})
-
 describe('accessSummary', () => {
-  it('says whether it is locked and how many are added', () => {
-    expect(accessSummary(true, 1)).toBe('Locked, 1 person added')
-    expect(accessSummary(false, 3)).toBe('Not locked, 3 people added')
-    expect(accessSummary(true, 0)).toBe('Locked, nobody added')
+  it('says whether it is restricted and who is listed', () => {
+    expect(accessSummary(true, 1, 0)).toBe('Restricted, 1 person listed')
+    expect(accessSummary(false, 3, 1)).toBe('Open to the team, 3 people and 1 team listed')
+    expect(accessSummary(false, 0, 2)).toBe('Open to the team, 2 teams listed')
+    expect(accessSummary(true, 0, 0)).toBe('Restricted, nobody listed')
   })
 })
 
@@ -173,5 +206,28 @@ describe('ownWriteRefusal', () => {
     expect(ownWriteRefusal(ALL, 'client', false, false)).toBeNull()
     expect(ownWriteRefusal(ALL, 'file', false, false)).toBeNull()
     expect(ownWriteRefusal(0, 'folder', false, false)).toBeNull()
+  })
+})
+
+describe('pastEndRefusal', () => {
+  const now = new Date('2026-12-19T10:00:00Z')
+  const row = (expiresAt: string | null) => ({ personId: ID, teamId: null, canEdit: false, expiresAt })
+
+  it('refuses a new end that is already over', () => {
+    expect(pastEndRefusal([], [row('2026-12-02T23:59:59.999Z')], now)).toBe(PAST_END)
+  })
+
+  it('refuses an end moved to a day already over', () => {
+    expect(pastEndRefusal([row('2027-01-31T23:59:59.999Z')], [row('2026-12-02T23:59:59.999Z')], now)).toBe(PAST_END)
+  })
+
+  it('keeps one that had already run out, sent back as it was', () => {
+    expect(pastEndRefusal([row('2026-12-02T23:59:59.999Z')], [row('2026-12-02T23:59:59.999Z')], now)).toBeNull()
+  })
+
+  it('takes today, a later day, no end, and yesterday for a PC behind UTC', () => {
+    expect(pastEndRefusal([], [row('2026-12-19T23:59:59.999Z'), row(null)], now)).toBeNull()
+    expect(pastEndRefusal([], [row('2027-06-30T23:59:59.999Z')], now)).toBeNull()
+    expect(pastEndRefusal([], [row('2026-12-18T23:59:59.999Z')], now)).toBeNull()
   })
 })

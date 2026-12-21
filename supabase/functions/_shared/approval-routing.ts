@@ -17,6 +17,8 @@ export interface Routing {
   pool: string[];
   /** Who of the pool has approved, where everyone must. */
   approvedIds: string[];
+  /** Why the pool are the approvers: the rule's group, the team's default approvers, or its admins. */
+  via?: "group" | "default" | "team_admin";
 }
 
 const ids = (rows: readonly Row[], pick: (row: Row) => unknown) =>
@@ -112,6 +114,7 @@ export async function loadRouting(serviceClient: ServiceClient, rows: readonly R
         requiresAll: group.requires_all === true && pool.length > 0,
         pool,
         approvedIds: [],
+        via: "group",
       });
     } else {
       out.set(String(row.id), {
@@ -120,6 +123,7 @@ export async function loadRouting(serviceClient: ServiceClient, rows: readonly R
         requiresAll: false,
         pool: approverPool(teamApprovers.filter(sees), teamAdmins.filter(sees), uploaderId),
         approvedIds: [],
+        via: teamApprovers.filter(sees).some((id) => id !== uploaderId) ? "default" : "team_admin",
       });
     }
   }

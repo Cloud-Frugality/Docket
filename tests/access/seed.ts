@@ -117,15 +117,19 @@ function accessSql(): string {
   const column = { client: 'client_id', engagement: 'engagement_id', folder: 'folder_id', file: 'family_id' }
   const added = ITEMS.flatMap((it) =>
     Object.entries(it.added).map(([key, grant]) => `insert into public.document_access (${column[it.kind]}, profile_id, can_edit) values (${lit(it.id)}, ${lit(personId(key as PersonKey))}, ${grant === 'edit'});`))
+  const teams = ITEMS.flatMap((it) =>
+    Object.entries(it.addedTeams).map(([key, grant]) => `insert into public.document_access (${column[it.kind]}, team_id, can_edit, added_by) values (${lit(it.id)}, ${lit(teamId(key as TeamKey))}, ${grant === 'edit'}, ${lit(personId('gail'))});`))
+  const ended = ITEMS.flatMap((it) =>
+    it.ended.map((key) => `insert into public.document_access (${column[it.kind]}, profile_id, can_edit, expires_at) values (${lit(it.id)}, ${lit(personId(key))}, true, timestamptz '2020-01-01');`))
   const ends = { later: `timestamptz '2099-01-01'`, past: `timestamptz '2020-01-01'` }
   const shares = ITEMS.flatMap((it) =>
     it.shares.map((share) => {
       const team = share.to.startsWith('team ') ? lit(teamId(share.to.slice(5) as TeamKey)) : 'null'
       const to = team === 'null' ? lit(personId(share.to as PersonKey)) : 'null'
-      // Gail gave every share: she is in no team, so none is a share to her own team.
-      return `insert into public.document_shares (${column[it.kind]}, profile_id, team_id, expires_at, shared_by) values (${lit(it.id)}, ${to}, ${team}, ${share.ends ? ends[share.ends] : 'null'}, ${lit(personId('gail'))});`
+      // Gail gave every one: she is in no team, so none is a team of her own listed by herself.
+      return `insert into public.document_access (${column[it.kind]}, profile_id, team_id, can_edit, expires_at, added_by) values (${lit(it.id)}, ${to}, ${team}, false, ${share.ends ? ends[share.ends] : 'null'}, ${lit(personId('gail'))});`
     }))
-  return [...added, ...shares].join('\n    ')
+  return [...added, ...teams, ...ended, ...shares].join('\n    ')
 }
 
 /** The whole seed as one statement list, run in one transaction. */

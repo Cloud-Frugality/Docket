@@ -124,6 +124,55 @@ export async function handleHistory(reader: Reader, request: Request, params: UR
 }
 
 /**
+ * GET ?action=facts&record=&familyId=: when one file was made, last changed and last looked at, for its
+ * properties: created is its first version's upload, modified the latest of any version's upload or change
+ * of details, and last accessed the latest time anyone opened, downloaded or previewed it, from the audit log.
+ */
+export async function handleFacts(reader: Reader, request: Request, params: URLSearchParams) {
+  const { serviceClient } = reader;
+  const record = params.get("record") ?? "";
+  const familyId = params.get("familyId") ?? "";
+  if (!isRegister(record) || !isUuid(familyId)) return jsonResponse({ error: "Invalid document." }, request, 400);
+  // Only for a file the caller can see.
+  const { data, error } = await registerFor(serviceClient, reader.callerId, "version, created_at, uploaded_by, updated_at, updated_by", undefined, reader.own)
+    .eq("record", record).eq("family_id", familyId).order("version", { ascending: true });
+  if (error) return internalError(request, error, "read document");
+  const versions = (data ?? []) as Row[];
+  if (versions.length === 0) return jsonResponse({ error: "Document not found." }, request, 404);
+
+  const { data: seen, error: seenError } = await serviceClient
+    .from("audit_log")
+    .select("at, actor, actor_name")
+    .eq("target_kind", "file")
+    .eq("target_id", familyId)
+    .in("action", ["opened", "viewed"])
+    .order("at", { ascending: false })
+    .limit(1);
+  if (seenError) return internalError(request, seenError, "document facts");
+  const last = ((seen ?? []) as Row[])[0];
+
+  // The latest thing done to any version: its upload, or a change to its details.
+  let modified = { at: String(versions[0].created_at), by: versions[0].uploaded_by };
+  for (const v of versions) {
+    for (const [at, by] of [[v.created_at, v.uploaded_by], [v.updated_at, v.updated_by ?? v.uploaded_by]]) {
+      if (typeof at === "string" && Date.parse(at) > Date.parse(modified.at)) modified = { at, by };
+    }
+  }
+  const ids = [versions[0].uploaded_by, modified.by, last?.actor].filter((id): id is string => typeof id === "string");
+  const names = await buildDisplayNameMap(serviceClient, new Set(ids));
+  const nameOf = (id: unknown) => (typeof id === "string" ? (names.get(id) ?? "Unknown") : null);
+  return jsonResponse({
+    createdAtUtc: versions[0].created_at,
+    createdByDisplayName: nameOf(versions[0].uploaded_by),
+    modifiedAtUtc: modified.at,
+    modifiedByDisplayName: nameOf(modified.by),
+    lastAccessedAtUtc: last?.at ?? null,
+    // Their name as it was then, when they have since gone.
+    lastAccessedByDisplayName: last ? (nameOf(last.actor) ?? (typeof last.actor_name === "string" ? last.actor_name : null)) : null,
+  }, request);
+}
+
+/**
  * The disposal record: the files destroyed at the end of their retention,
  * newest first. A team's lines are for its own people; global admins read
  * every line, the ones from before a team was kept included.
