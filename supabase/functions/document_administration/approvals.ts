@@ -271,6 +271,10 @@ export async function handleApproval(reader: Reader, request: Request, params: U
         .sort(byName),
       // The approvals a settled file gathered, where everyone was asked.
       approvedByNames: row.approval_state === "approved" ? approvedIds.map((id) => names.get(id) ?? "Unknown").sort() : [],
+      // The same, each with when it was given.
+      approvedBy: row.approval_state === "approved"
+        ? approvedIds.map((id) => ({ name: names.get(id) ?? "Unknown", approved: true, approvedAtUtc: approvedAt.get(id) ?? null })).sort(byName)
+        : [],
       // Before it is sent: the group its rule names (null for the team's default approvers), whether all of
       // them must approve, and who they are: the global admins, named, when there is nobody else to ask.
       sendsTo: sendsTo === null ? null : {
