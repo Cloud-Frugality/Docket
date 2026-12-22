@@ -149,9 +149,10 @@ async function resolveHome(ctx: BoardContext, teamId: string, clientRaw: unknown
 const NAME_TAKEN = "A board of that name is already in this team.";
 
 /**
- * POST { teamId, name, description?, clientId?, engagementId?, templateId?, copyOf? }: a new board, for the
+ * POST { teamId, name, description?, clientId?, engagementId?, templateId?, copyOf?, empty? }: a new board, for the
  * team's admins and global admins. From a template it takes the template's columns, labels, fields and their
- * column rules; as a copy, the other board's, and who may see it, never its cards; otherwise it starts
+ * column rules; as a copy, the other board's, and who may see it, never its cards; `empty` starts with no
+ * columns and no labels, for whoever makes it to add their own; otherwise it starts
  * with To Do, In Progress and Done and the labels Critical, High, Medium and Low, and nobody but the admins sees it until they say who.
  * A copy's list is checked as a saved one is, for the team the copy is in: whoever that team's board can't
  * name (someone no longer active, a team that has gone, another team's group) is left out.
@@ -198,6 +199,9 @@ export const createBoard = async (ctx: BoardContext): Promise<Response> => {
       if (!data) return jsonResponse({ error: "Template not found." }, request, 404);
       setup = storedTemplate(data);
       from = "From a template";
+    } else if (payload.empty === true) {
+      setup = templateOf([], [], []);
+      from = "Started empty";
     }
     // The columns get their ids here, so the rules, kept by a column's place, can name them.
     const columns = setup.columns.map((c) => ({ ...c, id: crypto.randomUUID() }));

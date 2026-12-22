@@ -662,6 +662,15 @@ describe('the ID of a card and of a board', () => {
     expect(listed.find((b) => b.id === board)?.code).toBe(made.code)
     expect(listed.find((b) => b.id === copy.id)?.code).toBe(copy.code)
   })
+
+  it('one started empty has no stages and no labels until they are added', async () => {
+    const made = yes(await act('tara', 'create_board', { teamId: teamId('A'), name: 'Access test: Empty', empty: true }))
+    BOARDS.push(String(made.id))
+    const opened = yes(await read('tara', 'board', { id: String(made.id) })).board as Json
+    expect(opened.columns).toEqual([])
+    expect(opened.labels).toEqual([])
+    yes(await act('tara', 'save_board_columns', { id: made.id, columns: [{ name: 'First' }] }))
+  })
 })
 
 // ---------------------------------------------------------------- removing a column
