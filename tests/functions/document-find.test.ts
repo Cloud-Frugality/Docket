@@ -51,6 +51,16 @@ describe('parseFind', () => {
     expect(find({ items: [{ field: 'created', op: 'last', values: [0] }] })).toHaveProperty('error')
   })
 
+  it('searches by when a file was sent for approval, last changed and is retained until, as days', () => {
+    for (const field of ['submitted', 'modified', 'retainUntil']) {
+      expect(find({ items: [{ field, op: 'before', values: ['2026-12-18'] }] })).toEqual({ match: 'all', items: [{ field, op: 'before', values: ['2026-12-18'] }] })
+      expect(find({ items: [{ field, op: 'contains', values: ['x'] }] })).toHaveProperty('error')
+    }
+    expect(find({ items: [{ field: 'retainUntil', op: 'between', values: ['2026-12-24', '2027-01-23'] }] })).toEqual({
+      match: 'all', items: [{ field: 'retainUntil', op: 'between', values: ['2026-12-24', '2027-01-23'] }],
+    })
+  })
+
   it("searches a category field's answers, by key", () => {
     expect(find({ items: [{ field: 'custom:risk', op: 'contains', values: ['high'] }] })).toEqual({
       match: 'all', items: [{ field: 'custom:risk', op: 'contains', values: ['high'] }],
