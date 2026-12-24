@@ -11,6 +11,7 @@ import { accountDetails, changesOthersDelegate, inviteRefusal, normalizePersonDe
 import { effectiveCountry, loadOrgLocale } from "../_shared/organisation-locale.ts";
 import { adminEntry, logAdminEvent, type AdminEventInput } from "../_shared/admin-events.ts";
 import { audited, auditedChange } from "../_shared/audit-guard.ts";
+import { teamsByPerson } from "../_shared/person-teams.ts";
 
 // People
 // A person and their login are one profiles row keyed by the auth user id,
@@ -120,13 +121,20 @@ Deno.serve((request) =>
         .filter((id): id is string => typeof id === "string");
       // Roles, expiry and last sign-in go only to a reader of Users & Access Roles.
       const accountLevel = await callerLevel(serviceClient, callerId, ACCOUNT_ENTITY, "read");
-      const [roleResult, displayNameById] = await Promise.all([
+      const [roleResult, displayNameById, teamResult] = await Promise.all([
         ids.length > 0 && accountLevel > 0
           ? selectForIds(ids, (chunk) => serviceClient.from("user_access_roles").select("user_id, role_id").in("user_id", chunk))
           : Promise.resolve({ data: [], error: null }),
         buildDisplayNameMap(serviceClient, creatorIds),
+        // Each person's teams, as team_administration's `person` read gives one person's: everyone listed here is
+        // someone that read would show the caller (all of Users, or only themselves).
+        ids.length > 0
+          ? selectForIds(ids, (chunk) => serviceClient.from("team_members").select("user_id, team_id, role, teams!inner(name)").in("user_id", chunk).order("id"))
+          : Promise.resolve({ data: [], error: null }),
       ]);
       if (roleResult.error) return internalError(request, roleResult.error);
+      if (teamResult.error) return internalError(request, teamResult.error, "teams");
+      const teamsById = teamsByPerson(teamResult.data ?? []);
 
       // Last sign-in lives on the login, not the profile; asked for these people only.
       const lastSignInById = new Map<string, string>();
@@ -162,6 +170,8 @@ Deno.serve((request) =>
             ? (displayNameById.get(p.created_by) ?? "Unknown")
             : "Unknown",
           invitePending: invitePending.has(String(p.id)),
+          // Their teams, by name; none for someone in no team yet.
+          teams: teamsById.get(String(p.id)) ?? [],
           // What documents and approvals need.
           phone: typeof p.phone === "string" ? p.phone : "",
           countryCode: typeof p.country_code === "string" ? p.country_code : "",
