@@ -303,7 +303,9 @@ describe('where a moved card ends up', () => {
     expect(await titles(P_DONE)).toEqual(['A', ...before])
     expect(await titles(P_TODO)).toEqual(['E', 'C', 'D', 'B'])
     expect((await cardRow(ids.A))?.revision).toBe(1)
-    expect((await lastLine(ids.A, 'card_moved'))?.detail).toBe('From "To Do" to "Done"')
+    // Reaching the Done stage made it Completed, in the same call, and the line says so.
+    expect((await lastLine(ids.A, 'card_moved'))?.detail).toBe('From "To Do" to "Done"; status completed (was not_started)')
+    expect((await cardRow(ids.A))?.status).toBe('completed')
   })
 
   it('a save made against an older revision is refused', async () => {
