@@ -56,8 +56,8 @@ describe('isUnusual', () => {
 
 describe('itemNow', () => {
   it("gives a file's record now, by its engagement or its client, and its folder", () => {
-    expect(itemNow('file', { client_id: id(1), engagement_id: id(2), folder_id: id(3), archived_at: null })).toEqual({ gone: false, record: 'engagement', recordId: id(2), folderId: id(3) })
-    expect(itemNow('file', { client_id: id(1), engagement_id: null, folder_id: null, archived_at: null })).toEqual({ gone: false, record: 'client', recordId: id(1), folderId: null })
+    expect(itemNow('file', { client_id: id(1), engagement_id: id(2), folder_id: id(3), family_id: id(6), archived_at: null })).toEqual({ gone: false, record: 'engagement', recordId: id(2), folderId: id(3), familyId: id(6) })
+    expect(itemNow('file', { client_id: id(1), engagement_id: null, folder_id: null, archived_at: null })).toEqual({ gone: false, record: 'client', recordId: id(1), folderId: null, familyId: null })
     expect(itemNow('file', { client_id: id(1), archived_at: '2026-12-01T00:00:00Z' })).toMatchObject({ gone: true })
   })
 

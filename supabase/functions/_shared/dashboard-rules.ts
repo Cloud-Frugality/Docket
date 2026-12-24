@@ -82,10 +82,11 @@ export function isUnusual(opened: number, before90: number, days: number): boole
 /** Where an audit line's item is now, so the app can go to it; `gone` when it has been deleted or archived since. */
 export interface ItemNow {
   gone: boolean;
-  /** A file's record now: client or engagement, with its id and folder. */
+  /** A file's record now: client or engagement, with its id and folder, and its family, which finds its latest version. */
   record?: "client" | "engagement";
   recordId?: string;
   folderId?: string | null;
+  familyId?: string | null;
   /** A card's board. */
   boardId?: string;
 }
@@ -104,7 +105,7 @@ export function itemNow(kind: string, row: Raw | null | undefined): ItemNow | nu
     const engagement = id(row.engagement_id);
     const client = id(row.client_id);
     if (!engagement && !client) return { gone: true };
-    return { gone: archived, record: engagement ? "engagement" : "client", recordId: (engagement ?? client)!, folderId: id(row.folder_id) };
+    return { gone: archived, record: engagement ? "engagement" : "client", recordId: (engagement ?? client)!, folderId: id(row.folder_id), familyId: id(row.family_id) };
   }
   if (kind === "card") {
     const board = id(row.board_id);
