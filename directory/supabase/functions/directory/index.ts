@@ -1,7 +1,7 @@
 // The directory, as the Windows app asks it. Every call is a POST naming an action.
 //
 // Before anyone signs in:
-//   lookup   {email}                 the server for a work email's domain, once that domain is proved
+//   lookup   {email}                 the server for an address an organisation has invited, or several to pick from
 //   join     {organisation}          the server for an invitation's organisation
 //   licence  {organisation}          whether it is switched on, signed, so the app can't be told otherwise
 // Setting up a new organisation, with a setup code Docket gave them:
@@ -10,14 +10,12 @@
 //   setup_confirm {setupId, code}    gives the token for the rest
 //   setup_hosting {token, hosting: "docket" | "own", region}         "own" gives Supabase's consent address
 //   setup_status  {token}            how the new server is coming on, and its address once ready
-//   setup_domain_add, setup_domain_check, setup_domain_remove {token, domain}
-// A signed-in global admin of a ready organisation, with their own server's token as the bearer:
-//   domains, domain_add, domain_check, domain_remove {organisation, domain?}
+// An organisation's own server, with its DIRECTORY_SECRET in x-docket-server:
+//   addresses {organisation, add?, remove?}   who it has invited, and who it has removed
 import { db, failed, json, ownPublishableKey, ownUrl, randomToken, sha256, signLicence, tooMany } from "../_shared/base.ts";
-import { claimEmailDomain, consentAddress } from "../_shared/setup.ts";
+import { addressHash, consentAddress, rememberAdmin } from "../_shared/setup.ts";
 import {
-  cleanDomain, cleanEmail, cleanName, domainOf, isGlobalAdmin, isOff, isPublicDomain, licencePayload, normaliseCode, REGIONS,
-  SUSPENDED, txtProves, txtRecord,
+  cleanAddresses, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, normaliseCode, REGIONS, SUSPENDED,
 } from "../_shared/rules.ts";
 
 const NOT_SET_UP = "Docket isn't set up for this address. Ask your administrator for an invitation.";
@@ -41,13 +39,7 @@ Deno.serve(async (request) => {
       case "setup_confirm": return await setupConfirm(client, request, body);
       case "setup_hosting": return await withSetup(client, body, (setup) => setupHosting(client, setup, body));
       case "setup_status": return await withSetup(client, body, (setup) => setupStatus(client, setup));
-      case "setup_domain_add": return await withSetup(client, body, (setup) => domainAdd(client, setup.organisation_id, body.domain));
-      case "setup_domain_check": return await withSetup(client, body, (setup) => domainCheck(client, setup.organisation_id, body.domain));
-      case "setup_domain_remove": return await withSetup(client, body, (setup) => domainRemove(client, setup.organisation_id, body.domain));
-      case "domains": return await asAdmin(client, request, body, (org) => domainList(client, org.id));
-      case "domain_add": return await asAdmin(client, request, body, (org) => domainAdd(client, org.id, body.domain));
-      case "domain_check": return await asAdmin(client, request, body, (org) => domainCheck(client, org.id, body.domain));
-      case "domain_remove": return await asAdmin(client, request, body, (org) => domainRemove(client, org.id, body.domain));
+      case "addresses": return await addresses(client, request, body);
       default: return json({ error: "Unknown action." }, 400);
     }
   } catch (err) {
@@ -63,12 +55,38 @@ const serverOf = (org: Row) => ({
 
 async function lookup(client: Row, request: Request, body: Row) {
   if (await tooMany(client, request, "lookup", 30)) return json({ error: "Too many tries. Wait a minute and try again." }, 429);
-  const domain = domainOf(body.email);
-  if (!domain) return json({ error: "Enter your work email." }, 400);
-  const { data } = await client.from("domains").select("organisations!inner(*)").eq("domain", domain)
-    .not("verified_at", "is", null).eq("organisations.state", "ready").maybeSingle();
-  if (!data) return json({ error: NOT_SET_UP }, 404);
-  return isOff(data.organisations, new Date()) ? json(SUSPENDED, 403) : json(serverOf(data.organisations));
+  const email = cleanEmail(body.email);
+  if (!email) return json({ error: "Enter your work email." }, 400);
+  const { data } = await client.from("addresses").select("organisations!inner(*)").eq("address_hash", await addressHash(email))
+    .eq("organisations.state", "ready");
+  const found: Row[] = (data ?? []).map((r: Row) => r.organisations);
+  if (!found.length) return json({ error: NOT_SET_UP }, 404);
+  const on = found.filter((o) => !isOff(o, new Date())).sort((a, b) => a.name.localeCompare(b.name));
+  if (!on.length) return json(SUSPENDED, 403);
+  // Someone in two organisations' Dockets picks which one they mean.
+  return json(on.length === 1 ? serverOf(on[0]) : { choices: on.map(serverOf) });
+}
+
+/** A server saying who it has invited and who it has removed, so the app finds it from their address. */
+async function addresses(client: Row, request: Request, body: Row) {
+  if (await tooMany(client, request, "addresses", 120)) return json({ error: "Too many tries. Wait a minute and try again." }, 429);
+  const secret = request.headers.get("x-docket-server") ?? "";
+  if (typeof body.organisation !== "string" || !UUID.test(body.organisation) || secret.length < 20) return json({ error: "Not allowed." }, 401);
+  const { data: org } = await client.from("organisations").select("id, server_secret_hash").eq("id", body.organisation).maybeSingle();
+  if (!org?.server_secret_hash || org.server_secret_hash !== await sha256(secret)) return json({ error: "Not allowed." }, 401);
+  const add = cleanAddresses(body.add), remove = cleanAddresses(body.remove);
+  if (!add || !remove) return json({ error: "Send at most 50 addresses." }, 400);
+  if (add.length) {
+    const rows = await Promise.all(add.map(async (e) => ({ address_hash: await addressHash(e), organisation_id: org.id })));
+    const { error } = await client.from("addresses").upsert(rows, { ignoreDuplicates: true });
+    if (error) throw error;
+  }
+  if (remove.length) {
+    const hashes = await Promise.all(remove.map(addressHash));
+    const { error } = await client.from("addresses").delete().eq("organisation_id", org.id).in("address_hash", hashes);
+    if (error) throw error;
+  }
+  return json({ added: add.length, removed: remove.length });
 }
 
 async function join(client: Row, request: Request, body: Row) {
@@ -117,7 +135,7 @@ async function setupStart(client: Row, request: Request, body: Row) {
 
   const codeHash = await sha256(code);
   const { data: found } = await client.from("setup_codes").select("*").eq("code_hash", codeHash).maybeSingle();
-  if (!found || found.used_at || new Date(found.expires_at) < new Date()) {
+  if (!found || found.used_at || found.revoked_at || new Date(found.expires_at) < new Date()) {
     return json({ error: "That setup code isn't right, or has already been used. Contact Docket for a new one." }, 403);
   }
   const { data: setup, error } = await client.from("setups").insert({
@@ -153,7 +171,7 @@ async function setupConfirm(client: Row, request: Request, body: Row) {
 
   // The code is spent now, by whoever proves their email first.
   const { data: spent } = await client.from("setup_codes").update({ used_at: new Date().toISOString() })
-    .eq("code_hash", setup.code_hash).is("used_at", null).select("code_hash");
+    .eq("code_hash", setup.code_hash).is("used_at", null).is("revoked_at", null).select("code_hash");
   if (!spent?.length) return json({ error: "That setup code has already been used. Contact Docket for a new one." }, 403);
 
   const token = randomToken();
@@ -170,7 +188,6 @@ async function withSetup(client: Row, body: Row, then: (setup: Row) => Promise<R
   if (typeof body.token !== "string" || body.token.length < 20) return json({ error: "Start the setup again." }, 401);
   const { data: setup } = await client.from("setups").select("*").eq("token_hash", await sha256(body.token)).maybeSingle();
   if (!setup || new Date(setup.expires_at) < new Date()) return json({ error: "This setup has run out. Start it again with a new code." }, 401);
-  if (body.action.startsWith("setup_domain") && !setup.organisation_id) return json({ error: "Choose where Docket keeps your organisation first." }, 409);
   return then(setup);
 }
 
@@ -188,7 +205,7 @@ async function setupHosting(client: Row, setup: Row, body: Row) {
     }).select("*").single();
     if (error) throw error;
     await client.from("setups").update({ organisation_id: org.id }).eq("id", setup.id);
-    await claimEmailDomain(client, org.id, setup.email);
+    await rememberAdmin(client, org.id, setup.email);
     return setupStatus(client, { ...setup, organisation_id: org.id });
   }
 
@@ -207,92 +224,12 @@ async function setupHosting(client: Row, setup: Row, body: Row) {
 async function setupStatus(client: Row, setup: Row) {
   if (!setup.organisation_id) return json({ organisation: null });
   const { data: org } = await client.from("organisations").select("*").eq("id", setup.organisation_id).single();
-  const domains = await domainRows(client, org.id);
   return json({
     organisation: {
       id: org.id, name: org.name, hosting: org.hosting, state: org.state, step: org.step, error: org.state === "failed" ? org.error : null,
       migrationsDone: org.detail?.migrationsDone ?? 0, migrationsTotal: org.detail?.migrationsTotal ?? 0,
       functionsDone: Object.keys(org.detail?.deployed ?? {}).length, functionsTotal: org.detail?.functionsTotal ?? 0,
     },
-    domains,
     ...(org.state === "ready" ? { server: { url: org.server_url, key: org.publishable_key } } : {}),
   });
-}
-
-// ---- Domains ----
-
-async function domainRows(client: Row, organisationId: string) {
-  const { data } = await client.from("domains").select("domain, token, verified_at").eq("organisation_id", organisationId).order("domain");
-  return (data ?? []).map((d: Row) => ({ domain: d.domain, verified: !!d.verified_at, record: txtRecord(d.domain, d.token) }));
-}
-
-const domainList = async (client: Row, organisationId: string) => json({ domains: await domainRows(client, organisationId) });
-
-async function domainAdd(client: Row, organisationId: string, input: unknown) {
-  const domain = cleanDomain(input);
-  if (!domain) return json({ error: "Enter a domain, such as kraken.com." }, 400);
-  if (isPublicDomain(domain)) return json({ error: `Anyone can have an address at "${domain}", so it can't lead to your organisation.` }, 400);
-  const { data: owner } = await client.from("domains").select("organisation_id").eq("domain", domain).not("verified_at", "is", null).maybeSingle();
-  if (owner && owner.organisation_id !== organisationId) {
-    return json({ error: `"${domain}" already leads to another organisation in Docket. Contact Docket if it's yours.` }, 409);
-  }
-  await client.from("domains").upsert({ domain, organisation_id: organisationId, token: randomToken(18) }, { ignoreDuplicates: true });
-  return domainList(client, organisationId);
-}
-
-/** Asks DNS, over HTTPS, for the proof. Only the record's name leaves Docket. */
-async function txtAnswers(name: string): Promise<string[]> {
-  const res = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(name)}&type=TXT`, { headers: { Accept: "application/dns-json" } });
-  if (!res.ok) throw new Error(`DNS: HTTP ${res.status}`);
-  const body = await res.json();
-  return (body.Answer ?? []).filter((a: Row) => a.type === 16).map((a: Row) => String(a.data));
-}
-
-async function domainCheck(client: Row, organisationId: string, input: unknown) {
-  const domain = cleanDomain(input);
-  const { data: row } = domain
-    ? await client.from("domains").select("*").eq("domain", domain).eq("organisation_id", organisationId).maybeSingle()
-    : { data: null };
-  if (!row) return json({ error: "Add that domain first." }, 404);
-  if (!row.verified_at) {
-    const record = txtRecord(row.domain, row.token);
-    const proved = txtProves(await txtAnswers(record.name), row.token);
-    const now = new Date().toISOString();
-    if (proved) {
-      const { error } = await client.from("domains").update({ verified_at: now, checked_at: now }).eq("domain", row.domain).eq("organisation_id", organisationId);
-      if (error?.code === "23505") return json({ error: `"${row.domain}" already leads to another organisation in Docket.` }, 409);
-      if (error) throw error;
-      // Another organisation's claim on it can never be proved now.
-      await client.from("domains").delete().eq("domain", row.domain).neq("organisation_id", organisationId);
-    } else {
-      await client.from("domains").update({ checked_at: now }).eq("domain", row.domain).eq("organisation_id", organisationId);
-      return json({ verified: false, domains: await domainRows(client, organisationId),
-        message: `Docket can't see the record for "${row.domain}" yet. DNS can take an hour or so to catch up.` });
-    }
-  }
-  return json({ verified: true, domains: await domainRows(client, organisationId) });
-}
-
-async function domainRemove(client: Row, organisationId: string, input: unknown) {
-  const domain = cleanDomain(input);
-  if (!domain) return json({ error: "Enter a domain." }, 400);
-  await client.from("domains").delete().eq("domain", domain).eq("organisation_id", organisationId);
-  return domainList(client, organisationId);
-}
-
-/** A global admin of the organisation, as its own server says: their token goes to it, not to us. */
-async function asAdmin(client: Row, request: Request, body: Row, then: (org: Row) => Promise<Response>) {
-  if (await tooMany(client, request, "admin", 60)) return json({ error: "Too many tries. Wait a minute and try again." }, 429);
-  const bearer = request.headers.get("Authorization") ?? "";
-  if (typeof body.organisation !== "string" || !UUID.test(body.organisation) || !bearer.startsWith("Bearer ")) return json({ error: "Sign in again." }, 401);
-  const { data: org } = await client.from("organisations").select("*").eq("id", body.organisation).eq("state", "ready").maybeSingle();
-  if (!org) return json({ error: "That organisation isn't in Docket." }, 404);
-  if (isOff(org, new Date())) return json(SUSPENDED, 403);
-  const res = await fetch(`${org.server_url}/functions/v1/access_role_administration?resource=me`, {
-    headers: { Authorization: bearer, apikey: org.publishable_key },
-  });
-  if (!res.ok) return json({ error: "Sign in again." }, 401);
-  const me = await res.json().catch(() => ({}));
-  if (!isGlobalAdmin(me.permissions)) return json({ error: "Only an administrator can change which domains lead to your organisation." }, 403);
-  return then(org);
 }

@@ -7,7 +7,7 @@
 // Deployed with --no-verify-jwt: the browser has no token, the state and verifier are the check.
 import { db, failed, json, ownUrl } from "../_shared/base.ts";
 import { api, oauthToken, sealedTokens } from "../_shared/supabase-api.ts";
-import { claimEmailDomain } from "../_shared/setup.ts";
+import { rememberAdmin } from "../_shared/setup.ts";
 
 const back = (query: string) => new Response(null, { status: 302, headers: { Location: `docket://setup?${query}` } });
 
@@ -52,7 +52,7 @@ Deno.serve(async (request) => {
     }).select("id").single();
     if (error) throw error;
     await client.from("setups").update({ organisation_id: org.id }).eq("id", setup.id);
-    await claimEmailDomain(client, org.id, setup.email);
+    await rememberAdmin(client, org.id, setup.email);
     return back("connected=1");
   } catch (err) {
     return failed(err, "connect to Supabase");

@@ -39,14 +39,12 @@ export function cleanEmail(email: unknown): string | null {
 
 export const isPublicDomain = (domain: string) => PUBLIC_DOMAINS.has(domain);
 
-/** Where the proof goes in DNS, and what it says. */
-export function txtRecord(domain: string, token: string) {
-  return { name: `_docket.${domain}`, value: `docket-verify=${token}` };
-}
-
-/** Whether DNS answered with the proof. A TXT answer comes quoted, and a long one in several quoted parts. */
-export function txtProves(answers: string[], token: string): boolean {
-  return answers.some((a) => a.replace(/"\s*"/g, "").replace(/"/g, "").trim() === `docket-verify=${token}`);
+/** The addresses a server sends (invited or removed), cleaned, or null when they aren't a list of at most 50. */
+export function cleanAddresses(input: unknown): string[] | null {
+  if (input === undefined) return [];
+  if (!Array.isArray(input) || input.length > 50) return null;
+  const clean = input.map(cleanEmail);
+  return clean.every((e) => e !== null) ? [...new Set(clean as string[])] : null;
 }
 
 // Codes are read off an email or a call, so nothing that looks like something else.
@@ -114,12 +112,6 @@ export function releaseVersion(at: Date): string {
   return at.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
 }
 
-/** A global admin is anyone with Users & Access Roles write at All, as the server has it. */
-export function isGlobalAdmin(permissions: unknown): boolean {
-  return Array.isArray(permissions) && permissions.some((p) =>
-    p && typeof p === "object" && (p as { entity?: unknown }).entity === "Users & Access Roles" && (p as { writeLevel?: unknown }).writeLevel === 2);
-}
-
 /** Text put into SQL as a literal. Only names Docket was given pass through here, and never as code. */
 export function sqlText(s: string): string {
   return `'${s.replace(/'/g, "''")}'`;
@@ -149,4 +141,27 @@ export function licencePayload(organisationId: string, on: boolean, licensedUnti
   if (licensedUntil && new Date(licensedUntil) < until) until = new Date(licensedUntil);
   if (!on) until = now;
   return JSON.stringify({ organisation: organisationId, on, until: until.toISOString(), issued: now.toISOString() });
+}
+
+// ---- Docket's owners ----
+
+/** How far a token's holder has signed in ("aal1", "aal2"), read from the token itself once Auth has accepted it. */
+export function aalOf(token: string): string | null {
+  const part = token.split(".")[1];
+  if (!part) return null;
+  try {
+    const text = atob(part.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(part.length / 4) * 4, "="));
+    const aal = JSON.parse(text)?.aal;
+    return typeof aal === "string" ? aal : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A day an organisation is paid for to, as YYYY-MM-DD, to the end of that day UTC; null for none, undefined when it isn't one. */
+export function paidUntil(day: unknown): string | null | undefined {
+  if (day === null || day === "") return null;
+  if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined;
+  const at = new Date(`${day}T23:59:59Z`);
+  return Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== day ? undefined : at.toISOString();
 }

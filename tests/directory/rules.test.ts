@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  changedFunctions, cleanDomain, cleanEmail, cleanName, domainOf, isGlobalAdmin, isOff, isPublicDomain, licencePayload, normaliseCode,
-  pendingMigrations, releaseVersion, setupCode, sqlText, stepAfter, txtProves, txtRecord,
+  aalOf, changedFunctions, cleanAddresses, cleanDomain, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, normaliseCode,
+  paidUntil, pendingMigrations, releaseVersion, setupCode, sqlText, stepAfter,
 } from "../../directory/supabase/functions/_shared/rules.ts";
 
 describe("cleanDomain", () => {
@@ -40,16 +40,17 @@ describe("domainOf and cleanEmail", () => {
   });
 });
 
-describe("DNS proof", () => {
-  it("names the record and its value", () => {
-    expect(txtRecord("example.com", "abc")).toEqual({ name: "_docket.example.com", value: "docket-verify=abc" });
+describe("cleanAddresses", () => {
+  it("takes the addresses a server sends, cleaned and once each", () => {
+    expect(cleanAddresses([" Ben.Okafor@Example.com", "ben.okafor@example.com", "amy@example.com"])).toEqual(["ben.okafor@example.com", "amy@example.com"]);
+    expect(cleanAddresses(undefined)).toEqual([]);
+    expect(cleanAddresses([])).toEqual([]);
   });
 
-  it("finds the proof among other answers, quoted or split", () => {
-    expect(txtProves(['"v=spf1 -all"', '"docket-verify=abc"'], "abc")).toBe(true);
-    expect(txtProves(['"docket-ver" "ify=abc"'], "abc")).toBe(true);
-    expect(txtProves(['"docket-verify=abcd"'], "abc")).toBe(false);
-    expect(txtProves([], "abc")).toBe(false);
+  it("refuses anything that isn't a short list of addresses", () => {
+    expect(cleanAddresses(["ben@example.com", "not an address"])).toBeNull();
+    expect(cleanAddresses("ben@example.com")).toBeNull();
+    expect(cleanAddresses(Array.from({ length: 51 }, (_, i) => `p${i}@example.com`))).toBeNull();
   });
 });
 
@@ -108,15 +109,6 @@ describe("what a release changes", () => {
   });
 });
 
-describe("isGlobalAdmin", () => {
-  it("is Users & Access Roles write at All", () => {
-    expect(isGlobalAdmin([{ entity: "Users & Access Roles", writeLevel: 2 }])).toBe(true);
-    expect(isGlobalAdmin([{ entity: "Users & Access Roles", writeLevel: 1 }])).toBe(false);
-    expect(isGlobalAdmin([{ entity: "Clients", writeLevel: 2 }])).toBe(false);
-    expect(isGlobalAdmin(null)).toBe(false);
-  });
-});
-
 describe("sqlText", () => {
   it("doubles quotes", () => {
     expect(sqlText("O'Brien & Co")).toBe("'O''Brien & Co'");
@@ -138,5 +130,38 @@ describe("switching an organisation off", () => {
     expect(JSON.parse(licencePayload(id, true, null, now))).toEqual({ organisation: id, on: true, until: "2027-01-18T12:00:00.000Z", issued: now.toISOString() });
     expect(JSON.parse(licencePayload(id, true, "2027-01-10T23:59:59Z", now)).until).toBe("2027-01-10T23:59:59.000Z");
     expect(JSON.parse(licencePayload(id, false, null, now))).toMatchObject({ on: false, until: now.toISOString() });
+  });
+});
+
+describe("aalOf", () => {
+  const token = (claims: object) => `x.${btoa(JSON.stringify(claims)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_")}.y`;
+
+  it("reads how far the holder signed in", () => {
+    expect(aalOf(token({ sub: "a", aal: "aal2" }))).toBe("aal2");
+    expect(aalOf(token({ aal: "aal1", name: "Zoë?>" }))).toBe("aal1");
+  });
+
+  it("gives nothing for what isn't a token", () => {
+    expect(aalOf("nonsense")).toBeNull();
+    expect(aalOf("x.!!!.y")).toBeNull();
+    expect(aalOf(token({ sub: "a" }))).toBeNull();
+  });
+});
+
+describe("paidUntil", () => {
+  it("runs to the end of the day picked", () => {
+    expect(paidUntil("2027-03-31")).toBe("2027-03-31T23:59:59.000Z");
+  });
+
+  it("takes none as no end", () => {
+    expect(paidUntil(null)).toBeNull();
+    expect(paidUntil("")).toBeNull();
+  });
+
+  it("refuses what isn't a day", () => {
+    expect(paidUntil(undefined)).toBeUndefined();
+    expect(paidUntil("2027-02-30")).toBeUndefined();
+    expect(paidUntil("31/03/2027")).toBeUndefined();
+    expect(paidUntil(20270331)).toBeUndefined();
   });
 });

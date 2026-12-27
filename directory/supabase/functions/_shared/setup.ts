@@ -1,6 +1,5 @@
 // What the directory function and the consent callback both do while an organisation is set up.
-import { ownUrl, randomToken } from "./base.ts";
-import { domainOf, isPublicDomain } from "./rules.ts";
+import { ownUrl, sha256 } from "./base.ts";
 
 /** Supabase's consent screen, with PKCE: only whoever holds the verifier can trade the code it gives. */
 export async function consentAddress(clientId: string, state: string, verifier: string): Promise<string> {
@@ -13,11 +12,13 @@ export async function consentAddress(clientId: string, state: string, verifier: 
   return `https://api.supabase.com/v1/oauth/authorize?${q}`;
 }
 
-/** The admin's own email domain is the first to prove, so it is waiting for them. */
+/** An address as the directory keeps it: hashed, so it holds no list of who works where. */
+export const addressHash = (email: string) => sha256(email.trim().toLowerCase());
+
+/** The first administrator's address leads to the new organisation, as an invited person's does. */
 // deno-lint-ignore no-explicit-any
-export async function claimEmailDomain(client: any, organisationId: string, email: string) {
-  const domain = domainOf(email);
-  if (domain && !isPublicDomain(domain)) {
-    await client.from("domains").upsert({ domain, organisation_id: organisationId, token: randomToken(18) }, { ignoreDuplicates: true });
-  }
+export async function rememberAdmin(client: any, organisationId: string, email: string) {
+  const { error } = await client.from("addresses")
+    .upsert({ address_hash: await addressHash(email), organisation_id: organisationId }, { ignoreDuplicates: true });
+  if (error) throw error;
 }

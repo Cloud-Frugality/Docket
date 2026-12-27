@@ -2,10 +2,11 @@
 // The owner's commands for the directory. Needs DIRECTORY_REF and SUPABASE_ACCESS_TOKEN.
 //
 //   node scripts/directory-admin.mjs code [note]             a setup code for a new client, shown once, good for 30 days
-//   node scripts/directory-admin.mjs add-org <name> <ref> <domain> [domain ...]
-//                                                           list a server that already exists (the live NTT one), its
-//                                                           domains taken as proved; its upgrades stay by hand
-//   node scripts/directory-admin.mjs add-domain <ref> <domain>
+//   node scripts/directory-admin.mjs add-org <name> <ref>    list a server that already exists (the live NTT one) and link
+//                                                           it; its upgrades stay by hand
+//   node scripts/directory-admin.mjs link <name or ref>      give a server its directory secret, so it tells the directory
+//                                                           who it invites, and add everyone it has already
+//   node scripts/directory-admin.mjs add-address <name or ref> <email>   an address that signs in there, by hand
 //   node scripts/directory-admin.mjs connect-hosting         the address that connects Docket's own Supabase organisation,
 //                                                           where hosted clients' projects go (needs OAUTH_CLIENT_ID)
 //   node scripts/directory-admin.mjs status                  every organisation and where it stands
@@ -42,26 +43,32 @@ switch (command) {
   }
 
   case 'add-org': {
-    const [name, projectRef, ...domains] = args
-    if (!name || !projectRef || !domains.length) fail('Usage: add-org <name> <ref> <domain> [domain ...]')
+    const [name, projectRef] = args
+    if (!name || !projectRef) fail('Usage: add-org <name> <ref>')
     if (projectRef === 'ocesnkhpmoczwrodgwqe') fail('That is the old Vantage project.')
     const keys = projectKeys(projectRef)
     const [org] = db('POST', 'organisations', {
       name, hosting: 'docket', project_ref: projectRef, server_url: `https://${projectRef}.supabase.co`,
       publishable_key: keys.publishable, state: 'ready', upgrades: 'manual', admin_email: '',
     })
-    for (const d of domains) addDomain(org.id, d)
-    console.log(`Listed "${name}" with ${domains.length} domain(s).`)
+    console.log(`Listed "${name}".`)
+    link({ ...org, project_ref: projectRef })
     break
   }
 
-  case 'add-domain': {
-    const [projectRef, domain] = args
-    if (!projectRef || !domain) fail('Usage: add-domain <ref> <domain>')
-    const [org] = db('GET', `organisations?project_ref=eq.${q(projectRef)}&select=id,name`)
-    if (!org) fail(`No organisation has project ${projectRef}.`)
-    addDomain(org.id, domain)
-    console.log(`${domain} now signs in to "${org.name}".`)
+  case 'link': {
+    const [which] = args
+    if (!which) fail('Usage: link <name or ref>')
+    link(one(which))
+    break
+  }
+
+  case 'add-address': {
+    const [which, email] = args
+    if (!which || !email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) fail('Usage: add-address <name or ref> <email>')
+    const org = one(which)
+    addAddresses(org.id, [email])
+    console.log(`${email.trim().toLowerCase()} now signs in to "${org.name}".`)
     break
   }
 
@@ -81,13 +88,13 @@ switch (command) {
   }
 
   case 'status': {
-    const orgs = db('GET', 'organisations?select=name,project_ref,hosting,state,step,error,server_version,upgrades,suspended_at,suspended_note,licensed_until,domains(domain,verified_at)&order=created_at')
+    const orgs = db('GET', 'organisations?select=name,project_ref,hosting,state,step,error,server_version,upgrades,suspended_at,suspended_note,licensed_until,server_secret_hash,addresses(count)&order=created_at')
     for (const o of orgs) {
-      const domains = o.domains.map((d) => d.domain + (d.verified_at ? '' : ' (not proved)')).join(', ')
+      const people = o.addresses[0]?.count ?? 0
       console.log(`${o.name}  ${o.project_ref ?? '-'}  ${o.hosting}  ${o.state}${o.step ? ` at ${o.step}` : ''}  ${o.server_version ?? ''} ${o.upgrades}`)
       if (o.suspended_at) console.log(`  Switched off since ${o.suspended_at.slice(0, 10)}${o.suspended_note ? `: ${o.suspended_note}` : ''}`)
       if (o.licensed_until) console.log(`  Paid for until ${o.licensed_until.slice(0, 10)}${isPast(o.licensed_until) ? ', so switched off' : ''}`)
-      if (domains) console.log(`  ${domains}`)
+      console.log(`  ${people} address${people === 1 ? '' : 'es'}${o.server_secret_hash ? '' : ', not linked (link it so invitations reach the directory)'}`)
       if (o.error) console.log(`  ${o.error}`)
     }
     if (!orgs.length) console.log('No organisations yet.')
@@ -143,7 +150,7 @@ switch (command) {
   }
 
   default:
-    fail('Commands: code, add-org, add-domain, connect-hosting, status, retry, suspend, resume, until, licence-key. See the top of this file.')
+    fail('Commands: code, add-org, link, add-address, connect-hosting, status, retry, suspend, resume, until, licence-key. See the top of this file.')
 }
 
 function one(which) {
@@ -170,11 +177,24 @@ function push(org, off) {
   }
 }
 
-// The owner vouches for these, so they are proved straight away and taken from anyone else claiming them.
-function addDomain(organisationId, input) {
-  const domain = input.trim().toLowerCase()
-  const now = new Date().toISOString()
-  db('DELETE', `domains?domain=eq.${q(domain)}&organisation_id=neq.${organisationId}`, undefined, 'return=minimal')
-  db('POST', 'domains?on_conflict=domain,organisation_id', { domain, organisation_id: organisationId, token: token(18), verified_at: now, checked_at: now },
-    'resolution=merge-duplicates,return=minimal')
+// The server tells the directory who it invites with this secret (supabase/functions/_shared/directory.ts).
+// Set here through this PC's access token, which reaches Docket's own projects and the live NTT one; the
+// provisioner does it for a server it builds. Everyone the server has already is added too.
+function link(org) {
+  const secret = token(32)
+  mgmt('POST', `/v1/projects/${org.project_ref}/secrets`, [
+    { name: 'DIRECTORY_URL', value: `https://${ref}.supabase.co` },
+    { name: 'DIRECTORY_SECRET', value: secret },
+    { name: 'DOCKET_ORGANISATION_ID', value: org.id },
+  ])
+  db('PATCH', `organisations?id=eq.${org.id}`, { server_secret_hash: sha256(secret) })
+  const users = mgmt('POST', `/v1/projects/${org.project_ref}/database/query`, { query: 'select email from auth.users where email is not null' })
+  addAddresses(org.id, users.map((u) => u.email))
+  console.log(`"${org.name}" is linked, with ${users.length} address${users.length === 1 ? '' : 'es'}.`)
+}
+
+// Hashed, as the directory keeps them.
+function addAddresses(organisationId, emails) {
+  const rows = [...new Set(emails.map((e) => e.trim().toLowerCase()))].map((e) => ({ address_hash: sha256(e), organisation_id: organisationId }))
+  if (rows.length) db('POST', 'addresses?on_conflict=address_hash,organisation_id', rows, 'resolution=ignore-duplicates,return=minimal')
 }

@@ -1,6 +1,6 @@
 // Each step of building an organisation's server. A step answers "next" when it is done, "again" when it
 // has more to do and time is left, and "wait" when Supabase isn't ready for it yet.
-import { randomToken } from "../_shared/base.ts";
+import { ownUrl, randomToken, sha256 } from "../_shared/base.ts";
 import { accessToken, api, deployFunction, runSql } from "../_shared/supabase-api.ts";
 import { changedFunctions, pendingMigrations, sqlText, type Step } from "../_shared/rules.ts";
 
@@ -73,12 +73,19 @@ export async function runStep(client: Row, org: Row & { step: Step }, release: R
     case "secrets": {
       // The database's scheduled jobs call the server's own functions with this.
       const cronSecret = randomToken(32);
-      await api(token, "POST", `/v1/projects/${ref}/secrets`, [{ name: "CRON_SECRET", value: cronSecret }]);
+      // And the server tells the directory who it invites with this, so the app finds it from their address.
+      const directorySecret = randomToken(32);
+      await api(token, "POST", `/v1/projects/${ref}/secrets`, [
+        { name: "CRON_SECRET", value: cronSecret },
+        { name: "DIRECTORY_URL", value: ownUrl() },
+        { name: "DIRECTORY_SECRET", value: directorySecret },
+        { name: "DOCKET_ORGANISATION_ID", value: org.id },
+      ]);
       await runSql(token, ref, `
         delete from vault.secrets where name in ('project_url', 'cron_secret');
         select vault.create_secret(${sqlText(`https://${ref}.supabase.co`)}, 'project_url');
         select vault.create_secret(${sqlText(cronSecret)}, 'cron_secret');`);
-      return { outcome: "next" };
+      return { outcome: "next", fields: { server_secret_hash: await sha256(directorySecret) } };
     }
 
     case "auth": {
