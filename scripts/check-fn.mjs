@@ -6,12 +6,13 @@
 // names that don't exist.
 //
 // Usage: node scripts/check-fn.mjs [slug ...]   (default: every function)
+// FUNCTIONS_ROOT=directory/supabase/functions checks the directory's instead.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '..')
-const fnRoot = join(root, 'supabase', 'functions')
+const fnRoot = resolve(root, process.env.FUNCTIONS_ROOT ?? join('supabase', 'functions'))
 const out = join(root, 'node_modules', '.fn-check')
 
 const slugs = process.argv.slice(2).length

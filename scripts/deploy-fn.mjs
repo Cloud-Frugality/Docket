@@ -23,7 +23,8 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { functionFiles } from './fn-files.mjs'
 
 const PROJECT_REF = process.env.SUPABASE_PROJECT_REF
 const API = `https://api.supabase.com/v1/projects/${PROJECT_REF}/functions`
@@ -36,70 +37,23 @@ if (!slug) fail('Usage: node scripts/deploy-fn.mjs <function-slug> [--no-verify-
 if (!PROJECT_REF) fail('SUPABASE_PROJECT_REF is not set.')
 if (!token) fail('SUPABASE_ACCESS_TOKEN is not set.')
 
-const fnDir = join('supabase', 'functions', slug)
-const sharedDir = join('supabase', 'functions', '_shared')
+// The directory's functions sit in directory/supabase/functions; FUNCTIONS_ROOT names it.
+const root = process.env.FUNCTIONS_ROOT ?? join('supabase', 'functions')
 
-// 1. Resolve the _shared closure from the import graph
-const lf = (s) => s.replace(/\r\n/g, '\n')
-const entry = lf(readFileSync(join(fnDir, 'index.ts'), 'utf8'))
-// A function may be split into sibling modules beside index.ts. They ship as
-// source/<name>.ts and their _shared imports join the closure.
-const siblings = new Map()
-const siblingQueue = [...entry.matchAll(/from ['"]\.\/([\w-]+)\.ts['"]/g)].map((m) => m[1])
-while (siblingQueue.length) {
-  const name = siblingQueue.pop()
-  if (siblings.has(name)) continue
-  const text = lf(readFileSync(join(fnDir, `${name}.ts`), 'utf8'))
-  siblings.set(name, text)
-  for (const m of text.matchAll(/from ['"]\.\/([\w-]+)\.ts['"]/g)) siblingQueue.push(m[1])
-}
-// It may also run another function's modules (mcp runs the Documents, Clients, Engagements and Boards handlers). They ship as
-// <function>/<name>.ts beside source/ and _shared/, where their own ./ and ../ imports still resolve.
-const borrowed = new Map()
-const borrowedIn = (text) => [...text.matchAll(/from ['"]\.\.\/([\w-]+)\/([\w-]+)\.ts['"]/g)]
-  .filter((m) => m[1] !== '_shared')
-  .map((m) => `${m[1]}/${m[2]}`)
-const borrowQueue = [entry, ...siblings.values()].flatMap(borrowedIn)
-while (borrowQueue.length) {
-  const rel = borrowQueue.pop()
-  if (borrowed.has(rel)) continue
-  const fn = rel.split('/')[0]
-  const text = lf(readFileSync(join('supabase', 'functions', `${rel}.ts`), 'utf8'))
-  borrowed.set(rel, text)
-  for (const m of text.matchAll(/from ['"]\.\/([\w-]+)\.ts['"]/g)) borrowQueue.push(`${fn}/${m[1]}`)
-  borrowQueue.push(...borrowedIn(text))
-}
-const shared = new Set()
-const queue = [entry, ...siblings.values(), ...borrowed.values()].flatMap((text) =>
-  [...text.matchAll(/from ['"]\.\.\/_shared\/([\w-]+)\.ts['"]/g)].map((m) => m[1]),
-)
-while (queue.length) {
-  const name = queue.pop()
-  if (shared.has(name)) continue
-  shared.add(name)
-  const src = lf(readFileSync(join(sharedDir, `${name}.ts`), 'utf8'))
-  for (const m of src.matchAll(/from ['"]\.\/([\w-]+)\.ts['"]/g)) queue.push(m[1])
+// 1. Collect index.ts, its siblings, the _shared closure and any borrowed modules (fn-files.mjs).
+let files
+try {
+  files = functionFiles(slug, root)
+} catch (error) {
+  fail(error.message)
 }
 
 // 2. Stage LF copies in the API's layout
 const stage = mkdtempSync(join(tmpdir(), `deploy-${slug}-`))
-mkdirSync(join(stage, 'source'))
-mkdirSync(join(stage, '_shared'))
-const files = [{ rel: 'source/index.ts', text: entry }]
-for (const [name, text] of siblings) files.push({ rel: `source/${name}.ts`, text })
-for (const [rel, text] of borrowed) {
-  mkdirSync(join(stage, rel.split('/')[0]), { recursive: true })
-  files.push({ rel: `${rel}.ts`, text })
+for (const f of files) {
+  mkdirSync(join(stage, dirname(f.rel)), { recursive: true })
+  writeFileSync(join(stage, f.rel), f.text)
 }
-for (const name of shared)
-  files.push({ rel: `_shared/${name}.ts`, text: lf(readFileSync(join(sharedDir, `${name}.ts`), 'utf8')) })
-for (const f of files) writeFileSync(join(stage, f.rel), f.text)
-
-// Unpinned supabase-js floats to esm.sh's latest, which has shipped broken
-// before, so refuse to deploy one.
-for (const f of files)
-  if (/esm\.sh\/@supabase\/supabase-js@2(?![\d.])/.test(f.text))
-    fail(`${f.rel} imports supabase-js unpinned (@2). Pin it (e.g. @2.111.0) before deploying.`)
 
 // 3. Deploy (curl multipart)
 if (!verifyOnly) {

@@ -1,0 +1,36 @@
+# Docket directory
+
+Which server each client organisation has. Every client gets a Supabase project of its own, either Docket's (hosted) or the client's own (connected); this project only says which one an email belongs to and builds new ones. It holds no client's documents or people.
+
+- `directory` function: `lookup` (which server an email signs in to), the setup steps a new organisation goes through in the app, and a global admin's domains.
+- `supabase_connect` function: where Supabase's consent screen comes back to when a Supabase organisation is connected.
+- `provisioner` function: called every minute by the database while there is work. Builds a new organisation's project a step at a time and brings those with automatic upgrades to the latest server release.
+
+## Setting it up once
+
+Commands run from the repository's root with `SUPABASE_ACCESS_TOKEN` set.
+
+1. Create the project in Docket's Supabase organisation (a paid plan: the free one allows two projects), and apply `supabase/migrations` here to it.
+2. Register Docket's OAuth app (Supabase dashboard, the organisation's settings, OAuth Apps). Redirect URL: `https://<directory-ref>.supabase.co/functions/v1/supabase_connect`. Scopes: read and write for Projects, Database, Edge Functions, Secrets and Auth; read for Organizations.
+3. Set the function secrets yourself (dashboard, Edge Functions, Secrets), never in a chat or a commit:
+   - `SUPABASE_OAUTH_CLIENT_ID`, `SUPABASE_OAUTH_CLIENT_SECRET`: the OAuth app's.
+   - `SEAL_KEY`: 32 random bytes in base64 (`node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`). Seals the Supabase tokens kept here; lose it and every connection must be made again.
+   - `CRON_SECRET`: any long random value.
+   - `LICENCE_KEY`: set by `directory-admin.mjs licence-key`, not by hand.
+   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_ADMIN_EMAIL`, `SMTP_SENDER_NAME`: the mail every new server sends with (the live project's Brevo settings).
+4. In the SQL editor, the two values the scheduler needs:
+   `select vault.create_secret('https://<directory-ref>.supabase.co', 'project_url'); select vault.create_secret('<the CRON_SECRET>', 'cron_secret');`
+5. The directory's own Auth (it only proves the email of someone setting up): sign-ups on, email OTP with `{{ .Token }}` in the magic link template, and the same SMTP.
+6. Deploy the functions:
+   `$env:SUPABASE_PROJECT_REF='<directory-ref>'; $env:FUNCTIONS_ROOT='directory/supabase/functions'`, then `node scripts/deploy-fn.mjs directory --no-verify-jwt`, `supabase_connect --no-verify-jwt` and `provisioner --no-verify-jwt` (each checks its caller itself).
+7. Connect Docket's own Supabase organisation, where hosted clients go: `$env:DIRECTORY_REF='<directory-ref>'; $env:SUPABASE_OAUTH_CLIENT_ID='...'; node scripts/directory-admin.mjs connect-hosting`, and open the address it prints.
+8. List the live NTT server and its domains: `node scripts/directory-admin.mjs add-org NTT mdnvkqqcgxbueqfekigg <domain> <domain> ...`. Its upgrades stay by hand.
+9. Make the first release: `node scripts/server-release.mjs`.
+
+## Day to day
+
+- A new client: `node scripts/directory-admin.mjs code "Meridian Bank"`, and give them the code. They set up in the app.
+- A server change: commit, deploy to the test and live projects as always, then `node scripts/server-release.mjs`.
+- `node scripts/directory-admin.mjs status` shows every organisation; `retry <name>` tries a failed setup again.
+- Switching an organisation off: `suspend <name> [note]`, and `resume <name>` to switch it on again; `until <name> <YYYY-MM-DD>` for the last day it has paid for (`none` takes it away). Its people can't sign in, the app signs them out within six hours, and its server refuses every caller, assistants included. Nothing is deleted.
+- Once, before the first licence: `node scripts/directory-admin.mjs licence-key`. It sets the directory's `LICENCE_KEY` itself and prints the public half, which goes in the app's `Licences.PublicKey`.
