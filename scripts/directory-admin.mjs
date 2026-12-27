@@ -7,7 +7,7 @@
 //                                                           domains taken as proved; its upgrades stay by hand
 //   node scripts/directory-admin.mjs add-domain <ref> <domain>
 //   node scripts/directory-admin.mjs connect-hosting         the address that connects Docket's own Supabase organisation,
-//                                                           where hosted clients' projects go (needs SUPABASE_OAUTH_CLIENT_ID)
+//                                                           where hosted clients' projects go (needs OAUTH_CLIENT_ID)
 //   node scripts/directory-admin.mjs status                  every organisation and where it stands
 //   node scripts/directory-admin.mjs retry <name or ref>     try a failed setup again from the step it stopped at
 //   node scripts/directory-admin.mjs suspend <name or ref> [note]   switch an organisation off: nobody signs in, the app
@@ -66,8 +66,8 @@ switch (command) {
   }
 
   case 'connect-hosting': {
-    const clientId = process.env.SUPABASE_OAUTH_CLIENT_ID
-    if (!clientId) fail('SUPABASE_OAUTH_CLIENT_ID is not set.')
+    const clientId = process.env.OAUTH_CLIENT_ID
+    if (!clientId) fail('OAUTH_CLIENT_ID is not set.')
     const state = token(24)
     const verifier = token(48)
     db('POST', 'pending_connections', { state, verifier })

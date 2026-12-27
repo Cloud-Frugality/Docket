@@ -193,7 +193,7 @@ async function setupHosting(client: Row, setup: Row, body: Row) {
   }
 
   if (body.hosting === "own") {
-    const clientId = Deno.env.get("SUPABASE_OAUTH_CLIENT_ID");
+    const clientId = Deno.env.get("OAUTH_CLIENT_ID");
     if (!clientId) return json({ error: "Connecting your own Supabase isn't open just yet. Contact Docket." }, 503);
     await client.from("setups").update({ region }).eq("id", setup.id);
     const state = randomToken(24), verifier = randomToken(48);

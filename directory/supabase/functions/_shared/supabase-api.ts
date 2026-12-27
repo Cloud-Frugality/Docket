@@ -11,7 +11,7 @@ export class ApiError extends Error {
 }
 
 function basicAuth(): string {
-  return "Basic " + btoa(`${Deno.env.get("SUPABASE_OAUTH_CLIENT_ID") ?? ""}:${Deno.env.get("SUPABASE_OAUTH_CLIENT_SECRET") ?? ""}`);
+  return "Basic " + btoa(`${Deno.env.get("OAUTH_CLIENT_ID") ?? ""}:${Deno.env.get("OAUTH_CLIENT_SECRET") ?? ""}`);
 }
 
 export interface Tokens {
