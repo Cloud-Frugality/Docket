@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it } from 'vitest'
 // same gate. See tests/functions/validation.test.ts for the pattern.
 import { ACCESS_NO_OWN_ENTITIES as NO_OWN } from '../../supabase/functions/_shared/vocabularies.ts'
 import {
+  callerContext,
   callerLevel,
+  CONTEXT_SECONDS,
   callerTeams,
   forgetCallerContexts,
   isOwnRecord,
@@ -182,5 +184,52 @@ describe('callerTeams', () => {
 
   it('fails closed to no teams when membership cannot be read', async () => {
     expect(await callerTeams(svc(0, null), 'u')).toEqual({ globalAdmin: false, teamIds: [], adminTeamIds: [] })
+  })
+})
+
+describe('rights read fresh for a change', () => {
+  // A client whose answer can be changed between calls, counting how often the database is asked.
+  function switchable(globalAdmin: boolean) {
+    const state = { globalAdmin, calls: 0 }
+    const client = {
+      rpc: async () => {
+        state.calls++
+        return { data: contextOf('Clients', null, { globalAdmin: state.globalAdmin, teams: [{ teamId: 't1', role: state.globalAdmin ? 'team_admin' : 'member' }] }), error: null }
+      },
+    }
+    return { state, client }
+  }
+
+  it('keeps a context only a few seconds', () => {
+    expect(CONTEXT_SECONDS).toBeLessThanOrEqual(5)
+  })
+
+  it('answers a read from the kept copy, but a fresh one from the database', async () => {
+    const { state, client } = switchable(true)
+    expect((await callerTeams(client, 'u')).globalAdmin).toBe(true)
+    // Demoted elsewhere: the kept copy still says admin, a fresh read does not.
+    state.globalAdmin = false
+    expect((await callerTeams(client, 'u')).globalAdmin).toBe(true)
+    const fresh = await callerTeams(client, 'u', true)
+    expect(fresh.globalAdmin).toBe(false)
+    expect(fresh.adminTeamIds).toEqual([])
+    expect(state.calls).toBe(2)
+    // And what follows in the same request sees the fresh answer.
+    expect((await callerContext(client, 'u'))?.globalAdmin).toBe(false)
+  })
+
+  it("doesn't let a read that started before a forget put its older answer back", async () => {
+    let release: (value: unknown) => void = () => {}
+    const slow = {
+      rpc: () => new Promise((resolve) => { release = resolve }),
+    }
+    const pending = callerContext(slow as never, 'u')
+    forgetCallerContexts()
+    release({ data: contextOf('Clients', null, { globalAdmin: true }), error: null })
+    expect((await pending)?.globalAdmin).toBe(true)
+    // The old answer wasn't kept: the next read asks again.
+    const { state, client } = switchable(false)
+    expect((await callerContext(client, 'u'))?.globalAdmin).toBe(false)
+    expect(state.calls).toBe(1)
   })
 })

@@ -5,40 +5,34 @@
 // A history row can be the bare name ("add_engagements_is_disabled") or the full
 // file stem; a file matches either.
 //
-// Needs SUPABASE_ACCESS_TOKEN. Uses curl because node's fetch dies behind the
-// TLS proxy. Exits 1 on drift so CI fails.
-import { execFileSync } from 'node:child_process'
+// Needs SUPABASE_ACCESS_TOKEN. Goes through supabase-calls.mjs (curl, as node's
+// fetch dies behind the TLS proxy), which keeps the token off curl's command line.
+// Exits 1 on drift so CI fails.
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { mgmt } from './supabase-calls.mjs'
 
 const PROJECT = process.env.SUPABASE_PROJECT_REF
-const token = process.env.SUPABASE_ACCESS_TOKEN
 if (!PROJECT) {
   console.error('SUPABASE_PROJECT_REF is not set.')
   process.exit(2)
 }
-if (!token) {
+if (!process.env.SUPABASE_ACCESS_TOKEN) {
   console.error('SUPABASE_ACCESS_TOKEN is not set.')
   process.exit(2)
 }
 
-const out = execFileSync('curl', [
-  '-s', '-X', 'POST',
-  `https://api.supabase.com/v1/projects/${PROJECT}/database/query`,
-  '-H', `Authorization: Bearer ${token}`,
-  '-H', 'Content-Type: application/json',
-  '--data-binary', JSON.stringify({ query: 'select version, name from supabase_migrations.schema_migrations order by version' }),
-]).toString()
-
 let applied
 try {
-  applied = JSON.parse(out)
-} catch {
-  console.error('Unexpected reply from the Management API:', out.slice(0, 300))
+  applied = mgmt('POST', `/v1/projects/${PROJECT}/database/query`, {
+    query: 'select version, name from supabase_migrations.schema_migrations order by version',
+  })
+} catch (error) {
+  console.error('Unexpected reply from the Management API:', String(error.message).slice(0, 300))
   process.exit(2)
 }
 if (!Array.isArray(applied)) {
-  console.error('Unexpected reply from the Management API:', out.slice(0, 300))
+  console.error('Unexpected reply from the Management API:', JSON.stringify(applied).slice(0, 300))
   process.exit(2)
 }
 

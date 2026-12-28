@@ -104,10 +104,13 @@ switch (command) {
   case 'retry': {
     const [which] = args
     if (!which) fail('Usage: retry <name or ref>')
-    const found = db('GET', `organisations?or=(name.eq.${q(which)},project_ref.eq.${q(which)})&select=id,name,state`)
-    if (found.length !== 1) fail(found.length ? `${found.length} organisations match; use the ref.` : 'No organisation matches.')
-    db('PATCH', `organisations?id=eq.${found[0].id}`, { state: 'setting_up', attempts: 0, error: null, updated_at: new Date().toISOString() })
-    console.log(`"${found[0].name}" will be tried again within a minute.`)
+    const org = one(which, 'id,name,state')
+    // Only a failed setup goes back to setting_up: doing it to a ready one would take a live server out of the directory.
+    if (org.state !== 'failed') fail(`"${org.name}" is ${org.state}, not failed, so there is nothing to retry.`)
+    // The state is checked again in the write, so a setup that moved on meanwhile is left alone.
+    const done = db('PATCH', `organisations?id=eq.${org.id}&state=eq.failed`, { state: 'setting_up', attempts: 0, error: null, updated_at: new Date().toISOString() })
+    if (!done?.length) fail(`"${org.name}" is no longer failed; nothing was changed.`)
+    console.log(`"${org.name}" will be tried again within a minute.`)
     break
   }
 
@@ -153,8 +156,13 @@ switch (command) {
     fail('Commands: code, add-org, link, add-address, connect-hosting, status, retry, suspend, resume, until, licence-key. See the top of this file.')
 }
 
-function one(which) {
-  const found = db('GET', `organisations?or=(name.eq.${q(which)},project_ref.eq.${q(which)})&select=id,name,project_ref,connection_id,suspended_at,licensed_until`)
+// The one organisation a typed name or ref names. The name is chosen by whoever redeemed a setup code, so it is
+// never put inside a filter's syntax (an or=() list would read a comma in it as another condition): each lookup is
+// a plain eq, whose value PostgREST takes whole, and more than one match is refused.
+function one(which, select = 'id,name,project_ref,connection_id,suspended_at,licensed_until') {
+  const byRef = db('GET', `organisations?project_ref=eq.${q(which)}&select=${select}`)
+  const byName = db('GET', `organisations?name=eq.${q(which)}&select=${select}`)
+  const found = [...byRef, ...byName.filter((o) => !byRef.some((r) => r.id === o.id))]
   if (found.length !== 1) fail(found.length ? `${found.length} organisations match; use the ref.` : 'No organisation matches.')
   return found[0]
 }

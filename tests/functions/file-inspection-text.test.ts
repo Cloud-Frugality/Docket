@@ -47,7 +47,9 @@ describe('a crafted file does not tie up the check', () => {
 
   it('reads rich text of many unclosed templates and fields quickly', async () => {
     expect(await inspectFile(text(`{\\rtf1 ${'{\\*\\template '.repeat(200_000)}`), 'a.rtf')).toBeNull()
-    expect(await inspectFile(text(`{\\rtf1 ${'{\\*\\fldinst '.repeat(200_000)}`), 'a.rtf')).toBeNull()
+    // Each field's name is the next field, which can't be known before Word works it out, so it is refused.
+    expect(await inspectFile(text(`{\\rtf1 ${'{\\*\\fldinst '.repeat(200_000)}`), 'a.rtf')).toBe(REFUSED.template)
+    expect(await inspectFile(text(`{\\rtf1 ${'{\\field{\\*\\fldinst PAGE}{\\fldrslt 1}}'.repeat(100_000)}}`), 'a.rtf')).toBeNull()
   }, 5000)
 })
 
@@ -218,5 +220,100 @@ describe('a disguised file is still checked when "contents" is off', () => {
   it('reads a PDF named as something else as a PDF', async () => {
     const script = text('%PDF-1.7\n2 0 obj\n<< /S /JavaScript /JS (x) >>\nendobj\n%%EOF')
     expect(await inspectFile(script, 'a.docx', ['contents'])).toBe(REFUSED.pdfActive)
+  })
+})
+
+describe('PDF objects a reader finds however they are written', () => {
+  it('refuses packed objects that unpack past what is read, rather than reading only the start', async () => {
+    const huge = await squeeze(`${' '.repeat(64 * 1024 * 1024 + 16)}${SCRIPT}`)
+    expect(await inspectFile(objectStream('/Filter /FlateDecode', huge), 'a.pdf')).toBe(REFUSED.unreadable)
+  }, 30000)
+
+  it('reads objects hidden in a stream whatever spaces, line breaks or comments sit before "obj"', async () => {
+    const image = (data: string) => text(`%PDF-1.7\n3 0 obj\n<< /Type /XObject /Subtype /Image /Length ${data.length} >>\nstream\n${data}\nendstream\nendobj\n%%EOF`)
+    expect(await inspectFile(image('5 0\r\nobj << /S /JavaScript /JS (x) >>'), 'a.pdf')).toBe(REFUSED.pdfActive)
+    expect(await inspectFile(image('5 0   obj << /S /JavaScript /JS (x) >>'), 'a.pdf')).toBe(REFUSED.pdfActive)
+    expect(await inspectFile(image('5 0 % note\nobj << /S /Launch /F (cmd.exe) >>'), 'a.pdf')).toBe(REFUSED.pdfActive)
+    // Picture bytes that only happen to spell obj are still a picture's.
+    expect(await inspectFile(image('\x01\x02obj /JS \x03'), 'a.pdf')).toBeNull()
+  })
+
+  it('reads a crafted run of /Filter[ quickly', async () => {
+    const started = Date.now()
+    const file = objectStream('/Filter /FlateDecode', await squeeze(PAGE), `1 0 obj\n<< ${'/Filter['.repeat(300_000)} >>\nendobj\n`)
+    expect(await inspectFile(file, 'a.pdf')).toBe(REFUSED.unreadable)
+    expect(Date.now() - started).toBeLessThan(3000)
+  })
+})
+
+describe('rich text fields that another field fills in', () => {
+  const rtf = (instruction: string) => text(`{\\rtf1{\\field{\\*\\fldinst ${instruction}}{\\fldrslt}}}`)
+  const inner = (instruction: string) => `{\\field{\\*\\fldinst ${instruction}}{\\fldrslt}}`
+  const unc = String.raw`\\\\\\\\server\\\\share\\\\x.png`
+
+  it('refuses a fetching field whose address another field makes', async () => {
+    expect(await inspectFile(rtf(`INCLUDEPICTURE "${inner(`QUOTE "${unc}"`)}" \\\\d`), 'a.rtf')).toBe(REFUSED.template)
+    expect(await inspectFile(rtf(`INCLUDETEXT "${inner('REF Address')}"`), 'a.rtf')).toBe(REFUSED.template)
+    expect(await inspectFile(rtf(`INCLUDEPICTURE "${inner('DOCPROPERTY Picture')}"`), 'a.rtf')).toBe(REFUSED.template)
+  })
+
+  it('gives the text after a field inside back to the field it is in', async () => {
+    expect(await inspectFile(rtf(`INCLUDEPICTURE ${inner('QUOTE ""')}"${unc}"`), 'a.rtf')).toBe(REFUSED.template)
+  })
+
+  it('refuses a field whose name another field makes', async () => {
+    expect(await inspectFile(rtf(`${inner('QUOTE "DDEAUTO"')} cmd "/c calc"`), 'a.rtf')).toBe(REFUSED.template)
+    expect(await inspectFile(rtf(`INCLUDE${inner('QUOTE "PICTURE"')} "${unc}"`), 'a.rtf')).toBe(REFUSED.template)
+  })
+
+  it('takes ordinary fields inside fields', async () => {
+    expect(await inspectFile(rtf(`IF ${inner('PAGE')} = 1 "first" "other"`), 'a.rtf')).toBeNull()
+    expect(await inspectFile(rtf(`HYPERLINK "${inner('REF Address')}"`), 'a.rtf')).toBeNull()
+  })
+})
+
+describe('an email\'s attachments are opened and checked', () => {
+  const b64 = (bytes: Uint8Array) => (btoa(String.fromCharCode(...bytes)).match(/.{1,76}/g) ?? []).join('\r\n')
+  const attached = (name: string, data: Uint8Array) => text(
+    `From: a@example.com\r\nSubject: Scope\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee attached.\r\n` +
+    `--b\r\nContent-Type: application/octet-stream; name="${name}"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="${name}"\r\n\r\n${b64(data)}\r\n--b--\r\n`)
+  const xlsm = zip({ '[Content_Types].xml': '<Types/>', 'xl/workbook.xml': '<workbook/>', 'xl/vbaProject.bin': 'x' })
+
+  it('refuses a macro-enabled Office file by its name or by what is in it', async () => {
+    expect(await inspectFile(attached('Contract.docm', text('anything')), 'a.eml')).toBe(REFUSED.macros)
+    expect(await inspectFile(attached('Figures.xlsx', xlsm), 'a.eml')).toBe(REFUSED.macros)
+  })
+
+  it('refuses a PDF that runs a script, and a zip with a program in it', async () => {
+    expect(await inspectFile(attached('Report.pdf', text('%PDF-1.7\n2 0 obj\n<< /S /JavaScript /JS (x) >>\nendobj')), 'a.eml')).toBe(REFUSED.pdfActive)
+    expect(await inspectFile(attached('files.zip', zip({ 'tools/update.exe': 'MZ' })), 'a.eml')).toBe(REFUSED.program)
+    expect(await inspectFile(attached('Figures.csv', text("a,=cmd|' /C calc'!A0\r\n")), 'a.eml')).toBe(REFUSED.template)
+  })
+
+  it('takes ordinary attachments', async () => {
+    expect(await inspectFile(attached('Report.pdf', text('%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj')), 'a.eml')).toBeNull()
+    expect(await inspectFile(attached('Figures.xlsx', zip({ '[Content_Types].xml': '<Types/>', 'xl/workbook.xml': '<workbook/>' })), 'a.eml')).toBeNull()
+    expect(await inspectFile(attached('photo.png', Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0)), 'a.eml')).toBeNull()
+  })
+})
+
+describe('text a spreadsheet opens', () => {
+  const sylk = 'ID;PWXL;N;E\r\nO;E\r\nNN;NAuto_open;ER101C1\r\nC;X1;Y101;K0;EEXEC("calc")\r\nC;X1;Y102;K0;EHALT()\r\nE\r\n'
+
+  it('refuses SYLK, which can carry Excel 4.0 macros, whatever it is named', async () => {
+    expect(await inspectFile(text(sylk), 'figures.csv')).toBe(REFUSED.macros)
+    expect(await inspectFile(text(sylk), 'figures.txt')).toBe(REFUSED.macros)
+    expect(await inspectFile(text(sylk), 'figures.xls', ['contents'])).toBe(REFUSED.macros)
+  })
+
+  it('refuses a DDE formula', async () => {
+    expect(await inspectFile(text("name,value\r\nAcme,=cmd|' /C calc'!A0\r\n"), 'a.csv')).toBe(REFUSED.template)
+    expect(await inspectFile(text("name;value\r\nAcme;\"@MSEXCEL|'\\..\\..\\Windows\\System32\\cmd.exe /c calc'!''\"\r\n"), 'a.csv')).toBe(REFUSED.template)
+  })
+
+  it('takes ordinary CSV, one starting with an ID column too', async () => {
+    expect(await inspectFile(text('ID,Name,Amount\r\n1,Acme,-5\r\n2,Beta|Gamma,10!\r\n'), 'a.csv')).toBeNull()
+    expect(await inspectFile(text('Notes - see Beta | Gamma!\r\n'), 'a.txt')).toBeNull()
+    expect(await inspectFile(text('ID;Name;Amount\r\n1;Acme;5\r\n'), 'a.csv')).toBeNull()
   })
 })

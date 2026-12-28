@@ -13,7 +13,9 @@
 //   1. Collect index.ts plus every _shared file its imports reach.
 //   2. Stage LF copies (the bundler wants LF) as source/index.ts + _shared/*.
 //   3. Multipart POST through curl, not fetch: the proxy intercepts TLS and
-//      node's fetch fails; curl uses the OS certificate store.
+//      node's fetch fails; curl uses the OS certificate store. The token goes in
+//      a header file (-H @file), never on curl's command line, where any program
+//      or process audit log on the PC could read it.
 //   4. Download the deployed source and diff every file. This has caught real
 //      drift, so never skip it.
 //
@@ -21,7 +23,7 @@
 // a wrong flag fails safe.
 
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { functionFiles } from './fn-files.mjs'
@@ -55,16 +57,26 @@ for (const f of files) {
   writeFileSync(join(stage, f.rel), f.text)
 }
 
+// curl with the token read from a header file, which is deleted straight after.
+function curl(args, options = {}) {
+  const head = join(stage, '__headers')
+  writeFileSync(head, `Authorization: Bearer ${token}`, { mode: 0o600 })
+  try {
+    return execFileSync('curl', [...args, '-H', `@${head}`], options)
+  } finally {
+    unlinkSync(head)
+  }
+}
+
 // 3. Deploy (curl multipart)
 if (!verifyOnly) {
   const metadata = JSON.stringify({ name: slug, entrypoint_path: 'source/index.ts', verify_jwt: verifyJwt })
   const args = [
     '-sS', '-X', 'POST', `${API}/deploy?slug=${slug}`,
-    '-H', `Authorization: Bearer ${token}`,
     '-F', `metadata=${metadata}`,
   ]
   for (const f of files) args.push('-F', `file=@${join(stage, f.rel)};filename=${f.rel}`)
-  const res = JSON.parse(execFileSync('curl', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }))
+  const res = JSON.parse(curl(args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }))
   if (!res.version) fail(`Deploy failed: ${JSON.stringify(res)}`)
   console.log(`Deployed ${slug} v${res.version} (verify_jwt: ${res.verify_jwt})`)
 }
@@ -74,7 +86,7 @@ if (!verifyOnly) {
 // original file in sourcesContent. JSON-encode the local file the same way and
 // require those bytes in the archive.
 const bodyPath = join(stage, '__deployed.eszip')
-execFileSync('curl', ['-sS', `${API}/${slug}/body`, '-H', `Authorization: Bearer ${token}`, '-o', bodyPath])
+curl(['-sS', `${API}/${slug}/body`, '-o', bodyPath])
 const archive = readFileSync(bodyPath)
 let drift = 0
 for (const f of files) {

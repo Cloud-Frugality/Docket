@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { deflateRawSync } from 'node:zlib'
-import { emailText, endingOf, fileText, MAX_UNPACKED, upTo } from '../../supabase/functions/_shared/file-text.ts'
+import { deflateRawSync, deflateSync } from 'node:zlib'
+import { emailText, endingOf, fileText, MAX_PDF_STREAM, MAX_UNPACKED, PDF_LOCKED, PDF_PACKED, PDF_TOO_BIG, pdfRefusal, upTo } from '../../supabase/functions/_shared/file-text.ts'
 
 /** A small zip of the parts given, each packed as Office packs them (deflate) unless `stored`. */
 function zip(parts: Record<string, string>, stored = false): Uint8Array {
@@ -152,6 +152,17 @@ describe('a crafted file', () => {
     expect(read.text).not.toContain('# Slide 8')
   })
 
+  it('refuses a spreadsheet whose one long shared string is named in many cells', async () => {
+    // 15 MB of one letter packs to a few KB; 30 cells naming it would make 450 MB of text.
+    const cells = '<c t="s"><v>0</v></c>'.repeat(30)
+    const xlsx = zip({
+      'xl/sharedStrings.xml': `<sst><si><t>${'a'.repeat(15 * 1024 * 1024)}</t></si></sst>`,
+      'xl/worksheets/sheet1.xml': `<worksheet><sheetData><row r="1">${cells}</row></sheetData></worksheet>`,
+    })
+    expect(xlsx.length).toBeLessThan(100_000)
+    expect(await fileText(xlsx, 'Budget.xlsx')).toEqual({ ok: false, error: expect.stringMatching(/more text than can be read here/) })
+  }, 30_000)
+
   it('takes no time over openers that never close', async () => {
     const started = Date.now()
     const n = 200_000
@@ -172,4 +183,73 @@ describe('upTo', () => {
     expect(upTo('<a>1</a><a>2', '</a>')).toBe('<a>1</a>')
     expect(upTo('<a>1', '</a>')).toBe('')
   })
+})
+
+describe('pdfRefusal', () => {
+  /** A PDF-shaped file of the objects given, each a dictionary and, when given, a stream's bytes. */
+  function pdf(objects: { dict: string; stream?: Uint8Array }[]): Uint8Array {
+    const parts: Buffer[] = [Buffer.from('%PDF-1.7\n', 'latin1')]
+    objects.forEach((o, i) => {
+      parts.push(Buffer.from(`${i + 1} 0 obj\n${o.dict}\n`, 'latin1'))
+      if (o.stream) parts.push(Buffer.from('stream\r\n', 'latin1'), Buffer.from(o.stream), Buffer.from('\r\nendstream\n', 'latin1'))
+      parts.push(Buffer.from('endobj\n', 'latin1'))
+    })
+    parts.push(Buffer.from('trailer\n<< /Root 1 0 R >>\n%%EOF\n', 'latin1'))
+    return new Uint8Array(Buffer.concat(parts))
+  }
+  const packed = (value: string | Buffer) => new Uint8Array(deflateSync(typeof value === 'string' ? Buffer.from(value, 'latin1') : value))
+  // Made once: a little over what one stream may unpack to, and slow to make.
+  const tooMuch = Buffer.alloc(MAX_PDF_STREAM + 1024, 0x20)
+  const bomb = packed(tooMuch)
+  const slow = 30_000
+
+  it('takes an ordinary PDF', async () => {
+    const page = packed('BT /F1 12 Tf 72 712 Td (Hello) Tj ET')
+    expect(await pdfRefusal(pdf([{ dict: '<< /Type /Catalog >>' }, { dict: `<< /Length ${page.length} /Filter /FlateDecode >>`, stream: page }]))).toBeNull()
+  })
+
+  it('refuses a stream that unpacks to more than one may', async () => {
+    expect(bomb.length).toBeLessThan(100_000)
+    expect(await pdfRefusal(pdf([{ dict: `<< /Length ${bomb.length} /Filter /FlateDecode >>`, stream: bomb }]))).toBe(PDF_TOO_BIG)
+  }, slow)
+
+  it('counts a stream packed twice as pdf.js unpacks it', async () => {
+    const twice = packed(Buffer.from(bomb))
+    expect(await pdfRefusal(pdf([{ dict: `<< /Length ${twice.length} /Filter [/FlateDecode /FlateDecode] >>`, stream: twice }]))).toBe(PDF_TOO_BIG)
+  }, slow)
+
+  it('is not fooled by an "endstream" put inside the packed bytes', async () => {
+    // Valid deflate whose first block is stored, holding "endstream" as it is, then the bomb.
+    const word = Buffer.from(' endstream ', 'latin1')
+    const stored = Buffer.alloc(5)
+    stored.writeUInt8(0, 0)
+    stored.writeUInt16LE(word.length, 1)
+    stored.writeUInt16LE(~word.length & 0xffff, 3)
+    const rest = deflateRawSync(tooMuch)
+    const fooled = new Uint8Array(Buffer.concat([Buffer.from([0x78, 0x9c]), stored, word, rest]))
+    expect(await pdfRefusal(pdf([{ dict: `<< /Length ${fooled.length} /Filter /FlateDecode >>`, stream: fooled }]))).toBe(PDF_TOO_BIG)
+  }, slow)
+
+  it("refuses packings it can't count, however their names are written", async () => {
+    for (const filter of ['/LZWDecode', '/RunLengthDecode', '/RL', '[/FlateDecode/AHx]', '/A#38#35', '/ASCII85Decode']) {
+      expect(await pdfRefusal(pdf([{ dict: `<< /Length 3 /Filter ${filter} >>`, stream: new Uint8Array([1, 2, 3]) }]))).toBe(PDF_PACKED)
+    }
+  })
+
+  it('looks for those names in object streams too', async () => {
+    const objects = packed('5 0 /RunLengthDecode')
+    expect(await pdfRefusal(pdf([{ dict: `<< /Type /ObjStm /N 1 /First 4 /Length ${objects.length} /Filter /FlateDecode >>`, stream: objects }]))).toBe(PDF_PACKED)
+  })
+
+  it('refuses an encrypted PDF', async () => {
+    const file = Buffer.concat([Buffer.from(pdf([{ dict: '<< /Type /Catalog >>' }])), Buffer.from('trailer << /Encrypt 9 0 R >>', 'latin1')])
+    expect(await pdfRefusal(new Uint8Array(file))).toBe(PDF_LOCKED)
+  })
+
+  it('takes no time over many streams with no end', async () => {
+    const started = Date.now()
+    const many = Buffer.from('stream\n\x78\x9c'.repeat(200_000), 'latin1')
+    expect(await pdfRefusal(new Uint8Array(many))).not.toBe(PDF_TOO_BIG)
+    expect(Date.now() - started).toBeLessThan(10_000)
+  }, slow)
 })

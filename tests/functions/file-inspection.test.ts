@@ -730,3 +730,24 @@ describe('more kinds of program', () => {
     expect(await inspectFile(await zip({ ...DOCX, 'word/embeddings/oleObject1.bin': wrapped('terms.pdf') }), 'a.docx')).toBeNull()
   })
 })
+
+describe('an older workbook\'s links to other programs', () => {
+  const record = (kind: number, data: Uint8Array) => join(le(kind, 2), le(data.length, 2), data)
+  const book = (...more: Uint8Array[]) => join(record(0x0809, join(le(0x0600, 2), le(0x0005, 2))), ...more, record(0x000a, new Uint8Array(0)))
+  /** A link to another workbook or a DDE server: how many sheets it names, then its path's length, a flag for two-byte text, the path and the sheets. */
+  const supbook = (path: string, sheets: string[], wide = false) =>
+    record(0x01ae, join(le(sheets.length, 2), le(path.length, 2), Uint8Array.of(wide ? 1 : 0), wide ? utf16(path) : text(path),
+      ...sheets.map((sheet) => join(le(sheet.length, 2), Uint8Array.of(0), text(sheet)))))
+
+  it('refuses a DDE link, which starts another program for its data', async () => {
+    expect(await inspectFile(cfb({ Workbook: book(supbook('cmd\x03/c calc', [])) }), 'a.xls')).toBe(REFUSED.template)
+    expect(await inspectFile(cfb({ Workbook: book(supbook('cmd\x03/c calc', [], true)) }), 'a.xls')).toBe(REFUSED.template)
+    expect(await inspectFile(cfb({ Workbook: book(supbook('cmd\x03/c calc', [])) }), 'a.xls', ['templates'])).toBeNull()
+  })
+
+  it('takes the workbook itself, an add-in\'s functions and a link to another workbook', async () => {
+    const self = record(0x01ae, join(le(1, 2), le(0x0401, 2)))
+    const addIn = record(0x01ae, join(le(1, 2), le(0x3a01, 2)))
+    expect(await inspectFile(cfb({ Workbook: book(self, addIn, supbook('\x01C\x03Docs\x03Budget.xls', ['Sheet1'])) }), 'a.xls')).toBeNull()
+  })
+})

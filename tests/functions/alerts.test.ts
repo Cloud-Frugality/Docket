@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_ALERT_RECIPIENTS, alertRefusal, byPerson, dailyCut, digestEmail, type DigestRow, fileLink, parseAlertInput } from '../../supabase/functions/_shared/alerts.ts'
+import { MAX_ALERT_RECIPIENTS, alertRefusal, byPerson, dailyCut, digestEmail, type DigestRow, fileLink, parseAlertInput, rosterTeams } from '../../supabase/functions/_shared/alerts.ts'
 
 const PLACE = '11111111-1111-4111-8111-111111111111'
 const PERSON = '22222222-2222-4222-8222-222222222222'
@@ -98,5 +98,17 @@ describe('byPerson', () => {
 describe('a file moved out of a place', () => {
   it('is told to that place as moved away', () => {
     expect(digestEmail([row({ action: 'moved_away', change: 'changed' })], 'now', 'UTC').text).toContain('Moved away: Lease <draft>.pdf')
+  })
+})
+
+describe('rosterTeams', () => {
+  it("names only the members of the caller's own teams, so managing one place opens no other team's roster", () => {
+    expect(rosterTeams(['tax', 'audit', 'hr'], { globalAdmin: false, teamIds: ['tax'] })).toEqual(['tax'])
+    // Added to one folder with Can edit, in no team at all.
+    expect(rosterTeams(['tax', 'audit'], { globalAdmin: false, teamIds: [] })).toEqual([])
+  })
+
+  it('names every team to a global admin', () => {
+    expect(rosterTeams(['tax', 'audit'], { globalAdmin: true, teamIds: [] })).toEqual(['tax', 'audit'])
   })
 })

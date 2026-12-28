@@ -246,8 +246,20 @@ describe('the CSV', () => {
     expect(csvCell('+27 11 555 0100')).toBe("'+27 11 555 0100")
     expect(csvCell('-1')).toBe("'-1")
     expect(csvCell('@SUM(A1)')).toBe("'@SUM(A1)")
-    expect(csvCell('\t=1')).toBe("'\t=1")
-    expect(csvCell('\r=1')).toBe(`"'\r=1"`)
+    expect(csvCell('\t=1')).toBe("'\t'=1")
+    expect(csvCell('\r=1')).toBe(`"'\r'=1"`)
+    expect(csvCell('  =1+1')).toBe("'  =1+1")
+  })
+
+  it('makes text of every part after a separator that starts like a formula, as Excel splits on its own', () => {
+    // Where the list separator is a semicolon, the part after it is a cell of its own.
+    expect(csvCell('Q4 review;=HYPERLINK(A2)')).toBe("Q4 review;'=HYPERLINK(A2)")
+    expect(csvCell('a; +1;@SUM(A1)')).toBe("a; '+1;'@SUM(A1)")
+    expect(csvCell('a,=1')).toBe(`"a,'=1"`)
+    expect(csvCell('a\t-1')).toBe("a\t'-1")
+    expect(csvCell('a\n=1')).toBe(`"a\n'=1"`)
+    expect(csvCell('a;"=1"')).toBe(`"a;""'=1"""`)
+    expect(csvCell('name: Acme; files: 3')).toBe('name: Acme; files: 3')
   })
 
   it('leaves ordinary text alone, a minus or an at inside it included', () => {

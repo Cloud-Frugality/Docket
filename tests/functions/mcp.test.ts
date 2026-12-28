@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   answer,
+  boundedBody,
   negotiateVersion,
   requestId,
   RPC,
@@ -20,7 +21,9 @@ import {
   fileLink,
   imageType,
   matchPeople,
+  readableEmails,
   MAX_AUDIT_DETAIL,
+  MAX_REQUEST_BYTES,
   MAX_NEW_CARDS,
   MAX_UPLOAD_BYTES,
   parseToolArgs,
@@ -365,6 +368,24 @@ describe('what the new tools work out', () => {
     expect(matchPeople(people, ['Cat'], 'the people on this card')).toMatchObject({ ok: false, error: expect.stringMatching(/^"Cat" is not one of the people on this card/) })
   })
 
+  it('never confirms an email the caller may not read: it is refused as nobody\'s', () => {
+    const people = [
+      { id: 'a', name: 'Ann Lee', email: 'ann.lee@corp.example' },
+      { id: 'b', name: 'Bob Roe', email: 'bob@corp.example' },
+    ]
+    const seen = readableEmails(people, new Set(['b']))
+    expect(seen).toEqual([{ id: 'a', name: 'Ann Lee', email: '' }, { id: 'b', name: 'Bob Roe', email: 'bob@corp.example' }])
+    const right = matchPeople(seen, ['ann.lee@corp.example'], 'the people on this board\'s cards')
+    const wrong = matchPeople(seen, ['alee@corp.example'], 'the people on this board\'s cards')
+    expect(right).toMatchObject({ ok: false })
+    // The same answer whether the guess was her address or not.
+    expect(right.ok ? '' : right.error.replace('ann.lee', 'x')).toBe(wrong.ok ? '' : wrong.error.replace('alee', 'x'))
+    // By name, and by an email that may be read, still works; an empty one matches nobody.
+    expect(matchPeople(seen, ['Ann Lee', 'BOB@corp.example'], 'them')).toEqual({ ok: true, ids: ['a', 'b'] })
+    expect(matchPeople(seen, [''], 'them')).toMatchObject({ ok: false })
+    expect(readableEmails(people, 'all')).toEqual(people)
+  })
+
   it("gives a board's people by name, with an email only where the person may read it", () => {
     const people = [
       { id: 'b', name: 'Bob Roe', email: 'bob@x.com' },
@@ -581,5 +602,36 @@ describe('people and the audit log', () => {
       .toMatchObject({ who: 'Docket (automatic)', what: 'Card', details: '' })
     expect(auditEntry({ ...line, actorName: null }).who).toBe('Unknown')
     expect(auditEntry({ ...line, detail: 'x'.repeat(MAX_AUDIT_DETAIL + 5) }).details).toHaveLength(MAX_AUDIT_DETAIL + 3)
+  })
+})
+
+describe('boundedBody', () => {
+  const post = (body: BodyInit, headers: Record<string, string> = {}) => new Request('https://x.test/mcp', { method: 'POST', body, headers })
+
+  it('reads a body within the limit', async () => {
+    expect(await boundedBody(post('{"a":1}'), 100)).toBe('{"a":1}')
+  })
+
+  it('turns away a body that says it is too long, before reading it', async () => {
+    const request = post('{}', { 'content-length': String(MAX_REQUEST_BYTES + 1) })
+    expect(await boundedBody(request, MAX_REQUEST_BYTES)).toBeNull()
+  })
+
+  it('stops reading a body that turns out longer than it said', async () => {
+    let sent = 0
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1024 * 1024
+        controller.enqueue(new Uint8Array(1024 * 1024).fill(0x61))
+      },
+    })
+    const request = new Request('https://x.test/mcp', { method: 'POST', body: endless, duplex: 'half' } as RequestInit)
+    expect(await boundedBody(request, 4 * 1024 * 1024)).toBeNull()
+    expect(sent).toBeLessThan(8 * 1024 * 1024)
+  })
+
+  it('holds one upload, but not a batch of them', () => {
+    expect(MAX_REQUEST_BYTES).toBeGreaterThan(Math.ceil(MAX_UPLOAD_BYTES / 3) * 4)
+    expect(MAX_REQUEST_BYTES).toBeLessThan(2 * Math.ceil(MAX_UPLOAD_BYTES / 3) * 4)
   })
 })

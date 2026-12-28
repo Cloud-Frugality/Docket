@@ -17,11 +17,12 @@ export function call(method, url, headers = {}, body) {
   const dir = mkdtempSync(join(tmpdir(), 'docket-call-'))
   try {
     const head = join(dir, 'headers')
-    writeFileSync(head, Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\n'))
+    // Headers carry tokens and keys, so they go in a file only this user can read, never on curl's command line.
+    writeFileSync(head, Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\n'), { mode: 0o600 })
     const args = ['-sS', '-X', method, url, '-H', `@${head}`, '-w', '\n%{http_code}']
     if (body !== undefined) {
       const file = join(dir, 'body')
-      writeFileSync(file, typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body))
+      writeFileSync(file, typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body), { mode: 0o600 })
       args.push('--data-binary', `@${file}`)
     }
     const out = execFileSync('curl', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })

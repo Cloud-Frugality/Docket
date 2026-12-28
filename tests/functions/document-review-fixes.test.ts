@@ -9,6 +9,10 @@ vi.hoisted(() => {
 import { handleSetPlaceHold } from '../../supabase/functions/document_administration/file-changes.ts'
 import { handleFacts, handleHistory } from '../../supabase/functions/document_administration/reads.ts'
 import { handleVersions } from '../../supabase/functions/document_administration/lists.ts'
+import { handleApproval } from '../../supabase/functions/document_administration/approvals.ts'
+import { handleAccess } from '../../supabase/functions/document_administration/access.ts'
+import { readItem } from '../../supabase/functions/audit_administration/reads.ts'
+import { placeRef, UNSEEN_PLACE } from '../../supabase/functions/_shared/place-refs.ts'
 import { handleRemovalCheck } from '../../supabase/functions/_shared/document-handlers.ts'
 import { clientDocumentConfig } from '../../supabase/functions/_shared/record-documents.ts'
 import { forgetCallerContexts } from '../../supabase/functions/_shared/permissions.ts'
@@ -134,5 +138,69 @@ describe('a file removed altogether', () => {
   it('keeps its history for whoever the recycle bin shows it to', async () => {
     grants({ Documents: { read: 2, delete: 2 } })
     expect(await body(await handleHistory(reader(world().client), request(), params))).toMatchObject({ status: 200, events: [] })
+  })
+
+  // The security review of 28 December 2026: its approval, its access list and its audit history held the same rule.
+  const version = { ...versions[0], id: FAMILY, record: 'client', record_id: CLIENT, team_id: 't1', is_latest: true, path: [CLIENT, FAMILY], approval_state: 'none' }
+  const removedWorld = () => fake({
+    rpc: (name) => (name === 'register_for' ? { data: version } : undefined),
+    table: (table) => (table === 'files' ? { data: { archived_at: '2026-12-01T00:00:00Z' } } : undefined),
+  })
+  const listWorld = () => fake({
+    rpc: (name) => (name === 'register_for' ? { data: [version] } : undefined),
+    table: (table) => (table === 'files' ? { data: { archived_at: '2026-12-01T00:00:00Z' } } : undefined),
+  })
+  const caller = { globalAdmin: false, teamIds: ['t1'], adminTeamIds: [] }
+
+  it("keeps its approval and its access list from someone the recycle bin doesn't show it to", async () => {
+    grants({ Documents: { read: 2, write: 2, delete: 0 } })
+    const approval = await handleApproval(reader(removedWorld().client), request(), new URLSearchParams({ record: 'client', documentId: FAMILY }), 2)
+    expect(approval.status).toBe(404)
+    const access = await handleAccess(reader(listWorld().client), request(), new URLSearchParams({ kind: 'file', id: FAMILY, record: 'client' }), caller)
+    expect(access.status).toBe(404)
+  })
+
+  it("keeps its audit history from someone the recycle bin doesn't show it to", async () => {
+    grants({ Documents: { read: 2, delete: 0 } })
+    const { client, tables } = fake({
+      rpc: (name) => (name === 'register_for' ? { data: [version] } : undefined),
+      table: (table) => (table === 'files' ? { data: { archived_at: '2026-12-01T00:00:00Z' } } : table === 'audit_log' ? { data: [] } : undefined),
+    })
+    const ctx = { request: request(), serviceClient: client, callerId: ME, teams: caller, reader: { auditor: false, adminTeamIds: [], ownedEngagementIds: [] }, payload: {} }
+    expect((await readItem(ctx, new URLSearchParams({ kind: 'file', id: FAMILY }))).status).toBe(404)
+    expect(tables.some(([table]) => table === 'audit_log')).toBe(false)
+  })
+})
+
+describe("a file's history naming where it was copied or moved", () => {
+  const LOCKED = '55555555-5555-4555-8555-555555555555'
+  const OPEN = '66666666-6666-4666-8666-666666666666'
+  const live = [{ family_id: FAMILY, archived_at: null, uploaded_by: SOMEONE, file_uploaded_by: SOMEONE }]
+  const events = [
+    { id: 'e2', action: 'copied', actor: null, detail: `To ${placeRef('client', CLIENT)}, ${placeRef('folder', LOCKED)}`, created_at: '2026-12-02T00:00:00Z' },
+    { id: 'e1', action: 'moved', actor: null, detail: 'From "Project Falcon" to "Tax 2026". Approval starts again.', created_at: '2026-12-01T00:00:00Z' },
+  ]
+  const world = () => fake({
+    rpc: (name) =>
+      name === 'register_for' ? { data: live }
+      : name === 'clients_for' ? { data: [{ id: CLIENT, name: 'Meridian Bank' }] }
+      : name === 'engagements_for' ? { data: [{ id: OPEN, name: 'Tax 2026' }] }
+      : name === 'folders_for' ? { data: [] }
+      : undefined,
+    table: (table) => (table === 'document_events' ? { data: events } : undefined),
+  })
+
+  it("names only the places the reader sees, and the others as a place they can't see", async () => {
+    grants({ Documents: { read: 2 } })
+    const answer = await body(await handleHistory(
+      { serviceClient: world().client, callerId: ME, own: false, uploader: null, reach: [], teamId: null } as never,
+      request(),
+      new URLSearchParams({ record: 'client', familyId: FAMILY }),
+    ))
+    expect(answer.status).toBe(200)
+    expect(((answer as Record<string, unknown>).events as { detail: string }[]).map((e) => e.detail)).toEqual([
+      `To "Meridian Bank", ${UNSEEN_PLACE}`,
+      `From ${UNSEEN_PLACE} to "Tax 2026". Approval starts again.`,
+    ])
   })
 })
