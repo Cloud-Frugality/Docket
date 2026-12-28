@@ -296,6 +296,12 @@ Where: `_shared/file-inspection.ts` `packagedFile`, `inspectOle` (scan 3 F10).
 Mistake: `presentationObjects` tried every offset but only for heads 0x0000 and 0x0010, so an object PowerPoint's persist directory points to under another head was never opened. It now also follows Current User, each edit and each record directory, and reads an unknown head both compressed and plain.
 Where: `_shared/file-inspection.ts` `persistOffsets`, `presentationObjects` (scan 3 F6).
 
+## Copy
+
+**A refusal says "restricted", never "hidden", and never hints at more than that.**
+Mistake: moving or deleting a folder refused with "Some of its files are hidden from you", against the rule that access is restricted, never locked or hidden. It now says they are restricted, so the caller can't see them.
+Where: `document_administration/folders.ts`, `_shared/document-folders.ts` `folderTreeRefusal` (copy review 2026-12-28).
+
 ## Known open
 
 - Scan 1 F40: the `apply_template_everywhere` dry run counts records the caller can't see. Judged by design when it was fixed.

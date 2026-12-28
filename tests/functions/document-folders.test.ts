@@ -33,7 +33,7 @@ describe('folderTreeRefusal', () => {
 
   it('keeps a folder with one under it restricted against the caller, without naming it', () => {
     const refusal = folderTreeRefusal([open, { seen: false, canEdit: false }])
-    expect(refusal).toContain('hidden from you')
+    expect(refusal).toContain('are restricted')
   })
 
   it('keeps a folder with one under it the caller can only view', () => {
