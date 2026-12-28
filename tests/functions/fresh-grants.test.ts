@@ -5,7 +5,7 @@ vi.hoisted(() => {
   ;(globalThis as Record<string, unknown>).Deno = { env: { get: () => undefined } }
 })
 
-import { callerTeams, forgetCallerContexts } from '../../supabase/functions/_shared/permissions.ts'
+import { callerTeams, forgetCallerContexts, noteRights } from '../../supabase/functions/_shared/permissions.ts'
 import { setAuditors } from '../../supabase/functions/audit_administration/changes.ts'
 import { callerOf } from '../../supabase/functions/board_administration/context.ts'
 
@@ -68,5 +68,20 @@ describe("a board change's caller", () => {
     state.globalAdmin = false
     // A read may still use the kept copy for a few seconds; a change never does.
     expect((await callerOf(withGroups as never, ME, true)).globalAdmin).toBe(false)
+  })
+})
+
+describe('a read after a demotion elsewhere', () => {
+  beforeEach(() => forgetCallerContexts())
+
+  it('sees it at the next request, as the gate shows their rights version moved on', async () => {
+    const { state, serviceClient } = database(true)
+    noteRights(ME, 1)
+    expect((await callerTeams(serviceClient as never, ME)).globalAdmin).toBe(true)
+    // Another instance took the role away; this one never heard, but the database moved the version on.
+    state.globalAdmin = false
+    expect((await callerTeams(serviceClient as never, ME)).globalAdmin).toBe(true)
+    noteRights(ME, 2)
+    expect((await callerTeams(serviceClient as never, ME)).globalAdmin).toBe(false)
   })
 })

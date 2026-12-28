@@ -267,6 +267,21 @@ describe('PDFs', () => {
     expect(await inspectFile(file, 'a.pdf')).toBe(REFUSED.pdfActive)
   })
 
+  it('finds a script in packed objects whose filter is given as /F, which pdf.js reads as /Filter', async () => {
+    const packed = await pack('5 0 << /S /JavaScript /JS (x) >>', 'deflate')
+    const file = join(text('%PDF-1.7\n4 0 obj\n<< /Type /ObjStm /N 1 /First 4 /F /FlateDecode >>\nstream\n'), packed, text('\nendstream\nendobj\n%%EOF'))
+    expect(await inspectFile(file, 'a.pdf')).toBe(REFUSED.pdfActive)
+    // An annotation's flags and a file's name are /F too, and change nothing.
+    const plain = join(text('%PDF-1.7\n3 0 obj\n<< /Type /Annot /F 4 >>\nendobj\n6 0 obj\n<< /Type /Filespec /F (a.pdf) >>\nendobj\n4 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode >>\nstream\n'),
+      await pack('5 0 << /Type /Page >>', 'deflate'), text('\nendstream\nendobj\n%%EOF'))
+    expect(await inspectFile(plain, 'a.pdf')).toBeNull()
+  })
+
+  it('refuses packed objects in Brotli, which pdf.js opens and this does not', async () => {
+    const file = join(text('%PDF-1.7\n4 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /BrotliDecode >>\nstream\n'), Uint8Array.of(1, 2, 3, 4), text('\nendstream\nendobj\n%%EOF'))
+    expect(await inspectFile(file, 'a.pdf')).toBe(REFUSED.unreadable)
+  })
+
   it('takes packed objects with nothing wrong in them', async () => {
     const packed = await pack('5 0 << /Type /Page /Parent 2 0 R >>', 'deflate')
     const file = join(text('%PDF-1.7\n4 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode >>\nstream\r\n'), packed, text('\r\nendstream\nendobj\n%%EOF'))
@@ -749,5 +764,24 @@ describe('an older workbook\'s links to other programs', () => {
     const self = record(0x01ae, join(le(1, 2), le(0x0401, 2)))
     const addIn = record(0x01ae, join(le(1, 2), le(0x3a01, 2)))
     expect(await inspectFile(cfb({ Workbook: book(self, addIn, supbook('\x01C\x03Docs\x03Budget.xls', ['Sheet1'])) }), 'a.xls')).toBeNull()
+  })
+
+  /** A name a link brings in: its flags, then (unread here) where it points and its name. */
+  const externName = (flags: number, name = 'calc') => record(0x0023, join(le(flags, 2), le(0, 4), Uint8Array.of(name.length, 0), text(name)))
+
+  it('refuses a name brought in as a DDE item or an OLE object, under a link with sheets or none at all', async () => {
+    const budget = supbook('\x01C\x03Docs\x03Budget.xls', ['Sheet1'])
+    // Kept up to date (fWantAdvise), as a picture (fWantPict), an OLE object (fOle) and an OLE link (fOleLink).
+    for (const flags of [0x0002, 0x0004, 0x0008, 0x0010]) {
+      expect(await inspectFile(cfb({ Workbook: book(budget, externName(flags)) }), 'a.xls')).toBe(REFUSED.template)
+    }
+    // An older workbook has no link records, only the names.
+    expect(await inspectFile(cfb({ Workbook: book(externName(0x0002)) }), 'a.xls')).toBe(REFUSED.template)
+  })
+
+  it('takes a name from another workbook, and an add-in\'s function', async () => {
+    const budget = supbook('\x01C\x03Docs\x03Budget.xls', ['Sheet1'])
+    const addIn = record(0x01ae, join(le(1, 2), le(0x3a01, 2)))
+    expect(await inspectFile(cfb({ Workbook: book(budget, externName(0, 'Rate'), addIn, externName(0, 'EUROCONVERT')) }), 'a.xls')).toBeNull()
   })
 })

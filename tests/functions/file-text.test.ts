@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { deflateRawSync, deflateSync } from 'node:zlib'
-import { emailText, endingOf, fileText, MAX_PDF_STREAM, MAX_UNPACKED, PDF_LOCKED, PDF_PACKED, PDF_TOO_BIG, pdfRefusal, upTo } from '../../supabase/functions/_shared/file-text.ts'
+import { emailText, endingOf, fileText, MAX_PDF_STREAM, MAX_UNPACKED, PDF_LOCKED, PDF_PACKED, PDF_TOO_BIG, pdfRefusal, upTo, withoutPictureFilters } from '../../supabase/functions/_shared/file-text.ts'
 
 /** A small zip of the parts given, each packed as Office packs them (deflate) unless `stored`. */
 function zip(parts: Record<string, string>, stored = false): Uint8Array {
@@ -241,6 +241,27 @@ describe('pdfRefusal', () => {
     expect(await pdfRefusal(pdf([{ dict: `<< /Type /ObjStm /N 1 /First 4 /Length ${objects.length} /Filter /FlateDecode >>`, stream: objects }]))).toBe(PDF_PACKED)
   })
 
+  it('refuses Brotli, which pdf.js unpacks and this does not count', async () => {
+    expect(await pdfRefusal(pdf([{ dict: '<< /Length 3 /Filter /BrotliDecode >>', stream: new Uint8Array([1, 2, 3]) }]))).toBe(PDF_PACKED)
+  })
+
+  it('refuses a picture packing named in packed objects, where it can only be a filter given by reference', async () => {
+    const objects = packed('12 0 /DCTDecode')
+    const file = pdf([
+      { dict: `<< /Length 3 /Filter 12 0 R >>`, stream: new Uint8Array([0xff, 0xd8, 0xff]) },
+      { dict: `<< /Type /ObjStm /N 1 /First 5 /Length ${objects.length} /Filter /FlateDecode >>`, stream: objects },
+    ])
+    expect(await pdfRefusal(file)).toBe(PDF_PACKED)
+    // Behind a long comment too, which pdf.js skips.
+    const hidden = packed(`%${'x'.repeat(10_000)}\n12 0 [/Fl#61teDecode /JPX]`)
+    expect(await pdfRefusal(pdf([{ dict: `<< /Type /ObjStm /Length ${hidden.length} /Filter /FlateDecode >>`, stream: hidden }]))).toBe(PDF_PACKED)
+  })
+
+  it('takes a page holding a JPEG picture inline', async () => {
+    const page = packed('q BI /W 1 /H 1 /CS /G /BPC 8 /F /DCT ID \xff\xd8\xff\xd9 EI Q BT (Hello) Tj ET')
+    expect(await pdfRefusal(pdf([{ dict: `<< /Length ${page.length} /Filter /FlateDecode >>`, stream: page }]))).toBeNull()
+  })
+
   it('refuses an encrypted PDF', async () => {
     const file = Buffer.concat([Buffer.from(pdf([{ dict: '<< /Type /Catalog >>' }])), Buffer.from('trailer << /Encrypt 9 0 R >>', 'latin1')])
     expect(await pdfRefusal(new Uint8Array(file))).toBe(PDF_LOCKED)
@@ -252,4 +273,21 @@ describe('pdfRefusal', () => {
     expect(await pdfRefusal(new Uint8Array(many))).not.toBe(PDF_TOO_BIG)
     expect(Date.now() - started).toBeLessThan(10_000)
   }, slow)
+})
+
+describe('withoutPictureFilters', () => {
+  const bytes = (s: string) => new Uint8Array(Buffer.from(s, 'latin1'))
+  const read = (b: Uint8Array) => Buffer.from(b).toString('latin1')
+
+  it('writes over every picture packing\'s name, however it is written, and moves nothing', () => {
+    const file = '<< /Filter /DCTDecode >> << /Filter [/FlateDecode /JPX] >> << /F /CCITTFax#44ecode >> 12 0 obj /JBIG2Decode endobj << /F/CCF>>'
+    const out = read(withoutPictureFilters(bytes(file)))
+    expect(out).toBe('<< /Filter /XXXXXXXXX >> << /Filter [/FlateDecode /XXX] >> << /F /XXXXXXXXXXXXXXXX >> 12 0 obj /XXXXXXXXXXX endobj << /F/XXX>>')
+    expect(out.length).toBe(file.length)
+  })
+
+  it('leaves other names, and a file with none, as they are', () => {
+    const file = bytes('<< /Filter /FlateDecode /Name /DCTDecodeX /Subtype /Image /DCT#4 >>')
+    expect(withoutPictureFilters(file)).toBe(file)
+  })
 })

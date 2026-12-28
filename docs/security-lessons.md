@@ -88,6 +88,10 @@ Where: `document_administration/file-changes.ts` `handleBatch` (scan 1 F1; 41be9
 Mistake: the provisioner's Management API calls had no timeout, and the suspension push ran before its work budget, so one hostile server could stall every run.
 Where: `directory/.../provisioner/index.ts` `pushSuspensions` (directory F4; e12699f).
 
+**Count abuse by every block one person can hold, and by what is being guessed at, not only by the smallest address.**
+Mistake: the directory's lookup counted misses per IPv6 /64, and a tunnel broker gives anyone a /48 for nothing, so one person had 65,536 budgets of 20 misses an hour to learn which addresses work at which companies. The counts also failed open, so a database hiccup made the lookup unlimited. Misses now count against the /64, its /48 and the domain guessed at (`missCounts`), and the lookup refuses while it can't count.
+Where: `directory/supabase/functions/_shared/rules.ts` `widerBlock`, `missCounts`; `_shared/base.ts` `overLimit`, `atLimit` (`failClosed`); `directory/index.ts` `lookup` (scan 4 F18).
+
 ## Files from outside
 
 **One read budget per upload, shared through every nesting level, and charged even when a read is cut short.**
@@ -123,6 +127,14 @@ Where: `_shared/audit.ts` `writeAudit`, `_shared/document-events-log.ts` (scan 1
 **A read that must be logged is logged however it is asked for.**
 Mistake: a made-up cursor on the first request skipped the `audit_viewed` line.
 Where: `audit_administration/reads.ts` `readLog` (scan 1 F22; 41be9ca).
+
+**A detector counts every way the thing it watches can happen, not just the one it was written for.**
+Mistake: Unusual Activity counted only `opened`, but an assistant's read_file and a preview are logged as `viewed` and both hand over the whole file, and `purpose=preview` is the caller's choice. Someone could read everything they can see through an assistant and never be listed. `dashboard_summary` now counts `viewed` too in the span, the 90 days before and the trend line.
+Where: migration `20270105000033_unusual_counts_reads.sql` (scan 4 F26).
+
+**A search must not match text the reader would not be shown.**
+Mistake: after place names in history went in by id, the audit page hid a place the reader can't see, but the search still matched older lines' stored detail, so a project owner searching for a client's name learned that some line in their scope once named it. Only an auditor's search now looks in a detail written before `DETAIL_NAMES_BY_ID_FROM`.
+Where: migration `20270105000036_audit_search_older_detail.sql` `audit_entries` (`p_detail_from`), `audit_administration/context.ts` `readRows` (scan 3 F2/F34 follow-on).
 
 ## Other people's projects
 
@@ -161,6 +173,14 @@ Where: `_shared/permissions.ts` `callerContext` (scan 3 F31).
 **Every function that changes things checks rights fresh, not only the admin ones.**
 Mistake: people, access-role, team and document administration forgot the cache before a change, but board, audit, engagement and client administration did not. A new function that changes anything reads its caller fresh for non-GET requests.
 Where: `board_administration`, `audit_administration`, `engagement_administration`, `client_administration` (scan 3 F24, F32).
+
+**A cached right is used only while a version the database moves on with every change to it still matches.**
+Mistake: each function instance kept a caller's rights for 5 seconds and a forget reached only the instance that made the change, so a read elsewhere could use a role, team or access taken away for up to 5 seconds. Triggers on `profiles.status`, `user_access_roles`, `team_members`, `access_roles.enabled`, `access_role_permissions`, `document_access` and the organisation's settings now move a per-person rights version on; `caller_gate` returns it on every request, and a kept context is used only while it matches. An access that runs out by its date is still bounded only by the 5 seconds.
+Where: `_shared/permissions.ts` `callerContext`, `noteRights`; `_shared/jwt.ts`; `mcp/index.ts`; migration `20270105000035_rights_version.sql` (scan 3 F31).
+
+**A message on a topic everyone joins carries nothing a member couldn't read for themselves; anything tied to one item goes on that item's own topic, which only people who see it may join.**
+Mistake: board changes went on the shared private topic `app:invalidate` with the board ids in the payload, so anyone at aal2 in the organisation learned the ids of boards they can't see and when each changed. The shared topic now names only the table, and the ids go on `board:<id>`, whose policy asks `private.sees_board_topic` (a copy of `board_administration`'s rule). Realtime checks the policy at join, so someone who loses a board keeps hearing that it changed until they rejoin.
+Where: migration `20270105000034_board_topics.sql` `send_board_change`, `private.sees_board_topic`; the app's `Services/Realtime.cs` `Watch` (scan 1 F43).
 
 ## What readers may see
 
@@ -205,6 +225,14 @@ Where: `_shared/assistants.ts` `appName`; `connection_administration/index.ts`, 
 **A tree that anyone can grow needs a depth limit in the database, not only in the screen that draws it.**
 Mistake: create_folder and move_folder took any parent, so a script could nest folders thousands deep; the app stopped drawing at 50 (`FolderTree.Deepest`), but `refresh_marks`, every path and the Docket folder in File Explorer would carry the whole chain. The `folder_depth` trigger now refuses a folder deeper than 50, counting a moved folder's own contents, whichever way it is made or moved, and the functions answer "Folders can sit at most 50 deep."
 Where: migration `20270105000032_folder_depth_limit.sql`, `document_administration/folders.ts` `isTooDeep` (open point after scan 3).
+
+**Take away what text never needs before giving a file to a library with no limits of its own.**
+Mistake: `pdfRefusal` counted only deflate, so a page or font stream marked DCT, JPX, JBIG2, CCITT or Brotli was unpacked by pdf.js to whatever size it claimed, and an indirect `/Filter 12 0 R` or a filter given as `/F` hid the name from a check of the stream's own dictionary. `withoutPictureFilters` overwrites every picture filter's name with X's of the same length wherever pdf.js would read it (so pdf.js passes those streams through), a packed object stream naming one is refused, Brotli is refused, and `pdfText` passes `maxImageSize`.
+Where: `_shared/file-text.ts` `withoutPictureFilters`, `pdfRefusal`, `PACKINGS`; `mcp/tools.ts` `pdfText` (scan 1 F33 / scan 4 F36).
+
+**A library that can't be stopped from inside gets a deadline from outside, checked each time it pauses.**
+Mistake: pdf.js had no time limit, so a PDF built to be slow held the mcp worker as long as it liked. `pdfText` races the load, each page and each text read against 20 seconds (`PDF_READ_MS`), then destroys the document. One long synchronous step still can't be cut short.
+Where: `mcp/tools.ts` `pdfText`, `byDeadline` (scan 1 F33 / scan 4 F36).
 
 ## Upload inspection
 
@@ -252,13 +280,25 @@ Where: `_shared/file-inspection.ts` `sheetTextFindings`, `asWhatItIs`, `DDE_LINK
 Mistake: `pdfInflations` matched `\[[^\]]*\]` after every `/Filter[`, so a PDF of many unclosed `/Filter[` took time that grew with the square of its size.
 Where: `_shared/file-inspection.ts` `pdfInflations` (the 2026-12-28 11:55:01 change scan, F1).
 
+**Read a stream's filter under every key the reader takes it from: pdf.js takes `/F` as well as `/Filter`.**
+Mistake: upload inspection read only `/Filter`, so an object stream packed with `/F /FlateDecode` was read without unpacking and a script inside passed; Brotli wasn't on the filter list, so a Brotli object stream was read as plain bytes.
+Where: `_shared/file-inspection.ts` `pdfInflations`, `PDF_FILTERS` (scan 1 F33 follow-on).
+
+**Read every record that can start another program, not only the one that usually comes first.**
+Mistake: a .xls workbook's DDE and OLE names (EXTERNNAME) were never read; only a SUPBOOK with no sheets was refused, so a DDE name under a link listing sheets, or in a BIFF5 workbook with no SUPBOOK, passed.
+Where: `_shared/file-inspection.ts` `workbookFindings` (scan 1 F50 / scan 3 F20).
+
+**A file packaged or embedded in an older Office file is unwrapped and held to the checks it would face on its own.**
+Mistake: a Packager stream (`\x01Ole10Native`) was only searched for program names and `CONTENTS` streams (Acrobat's embedded PDF) were never opened, so a PDF with a script or a document with macros inside a .doc or .xls passed.
+Where: `_shared/file-inspection.ts` `packagedFile`, `inspectOle` (scan 3 F10).
+
+**Follow the reader's own index as well as scanning every offset: a scan that tests a record head can miss heads the reader accepts.**
+Mistake: `presentationObjects` tried every offset but only for heads 0x0000 and 0x0010, so an object PowerPoint's persist directory points to under another head was never opened. It now also follows Current User, each edit and each record directory, and reads an unknown head both compressed and plain.
+Where: `_shared/file-inspection.ts` `persistOffsets`, `presentationObjects` (scan 3 F6).
+
 ## Known open
 
-- Scan 3 F2/F34 follow-on: the audit log's search still matches an older line's stored detail, so a project owner searching for a name could learn that some line in their scope once named it, though the line shows the name only if they see that place.
 - Scan 1 F40: the `apply_template_everywhere` dry run counts records the caller can't see. Judged by design when it was fixed.
-- Scan 1 F43: board changes on the shared `app:invalidate` topic carry board ids anyone at aal2 hears. Needs a Realtime topic per board with its own policy.
-- Scan 1 F33 / scan 4 F36, what is left: `pdfRefusal` counts deflate only. A page's contents packed with an image filter (DCT, JPX, JBIG2, CCITT) are not counted, nor a filter given as an indirect `/F` reference, and pdf.js has no time limit. Upload still inflates only object streams. A PDF reader in its own worker with a memory limit would close it.
-- Scan 1 F50 / scan 3 F20, the DDE part left: a .xls workbook's EXTERNNAME records are not read (a SUPBOOK with no sheets is refused instead), and embedded CONTENTS streams and PDFs inside older Office files (scan 3 F10) are not opened.
-- Scan 3 F31: other function instances can use a caller's rights up to 5 seconds old for reads. Every change reads them fresh. A rights version in `caller_gate` would close it.
-- Scan 3 F6: PowerPoint embedded objects are found by scanning the bytes for their record, not by following PowerPoint's own index.
-- Directory F2: an unauthenticated lookup tells which organisations an address belongs to. Needs an emailed code before the lookup answers; for now misses are limited and a caller trying many addresses is refused.
+- Scan 1 F33 / scan 4 F36, what is left: pdf.js runs in the mcp worker with no memory limit of its own (the edge runtime offers none), and its 20-second deadline acts only when it pauses. `/F 12 0 R` on an object stream isn't followed at upload, as `/F` naming a file is common.
+- Scan 1 F50 / scan 3 F20, what is left: a BIFF5 manual DDE link written only in EXTERNSHEET with its flags clear isn't read, and OLE1 native data not in Packager's layout gets only the program-name scan.
+- Directory F2: an unauthenticated lookup tells which organisations an address belongs to. Needs an emailed code before the lookup answers, which waits on working email (the directory has none of its own yet); for now misses are counted by address, /48 and domain and the lookup fails closed.

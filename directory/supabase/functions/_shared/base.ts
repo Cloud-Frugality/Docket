@@ -43,29 +43,30 @@ export function cronAuthorized(sent: string | null): boolean {
 
 /** Counts a public call and says whether it is one too many: so many a minute for each address and action. */
 // deno-lint-ignore no-explicit-any
-export function tooMany(client: any, request: Request, action: string, perMinute: number): Promise<boolean> {
-  return overLimit(client, `${action}:${callerAddress(request.headers)}`, perMinute, 60);
+export function tooMany(client: any, request: Request, action: string, perMinute: number, failClosed = false): Promise<boolean> {
+  return overLimit(client, `${action}:${callerAddress(request.headers)}`, perMinute, 60, failClosed);
 }
 
 /** Counts one call under a key and says whether it is one too many in the last so many seconds. Counted and noted in one step. */
 // deno-lint-ignore no-explicit-any
-export async function overLimit(client: any, key: string, limit: number, seconds: number): Promise<boolean> {
+export async function overLimit(client: any, key: string, limit: number, seconds: number, failClosed = false): Promise<boolean> {
   const { data, error } = await client.rpc("take_attempt", { p_key: key, p_limit: limit, p_seconds: seconds });
-  // Fails open, as the servers' own limits do: a sign-in lookup matters more than the throttle.
+  // Fails open unless told otherwise, as the servers' own limits do. A lookup fails closed: while nothing can be
+  // counted, its answers would be a free list of who works where.
   if (error) {
     console.error("take_attempt failed:", error.message ?? error);
-    return false;
+    return failClosed;
   }
   return data !== true;
 }
 
 /** Whether a key is already at its limit, without counting this call: for limits counted only on some answers. */
 // deno-lint-ignore no-explicit-any
-export async function atLimit(client: any, key: string, limit: number, seconds: number): Promise<boolean> {
+export async function atLimit(client: any, key: string, limit: number, seconds: number, failClosed = false): Promise<boolean> {
   const { data, error } = await client.rpc("attempts_over", { p_key: key, p_limit: limit, p_seconds: seconds });
   if (error) {
     console.error("attempts_over failed:", error.message ?? error);
-    return false;
+    return failClosed;
   }
   return data === true;
 }

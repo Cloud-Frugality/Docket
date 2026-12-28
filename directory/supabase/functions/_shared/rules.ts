@@ -194,3 +194,29 @@ export function countedAs(address: string): string {
   const groups = tail === undefined ? front : [...front, ...Array(Math.max(0, 8 - front.length - back.length)).fill("0"), ...back];
   return groups.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16)).join(":") + "::/64";
 }
+
+/**
+ * The wider block an IPv6 caller's /64 sits in, its /48, or null for IPv4. A tunnel broker hands out a whole /48
+ * for nothing, so counting by /64 alone gave one person 65,536 counts.
+ */
+export function widerBlock(counted: string): string | null {
+  if (!counted.endsWith("::/64")) return null;
+  return counted.slice(0, -"::/64".length).split(":").slice(0, 3).join(":") + "::/48";
+}
+
+/** Misses an hour before lookups stop for the rest of it: from one /64 or IPv4 address, one /48, and for one domain. */
+export const MISSES_AN_HOUR = { address: 20, block: 60, domain: 200 } as const;
+
+/**
+ * The counts a lookup's misses go against, each with its limit. A list of guessed addresses is stopped by
+ * where it comes from (the address, and for IPv6 its /48 too) and, wherever it comes from, by the company it
+ * guesses at: a domain missed 200 times in an hour answers no lookups for the rest of it.
+ */
+export function missCounts(counted: string, email: string): { key: string; limit: number }[] {
+  const counts: { key: string; limit: number }[] = [{ key: `lookup_miss:${counted}`, limit: MISSES_AN_HOUR.address }];
+  const block = widerBlock(counted);
+  if (block) counts.push({ key: `lookup_miss:${block}`, limit: MISSES_AN_HOUR.block });
+  const domain = domainOf(email);
+  if (domain) counts.push({ key: `lookup_miss_domain:${domain}`, limit: MISSES_AN_HOUR.domain });
+  return counts;
+}

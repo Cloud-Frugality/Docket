@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  aalOf, callerAddress, changedFunctions, countedAs, cleanAddresses, cleanDomain, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, normaliseCode,
+  aalOf, callerAddress, changedFunctions, countedAs, cleanAddresses, cleanDomain, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, missCounts, MISSES_AN_HOUR, normaliseCode, widerBlock,
   paidUntil, pendingMigrations, releaseVersion, setupCode, sqlText, stepAfter,
 } from "../../directory/supabase/functions/_shared/rules.ts";
 
@@ -203,5 +203,26 @@ describe("countedAs", () => {
 
   it("counts an IPv4 address written inside IPv6 as the IPv4 address", () => {
     expect(countedAs("::ffff:203.0.113.7")).toBe("203.0.113.7");
+  });
+});
+
+describe("widerBlock", () => {
+  it("gives an IPv6 caller's /48 and nothing for IPv4", () => {
+    expect(widerBlock("2001:db8:1:2::/64")).toBe("2001:db8:1::/48");
+    expect(widerBlock("203.0.113.7")).toBeNull();
+  });
+});
+
+describe("missCounts", () => {
+  it("counts an IPv6 miss by its /64, its /48 and the domain guessed at", () => {
+    expect(missCounts("2001:db8:1:2::/64", "ann@example.com")).toEqual([
+      { key: "lookup_miss:2001:db8:1:2::/64", limit: MISSES_AN_HOUR.address },
+      { key: "lookup_miss:2001:db8:1::/48", limit: MISSES_AN_HOUR.block },
+      { key: "lookup_miss_domain:example.com", limit: MISSES_AN_HOUR.domain },
+    ]);
+  });
+
+  it("counts an IPv4 miss by its address and the domain", () => {
+    expect(missCounts("203.0.113.7", "ann@example.com").map((c) => c.key)).toEqual(["lookup_miss:203.0.113.7", "lookup_miss_domain:example.com"]);
   });
 });

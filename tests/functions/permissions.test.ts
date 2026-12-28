@@ -13,6 +13,7 @@ import {
   LEVEL_ALL,
   LEVEL_OWN,
   maxLevel,
+  noteRights,
   requirePermission,
   type PermissionRow,
 } from '../../supabase/functions/_shared/permissions.ts'
@@ -177,6 +178,7 @@ describe('callerTeams', () => {
   it('keeps a caller for a while, so a request reads them once', async () => {
     let asked = 0
     const client = { rpc: async () => { asked++; return { data: contextOf('Clients', row(2, 0, 0)), error: null } } }
+    noteRights('kept', 1)
     await callerLevel(client, 'kept', 'Clients', 'read')
     await callerTeams(client, 'kept')
     expect(asked).toBe(1)
@@ -206,6 +208,7 @@ describe('rights read fresh for a change', () => {
 
   it('answers a read from the kept copy, but a fresh one from the database', async () => {
     const { state, client } = switchable(true)
+    noteRights('u', 1)
     expect((await callerTeams(client, 'u')).globalAdmin).toBe(true)
     // Demoted elsewhere: the kept copy still says admin, a fresh read does not.
     state.globalAdmin = false
@@ -223,6 +226,7 @@ describe('rights read fresh for a change', () => {
     const slow = {
       rpc: () => new Promise((resolve) => { release = resolve }),
     }
+    noteRights('u', 1)
     const pending = callerContext(slow as never, 'u')
     forgetCallerContexts()
     release({ data: contextOf('Clients', null, { globalAdmin: true }), error: null })
@@ -230,6 +234,69 @@ describe('rights read fresh for a change', () => {
     // The old answer wasn't kept: the next read asks again.
     const { state, client } = switchable(false)
     expect((await callerContext(client, 'u'))?.globalAdmin).toBe(false)
+    expect(state.calls).toBe(1)
+  })
+})
+
+describe("the caller's rights version", () => {
+  // A client whose answer can be changed between calls, counting how often the database is asked.
+  function switchable(globalAdmin: boolean) {
+    const state = { globalAdmin, calls: 0 }
+    const client = {
+      rpc: async () => {
+        state.calls++
+        return { data: contextOf('Clients', null, { globalAdmin: state.globalAdmin }), error: null }
+      },
+    }
+    return { state, client }
+  }
+
+  it('reads again as soon as the gate shows a new version, kept seconds or not', async () => {
+    const { state, client } = switchable(true)
+    noteRights('v1', 7)
+    expect((await callerContext(client, 'v1'))?.globalAdmin).toBe(true)
+    expect((await callerContext(client, 'v1'))?.globalAdmin).toBe(true)
+    expect(state.calls).toBe(1)
+    // Demoted in another instance: the database moved their version on, and this instance's next request sees it.
+    state.globalAdmin = false
+    noteRights('v1', 8)
+    expect((await callerContext(client, 'v1'))?.globalAdmin).toBe(false)
+    expect(state.calls).toBe(2)
+  })
+
+  it('keeps nothing when the gate sends no version (a database before versions)', async () => {
+    const { state, client } = switchable(true)
+    noteRights('v2', 3)
+    await callerContext(client, 'v2')
+    noteRights('v2', undefined)
+    await callerContext(client, 'v2')
+    await callerContext(client, 'v2')
+    expect(state.calls).toBe(3)
+  })
+
+  it("doesn't let a gate answer that arrives late bring back an older version", async () => {
+    const { state, client } = switchable(true)
+    noteRights('v3', 4)
+    await callerContext(client, 'v3')
+    // A newer request's gate saw the change, then an older request's answer came in after it.
+    state.globalAdmin = false
+    noteRights('v3', 5)
+    noteRights('v3', 4)
+    expect((await callerContext(client, 'v3'))?.globalAdmin).toBe(false)
+    expect(state.calls).toBe(2)
+  })
+
+  it('keeps an answer under the version seen before it was read, never one seen during the read', async () => {
+    let release: (value: unknown) => void = () => {}
+    const slow = { rpc: () => new Promise((resolve) => { release = resolve }) }
+    noteRights('v4', 1)
+    const pending = callerContext(slow as never, 'v4')
+    // The version moved on while the read was out: what it brings back may be from before the change.
+    noteRights('v4', 2)
+    release({ data: contextOf('Clients', null, { globalAdmin: true }), error: null })
+    await pending
+    const { state, client } = switchable(false)
+    expect((await callerContext(client, 'v4'))?.globalAdmin).toBe(false)
     expect(state.calls).toBe(1)
   })
 })

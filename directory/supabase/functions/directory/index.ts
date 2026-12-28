@@ -16,7 +16,7 @@
 import { atLimit, db, failed, json, overLimit, ownPublishableKey, ownUrl, randomToken, sha256, signLicence, tooMany } from "../_shared/base.ts";
 import { addressHash, consentAddress, rememberAdmin } from "../_shared/setup.ts";
 import {
-  callerAddress, cleanAddresses, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, normaliseCode, REGIONS, SUSPENDED,
+  callerAddress, cleanAddresses, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, missCounts, normaliseCode, REGIONS, SUSPENDED,
 } from "../_shared/rules.ts";
 
 const NOT_SET_UP = "Docket isn't set up for this address. Ask your administrator for an invitation.";
@@ -55,23 +55,24 @@ const serverOf = (org: Row) => ({
   serverVersion: org.server_version,
 });
 
-// Addresses nobody invited, from one place in an hour, before its lookups stop for the rest of the hour. A person
-// mistypes now and then; a list of guessed addresses misses again and again, and would learn who works where.
-const MISSES_AN_HOUR = 20;
-
 async function lookup(client: Row, request: Request, body: Row) {
-  if (await tooMany(client, request, "lookup", 30)) return json({ error: "Too many tries. Wait a minute and try again." }, 429);
-  const missKey = `lookup_miss:${callerAddress(request.headers)}`;
-  if (await atLimit(client, missKey, MISSES_AN_HOUR, 3600)) {
-    return json({ error: "Too many addresses that aren't set up. Wait an hour and try again." }, 429);
-  }
+  if (await tooMany(client, request, "lookup", 30, true)) return json({ error: "Too many tries. Wait a minute and try again." }, 429);
   const email = cleanEmail(body.email);
   if (!email) return json({ error: "Enter your work email." }, 400);
-  const { data } = await client.from("addresses").select("organisations!inner(*)").eq("address_hash", await addressHash(email))
+  // Addresses nobody invited, counted by where they come from and the company they guess at (missCounts). A
+  // person mistypes now and then; a list of guessed addresses misses again and again, and would learn who works where.
+  const counts = missCounts(callerAddress(request.headers), email);
+  for (const { key, limit } of counts) {
+    if (await atLimit(client, key, limit, 3600, true)) {
+      return json({ error: "Too many addresses that aren't set up. Wait an hour and try again." }, 429);
+    }
+  }
+  const { data, error } = await client.from("addresses").select("organisations!inner(*)").eq("address_hash", await addressHash(email))
     .eq("organisations.state", "ready");
+  if (error) return json({ error: "Docket couldn't look that up. Try again." }, 500);
   const found: Row[] = (data ?? []).map((r: Row) => r.organisations);
   if (!found.length) {
-    await overLimit(client, missKey, MISSES_AN_HOUR, 3600);
+    for (const { key, limit } of counts) await overLimit(client, key, limit, 3600, true);
     return json({ error: NOT_SET_UP }, 404);
   }
   const on = found.filter((o) => !isOff(o, new Date())).sort((a, b) => a.name.localeCompare(b.name));
