@@ -15,6 +15,16 @@ Docket's backend: the Supabase database (`supabase/migrations/`), Edge Functions
 - **Edge Functions only**: the app never reads a table. Validate input and handle errors on every call; ask before any shortcut that weakens auth, error handling or validation.
 - **User-facing copy** (server messages too): no em dashes (full stops, commas, colons, parentheses; code comments exempt). A typed name (category, field, team, client, engagement, folder, file, template) sits in double quotation marks, so the app's term swap leaves it alone. Use the standard words (client, engagement, folder); a board column is a stage.
 
+## Area docs
+
+Each area's detailed rules are in its own file. Read the one for an area before working on it.
+
+- `docs/alerts.md`: alerts.
+- `docs/insights.md`: the Insights dashboard.
+- `docs/boards.md`: boards.
+- `docs/assistants.md`: assistants and `mcp`.
+- `docs/form-fields.md`: form fields.
+
 ## Working here
 
 - Senior engineer pairing: cautious, precise, willing to push back.
@@ -201,10 +211,7 @@ Docket's backend: the Supabase database (`supabase/migrations/`), Edge Functions
 
 ## Alerts
 
-- `alerts`: a client, engagement or folder (and below, by `files.path`), a recipient (person, team, approver group), kinds (`added`, `changed`, `removed`, via `private.alert_change`), timing (`now`, or `daily` 07:00 organisation time). `_shared/alerts.ts`.
-- `action=alerts`: a manager (`can_edit`, team admin, global admin) sees all, the groups offered (with `teamId`) and `members` of the caller's own active teams (all for a global admin, `rosterTeams`) and of groups; others see theirs. `save_alert` (anyone who sees the place, for themselves; others' by a manager), `remove_alert`, `action=my_alerts`, `opt_out_alert` (`alert_opt_outs`).
-- `alert_sender` (pg_cron, five minutes, `CRON_SECRET`) reads `alert_digest`: active people only, files each sees at their Documents read level, not their own changes, under two days old, opt-outs honoured. One email per person per run through Resend (`RESEND_API_KEY`, `ALERT_FROM`), marked sent (`alert_cursors`) only once Resend takes it; without both secrets nothing sends.
-- History lines keep the path as written (moves also send `moved_away`); timing switches note `timed_from`, `previous_timing`, so nothing sends twice. `drop_alerts` removes alerts whose place or recipient goes.
+- Email alerts on a client, engagement or folder (`alerts`, `_shared/alerts.ts`), sent by `alert_sender`. Read `docs/alerts.md` before working on alerts.
 
 ## History and the audit log
 
@@ -220,88 +227,19 @@ Docket's backend: the Supabase database (`supabase/migrations/`), Edge Functions
 
 ## Insights dashboard
 
-- `audit_administration` `action=dashboard`: `scope=all|team`, `days` 7, 30, 90, 365, or `start`/`end` up to 366 days (`parseDashboardSpan`, `_shared/dashboard-rules.ts`; SQL `dashboard_summary`, last in `20270102000301_insights_review.sql`; `p_start`, `p_end` only when sent). Holdings and the span against the one before.
-- `attention` (by the reader's days): waiting over 7 days, sent back, no category, drafts unchanged 90 days, retention ending within 30; check-outs are never counted.
-- `unusual`: up to five people opening or reading (downloads, previews, assistant reads; `20270105000033_unusual_counts_reads.sql`) at least five times their previous 90 days, scaled, and at least twenty (`isUnusual`).
-- **It names people, so it uses the log's scope rule, never an engagement's**; each read writes `audit_viewed` with what it was narrowed by, not to whom.
-- Picks (`parseDashboardFilter` → `p_filter`, `20261231000005_dashboard_filters.sql`): `person`, `did`, `from`, `endings`, `client`, `category` or `none`, `status`, `approval`. File picks narrow the log to those files; log picks narrow files to those touched; a breakdown ignores its own pick.
-- `cards` (`dashboard_cards`): open means not archived and not in a Done stage; finished means entered the Done stage it is in. Gives blocked, overdue, due, added and finished against the span before, time to finish, and breakdowns by person, board, priority, status and age (`ages`, five groups, and `oldest`). Takes only `person` (cards given to them) and `client` (its boards and its engagements' boards) picks. `action=card_list&which=` (`dashboard_card_list`, `CARD_LISTS`, 200 with `total`), logged likewise.
+- `audit_administration` `action=dashboard`; it names people, so it uses the log's scope rule, never an engagement's. Read `docs/insights.md` before working on the Insights dashboard.
 
 ## Boards
 
-- People see stages (messages and audit details say stage: "Stages saved.", "That stage is not one of this board's."); tables, code, parameters and error codes keep `column`.
-- Tables: `boards`, `board_columns`, `board_cards`, `board_labels` (a card's `label_ids`), `boards.fields`. A board may have a home: a client or engagement of its team.
-- `board_administration`: `index.ts`, `actions.ts` (`READS`, `MUTATIONS`; apart so access tests run handlers), `context.ts` (`callerOf`, `loadBoard`, `loadCard`, where every handler starts), `setup.ts`, `cards.ts`, `news.ts`, `files.ts`.
-- Not an access-role entity. No emails or alerts. Deleting a card or board is for good.
-
-### Who may do what
-
-- `boardLevel` (`_shared/boards.ts`) is the one rule. Global admins and the team's admins manage every board; others get only what `board_access` gives (people, teams, groups: Can view, Can comment (`can_comment`, `canComment`), Can edit; replaced by `save_board_access`, logged `access_set`). Team membership alone gives nothing.
-- Levels (`reaches`, `levelRefusal`): view reads and marks comments read; comment adds and edits or deletes its own comments, reads `board_people`; edit changes cards, checklists, file links, resolves comments, archives, copies, moves cards; manage sets up, archives and deletes the board, and alone deletes cards (`delete_card`: "Only this board's managers can delete a card. Archive it instead.").
-- **A board whose home the caller doesn't see (Documents rule, admins included) is level none and reads as not there**: `withLevels` reads `clients_for`, `engagements_for` once (`seenHomes`, `homeSeen`; an engagement's board by the engagement alone); card history in `audit_administration` too.
-- Card people, checklist people and mentions must see the board when added (`boardPeople`, `board_home_seers`). `board_people` gives `lastSignInAt`.
-- Copied access lists are checked for the copy's team (`entryFaults`); unnameable entries are dropped.
-
-### Stages and cards
-
-- One Done column at most. A limit is a rule only with `limit_holds` (`limitHolds`): then creates and moves are refused when full (`column_full`, `board_column_check`). A colour is kept but never asked for.
-- `board_columns.min_hours`, `max_hours` (whole hours 1 to 8760, either empty; `minHours`, `maxHours`; `save_column_times`, `parseColumnTimes`; kept by `save_board_columns` unless sent); `board_cards.entered_at` (`enteredAt`) set by trigger when `column_id` changes. The server only keeps them.
-- `save_board_columns` removes columns left out; one with cards needs `moveCardsTo` (`columnMoves`); cards move as they are, writing a `card_moved` line each (500 a column, then one counting line).
-- `pos` with gaps of 1024 (`board_card_pos` renumbers only when needed). API `index` is the place in the column; `position` on a face is only order.
-- `board_cards.status`: `CARD_STATUSES` (`not_started`, `in_progress`, `blocked`, `completed`) and `priority`: `CARD_PRIORITIES` (`low`, `medium`, `important`, `urgent`), always set (start `not_started`, `medium`), optional on `create_card`, `update_card` (`parseCard`).
-- **Moves set status in the same call** (`card_status_after_move`, mirrored by `statusAfterMove`, `_shared/card-status.ts`, which `move_card`, `update_card` and `move_card_to_board` answer with): into Done, `completed`; out of Done, `in_progress`; first stage to a later one, `not_started` becomes `in_progress`; `blocked` never changes; a status sent with the move wins. Nothing else comes from the column.
-- **IDs**: `code` (`C-`/`B-` plus eight, `record_code`, never changed; copies get their own, a moved card keeps its) on every card and board, beside the `id` `create_card`, `copy_card` and `create_board` answer with. `number` per board, never reused (`board_card_numbers`).
-- **Revision**: every `update_card` and column move raises it; a sent stale `revision` is a 409 ("Someone changed this card. Read it again.").
-- `update_card` with `columnId` (`index`) moves in the same save, checking leaving (`leaveRefusal`) and entering (`addRefusal`, `parseCardAnswers`). `create_card` takes `checklist` and `fileIds` (`filesToLink`), all or nothing.
-- **Serialised writes**: reorders are one RPC locking the board's row (`move_board_card`, `create_board_card`, `update_board_card`, `delete_board_card`, `archive_board_card`, `save_board_columns`). Maximums are checked inside the writer: checklist 50 (`add_board_check`), comments 150 with replies (`add_board_comment`; a card over it keeps them), files 50 (`attach_board_files`), column limits, unique answers. `cardRefusal` reads the database's reason.
-- **People**: `board_card_assignees.role` (`CARD_ROLES`: `responsible`, `accountable`, `consulted`, `informed`, `involved`), `added_at` (kept through a role change, fresh when re-added); sent as `assignees` (`[{ id, role }]`, default `responsible`; the older `assigneeIds` still works and leaves existing roles alone). Read as `id`, `displayName`, `role`, `addedAt`, `countryCode` (`profiles.country_code`), responsible first (`orderAssignees`). Any role puts it in My Cards; role changes are in `card_assigned`.
-- Checklist items: `board_card_checks.assignee`, `due_date` (`assigneeId`, `dueDate` on `add_check_item`, `update_check_item`; `parseCheckDetails`).
-- **Archive**: `archive_card` (`archived_at`, `archived_by`; `card_archived`, `card_restored`) leaves the board, My Cards, search and counts; `archived_cards` lists; readable and deletable, not changeable ("Restore this card first.", `loadCard`); restores go to the column's end (or the first column). `archive_done_days` (`archiveDoneDays` on `update_board`, 1 to 365 or null): hourly `board-archive-done` runs `archive_done_cards`, audit line, no actor.
-- **Copy** (`copy_card`, `copy_board_card`): after the original as "Copy of ...", with description, due date, labels, priority, answers and people still seeing the board, no comments or files, checklist unticked if asked, never a unique answer (`copiedAnswers`), logged `card_created`. **Move to another board** of the team the caller can change (`move_card_to_board`, holding both boards): keeps checklist, comments, files; drops labels; keeps matching answers and people who see it; new number; `card_moved_board`. Both are checked as new cards.
-- **Files** link by file (`board_card_files.file_id`), following versions, gone when the file is purged. Attaching needs sight (as `attach_files` checks); reads give only files the reader sees (`register_for`, Own on top) plus `hiddenFiles`, never binned ones.
-- `search_cards` (`parseCardSearch`): a team's cards by title, description, number or ID, whole or in part. `board`, `my_cards`, `search_cards`, `archived_cards` take heavy-read tokens.
-
-### Fields, comments, templates, news
-
-- `parseBoardFields`; answers `custom` (`parseFormAnswers`); `unique` within the board (`uniqueAnswers`, `board_answers_check`, `answer_taken:<key>`).
-- `boards.field_rules` (`{ field key: { columns, add, leave, leaveAll, hidden } }` of column ids; `rules` on `save_board_fields`, read `fieldRules`; `parseFieldRules`, `storedFieldRules`): shown in all columns unless `columns` or `hidden`; required where shown with `required` or `add` (`requiredIn`; `addRefusal` on every create; `parseCardAnswers` on an answers save, leaving other columns' answers alone); can't leave `leave` columns unanswered (`leaveRefusal`, `heldIn`); `leaveAll: true` is every column, later ones too. Moving in is checked as a new card (`moving`). `save_column_fields` sets fields' state in one column (`hidden`, `shown`, `add`, `leave`), leaving the rest (`setColumnStates`); a required field named stops being required and gets `add` where it showed. A removed column leaves the rules.
-- Comments: authors edit while they may change cards (`update_comment`, `mayEditComment`, `edited_at`); editors resolve or reopen (`resolve_comment`, `resolved_at`, `resolved_by`); resolved ones reopen before edits. Replies (`parent_id`, `parentId` on `add_comment`) sit under the thread's first comment (`threadOf`), one level; only a first comment is resolved; a resolved thread takes no replies or reply edits; deleting a first comment deletes replies. `mentions` (`mentionIds` on `add_comment`, `update_comment`; 20 max, `parseMentionIds`) are of people who see the board, kept and read back; nobody is told. `board_card_reads`, `mark_comments_read`, `unreadComments`; 30 threads a read (`COMMENT_THREADS`, `threadPage`, `moreComments`, `card_comments`).
-- `archive_board` (`board_archived`, `board_restored`): out of `boards` unless `archived=1`; reads with `archived: true`; only restore, delete, copy and save-as-template work ("Restore this board first.", `loadBoard`, by request method).
-- `board_templates` (team admins): columns with times, labels, fields without ids and rules by column place from 0 (`templateOf`, `board_templates.field_rules`, `rulesFromTemplate`); copies take access, never cards.
-- `card_news` (polled, every board the caller sees): since `since`, put on a card, mentioned, given a checklist item, never by themselves (`board_card_assignees.added_by`, `added_at`, `board_card_checks.assigned_by`, `assigned_at` by trigger), plus cards coming due; `board_card_news`, narrowed to visible boards; returns `nowUtc`. Not logged.
-- Audit: card files counted, never named (`filesText`). Deleting comments, checklist items, file links, templates, cards and boards goes through `audited`. `cardCreatedText` names assignees; `commentEditedText` never quotes words.
+- `board_administration`: boards of cards in stages. `boardLevel` (`_shared/boards.ts`) is the one rule; a board whose home the caller doesn't see is level none. Read `docs/boards.md` before working on boards.
 
 ## Assistants (`mcp`)
 
-- Assistants act as the signed-in person through `mcp` (MCP over JSON POSTs, stateless, tools only), via Supabase Auth's OAuth 2.1 server (beta). `oauth_consent` only redirects to `docket://consent?authorization_id=`; the app uses `connection_administration` (`list`, `authorization`, `approve`, `deny`, `disconnect`, `save_mine`). Return addresses must be https (or http on localhost); app names are cleaned and cut to 100 characters (`appName`).
-- **OAuth tokens are aal1**, so every other function refuses them. `mcp` takes one only when its session is bound to an aal2 approval in `assistant_approvals` (RLS on, no policies), tied to its one sign-in request (`bind_assistant_request` trigger on `auth.sessions`), read by `bind_assistant_session`; no other session takes it. Otherwise a stolen password could approve an app and skip MFA.
-- Connections last 14 days (`caller_gate`); then `end_assistant_connection`, and hourly `end_expired_assistants`.
-- **Three layers, an app getting only what all allow** (`allowedFor`, `_shared/assistant-services.ts`): the organisation's `assistants` (`off`/`on`) and `assistant_services` (service → `ASSISTANT_ABILITIES` keys: `files.find`, `files.read`, `files.upload`, `files.details`, `files.organise`, `places.see`, `places.folders`, `places.records`, `places.edit`, `boards.see`, `boards.comment`, `boards.cards`, `boards.create`, `boards.manage`, `people.see`, `audit.read`; unlisted services off; global admins via `assistantServices`, unknowns refused by name; `assistant_abilities` unused); the person's `assistant_preferences` (off until on, `assistant_settings_saved`); and the approved connection.
-- Services `anthropic`, `openai`, `google`, `microsoft`, `other` (`SERVICE_NAMES`) from ALL the client's return addresses in `auth.oauth_clients`, read by `bind_assistant_session` and `assistant_authorization` (`serviceOf`: https on exact `HOSTS`, never whole domains, and subdomains; mixed, local http or anything else is `other`).
-- A layer off: 403 naming it and where to fix it (`offMessage`). `authorization` gives `service`, `serviceName`, `serviceAllowed`, `mineOn`, `abilities`; `approve` is refused while any layer is off or empty.
-- **No tool deletes, archives, approves, or changes access, settings or people**, whatever is ticked: no board access, no stage or label removal (sent whole), file status only Draft, Final or Signed. The only removal is a checklist item.
-- Each tool has one ability (`mcp-tools.ts`); a field needing another is hidden and refused (`upload_file` details need `files.details`). Tools run the app's own handlers in-process (`actions.ts` of `document_administration`, `client_administration`, `engagement_administration`, `board_administration`; `team_administration`'s `teams.ts`; `audit_administration`'s `reads.ts`; shipped as `<function>/<file>.ts`), so never more than the person.
-- Cards update with the revision `get_card` or `list_cards` gave; `create_cards` takes 50 and carries on past failures. `read_file`: text in parts (`offset`), images up to 100 KB, draw.io unpacked; logged `viewed`, `purpose=assistant`. `list_board_people` uses profiles, never Auth's users, and emails only of the caller's teams (all for a global admin). `list_people` (`readOrganisationAndTeams`, `readMembers`). `search_audit_log`, `get_item_history` run `readLog`, `readItem` with the same scopes; `audit_viewed` names the app (`AuditContext.via`); item history (`recordHistoryRefusal`) logs `assistant_searched`. A create refused for a required field names every required field.
-- Searches, connecting and disconnecting are logged (kind `assistant`); every change adds `assistant_changed` naming the app.
-- Text people wrote is marked as content (`asContent`, `CONTENT_NOTE`). Every read takes a token; a batch holds 20 messages.
-- `_shared/assistants.ts`, `mcp-protocol.ts`, `mcp-tools.ts`, `file-text.ts`.
+- Assistants act as the signed-in person through `mcp`. OAuth tokens are aal1, so every other function refuses them, and `mcp` takes one only when Docket recorded its approval. Its tools run the app's own handlers in-process, so a change to those handlers reaches them. Read `docs/assistants.md` before working on assistants and `mcp`.
 
 ## Form fields
 
-- Client, engagement, folder and category forms take extra fields (`parseCategoryFields`, `_shared/document-fields.ts`). The organisation's are global admins' (`document_categories.fields`, or `form_field_sets` with no team); team admins only add their own (`form_field_sets` with the team), never reusing an organisation key or name; the organisation can't take a team's key.
-- Effective fields: organisation's then team's (`effectiveFields`, `parseFormAnswers`, `_shared/form-fields.ts`, `_shared/form-field-sets.ts`); answers are `custom`. Required fields block creates and any save sending `custom`; without `custom`, answers stay. Keys never change; removed fields' answers are kept but not shown or checked (a category change drops old answers). `resource=form_fields`; `save_form_fields` (whole, logged).
-- Type settings (omitted when unset): text `lines`, `maxLength`, `format`; number `min`, `max`, `decimals`, `prefix`, `suffix`; text `format` is alphanumeric, digits, email or url; date `mode` (datetime, range), `earliest`, `latest` (a day or `today`, a day's slack); choice `multiple`, A to Z sorting, its search box, pills, one typed answer (`other`, `otherMaxLength`); `country` takes no `options`, a two-letter code in capitals (`isCountryCode`); `help`, `default` on any; `checkAnswer` enforces. Answers are text (`2026-12-10T14:30`, `2026-01-01/2026-03-31`, `A; B`).
-- `showWhen` on another field or a form's own `built-in:<id>` (`builtInTokens`, not on categories; `builtInAnswers` from the record as saved, exact match): hidden fields aren't asked or kept; `showWhenRefusal`; a rule naming a removed field shows it and is refused at next save.
-- `unique` text and numbers, capitals aside (`takenAnswer`, `custom_answer_taken`); a team's within the team, a file's within its category; asked only of someone who may save. Field `key`s never change.
-- `layout` places own fields among extras (`parseLayout`, `BUILT_IN_FIELDS`).
-- **Own fields**: mandatory (`MANDATORY_FIELDS`: name; engagement client, team, type), restored by `parseLayout`. Standard (`STANDARD_FIELDS`: industry, country, reference, dates, priority) on client, engagement or folder forms only while the layout names them; with no layout, `DEFAULT_BUILT_INS` (client industry, country; engagement reference, country, dates; folder none). Priority (`PRIORITIES`: Low, Medium, Important, Urgent) is kept as the word, on no form until added, never limited, unrelated to card `priority`. Required only per form (`required`, `form_field_sets.required`).
-- Standard answers are `standard` by id (`parseStandardAnswers`): only on-form fields; omitted ones cleared; no `standard` leaves them; an answer to a field since removed is kept, not sent; stored in columns (`standardToRow`, `standardFromRow`) or `standard` jsonb.
-- Limits (`organisations.standard_limits`, `limits`; empty list lifts): country and industry, one per field across forms (a field left out keeps its limit), read as `options`, `limitedTo`, the industry's `allOptions`; answers must be offered or already held; the country lock wins; no other country in Docket is limited.
-- `standardSettings` (`form_field_sets.standard_settings`, `parseStandardSettings`): `help`, `default` (checked as an answer; dates have none), `placeholder` (the three text ones), `showWhen` (an extra, mandatory or other standard field on the form); sent, they replace the form's whole; a field off the form keeps none; read back on its `standard` entry.
-- One pass over both kinds (`parseRecordAnswers`); hidden standard fields aren't required, checked or kept.
-- New industries go in `INDUSTRIES` and a migration on `public.industry`; never removed or respelled.
-- **System fields**: `code` (`L1-`, `L2-`, `L3-` plus eight, no 0, O, 1, I or L; `record_code`; never changed; searchable whole), created and changed by and when.
-- **List columns**: `teams.list_columns` (`LIST_COLUMNS` or `custom:<key>`, `_shared/list-columns.ts`; null is the app's default), saved by team or global admins with `save_list_columns` (`team_settings_saved`), read as `listColumns`.
+- Extra fields on the client, engagement, folder and category forms, the forms' own fields, and list columns. Read `docs/form-fields.md` before working on form fields.
 
 ## Directory and organisations
 
