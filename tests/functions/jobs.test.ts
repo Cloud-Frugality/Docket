@@ -13,9 +13,11 @@ import {
   MAX_ATTEMPTS,
   MAX_KEPT_FAILURES,
   mayManageJob,
+  MAX_WAITING_BATCHES,
+  queueRefusal,
   toJob,
 } from '../../supabase/functions/_shared/jobs.ts'
-import { workJob, type Job } from '../../supabase/functions/_shared/job-runs.ts'
+import { workJob, workQueue, type Job } from '../../supabase/functions/_shared/job-runs.ts'
 import { forgetCallerContexts } from '../../supabase/functions/_shared/permissions.ts'
 import { MAX_BATCH_ITEMS, parseBatch } from '../../supabase/functions/_shared/document-list.ts'
 import { inspectionRefusal } from '../../supabase/functions/_shared/document-rules.ts'
@@ -51,6 +53,14 @@ describe('mayManageJob', () => {
     expect(mayManageJob('u1', 'u2', false)).toBe(false)
     expect(mayManageJob('u1', 'u2', true)).toBe(true)
     expect(mayManageJob(null, 'u2', false)).toBe(false)
+  })
+})
+
+describe('queueRefusal', () => {
+  it('lets someone have only a few background batches waiting at once', () => {
+    expect(queueRefusal(0)).toBeNull()
+    expect(queueRefusal(MAX_WAITING_BATCHES - 1)).toBeNull()
+    expect(queueRefusal(MAX_WAITING_BATCHES)).toContain('Wait for one to finish')
   })
 })
 
@@ -242,7 +252,8 @@ describe('workJob: deleting a client', () => {
   it('queues a failed chunk again, and fails the job on the third failure with the error kept', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const first = world({ filesFail: true })
-    await workJob(first.client, job(), LATER())
+    // Its turn is over until the next run, so a failure is tried again a minute later.
+    expect(await workJob(first.client, job(), LATER())).toBe(false)
     expect(first.saves).toEqual([expect.objectContaining({ state: 'queued', attempts: 1, error: 'deadlock detected' })])
     const third = world({ filesFail: true })
     await workJob(third.client, job({ attempts: 2 }), LATER())
@@ -253,7 +264,8 @@ describe('workJob: deleting a client', () => {
 
   it('goes back in the queue when the run is out of time', async () => {
     const { client, saves, state } = world()
-    await workJob(client, job(), Date.now() - 1)
+    // Only time stopped it, so the same run may take it up again.
+    expect(await workJob(client, job(), Date.now() - 1)).toBe(true)
     expect(saves).toEqual([expect.objectContaining({ state: 'queued' })])
     expect(state.chunks).toBe(0)
   })
@@ -263,6 +275,50 @@ describe('workJob: deleting a client', () => {
     state.clientDeleted = true
     await workJob(client, job({ progress_done: 3 }), LATER())
     expect(saves).toEqual([expect.objectContaining({ state: 'done', result: { files: 3 } })])
+  })
+})
+
+describe('workQueue', () => {
+  const job = (id: string): Job => ({ id, kind: 'delete_client', created_by: 'admin', payload: { clientId: 'c1' }, result: {}, progress_done: 0, attempts: 0 })
+
+  /** claim_job hands out these jobs in turn, then none; each save to the jobs table is noted. */
+  function world(claims: Job[], options: { filesFail?: boolean } = {}) {
+    const saves: [string, Record<string, unknown>][] = []
+    let claimed = 0
+    const { client } = fake({
+      rpc: (name) => {
+        if (name === 'claim_job') return { data: claimed < claims.length ? [claims[claimed++]] : [] }
+        if (name === 'caller_context') return { data: context(true) }
+        if (name === 'client_delete_check') return { data: { versions: 3, kept: 0, heldEngagements: 0 } }
+        if (name === 'delete_client_files') return options.filesFail ? { error: { message: 'deadlock detected' } } : { data: {} }
+        throw new Error(`unexpected rpc ${name}`)
+      },
+      table: (table, calls) => {
+        if (table === 'jobs') {
+          saves.push([String(did(calls, 'eq')?.[1]), did(calls, 'update')?.[0] as Record<string, unknown>])
+          return { data: [{ id: 'j' }] }
+        }
+        if (table === 'clients') return { data: { name: 'Northwind Health', team_id: 't1', on_hold: false } }
+        throw new Error(`unexpected table ${table}`)
+      },
+    })
+    return { client, saves, claims: () => claimed }
+  }
+
+  it('gives each waiting job a turn, and takes one up again when its time alone stopped it', async () => {
+    const { client, claims } = world([job('a'), job('b'), job('a')])
+    // A turn of no time at all: each goes straight back in the queue.
+    expect(await workQueue(client as never, LATER(), 0)).toBe(2)
+    expect(claims()).toBe(3)
+  })
+
+  it('puts back a job whose turn is over for this run, and stops there', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { client, saves, claims } = world([job('a'), job('a'), job('b')], { filesFail: true })
+    expect(await workQueue(client as never, LATER())).toBe(1)
+    expect(claims()).toBe(2)
+    expect(saves.at(-1)).toEqual(['a', { state: 'queued' }])
+    logged.mockRestore()
   })
 })
 

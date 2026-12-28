@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  aalOf, changedFunctions, cleanAddresses, cleanDomain, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, normaliseCode,
+  aalOf, callerAddress, changedFunctions, cleanAddresses, cleanDomain, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, normaliseCode,
   paidUntil, pendingMigrations, releaseVersion, setupCode, sqlText, stepAfter,
 } from "../../directory/supabase/functions/_shared/rules.ts";
 
@@ -163,5 +163,23 @@ describe("paidUntil", () => {
     expect(paidUntil("2027-02-30")).toBeUndefined();
     expect(paidUntil("31/03/2027")).toBeUndefined();
     expect(paidUntil(20270331)).toBeUndefined();
+  });
+});
+
+describe("callerAddress", () => {
+  const headers = (h: Record<string, string>) => new Headers(h);
+
+  it("takes Cloudflare's address over anything the caller wrote", () => {
+    expect(callerAddress(headers({ "cf-connecting-ip": "203.0.113.7", "x-forwarded-for": "1.2.3.4, 203.0.113.7" }))).toBe("203.0.113.7");
+  });
+
+  it("never takes the first X-Forwarded-For entry, which the caller writes", () => {
+    expect(callerAddress(headers({ "x-forwarded-for": "1.2.3.4, 203.0.113.7" }))).toBe("203.0.113.7");
+    expect(callerAddress(headers({ "x-forwarded-for": "203.0.113.7" }))).toBe("203.0.113.7");
+  });
+
+  it("counts a call with no address under one name", () => {
+    expect(callerAddress(headers({}))).toBe("unknown");
+    expect(callerAddress(headers({ "x-forwarded-for": " , " }))).toBe("unknown");
   });
 });

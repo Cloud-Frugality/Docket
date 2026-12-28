@@ -165,3 +165,16 @@ export function paidUntil(day: unknown): string | null | undefined {
   const at = new Date(`${day}T23:59:59Z`);
   return Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== day ? undefined : at.toISOString();
 }
+
+// ---- Counting public calls ----
+
+/**
+ * The address a call came from, to count it by. Supabase sits behind Cloudflare, which sets CF-Connecting-IP itself;
+ * X-Forwarded-For keeps whatever the caller wrote at its front, so only its last entry, added by the edge, counts.
+ */
+export function callerAddress(headers: { get(name: string): string | null }): string {
+  const cloudflare = headers.get("cf-connecting-ip")?.trim();
+  if (cloudflare) return cloudflare;
+  const forwarded = headers.get("x-forwarded-for")?.split(",").map((s) => s.trim()).filter(Boolean) ?? [];
+  return forwarded[forwarded.length - 1] || "unknown";
+}

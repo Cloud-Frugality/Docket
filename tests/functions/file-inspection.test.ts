@@ -368,7 +368,7 @@ describe('rich text and plain text', () => {
 
 describe('password-protected files', () => {
   // A locked Office file is the old container with the locked one inside.
-  const lockedDocx = join(OLE_HEADER, text('....'), utf16('EncryptedPackage'))
+  const lockedDocx = cfb({ EncryptionInfo: '\x04\x00\x04\x00', EncryptedPackage: 'locked bytes' })
   const lockedPdf = pdf('trailer\n<< /Root 1 0 R /Encrypt 9 0 R >>')
 
   it('refuses a locked Office file as locked, not as the wrong kind', async () => {

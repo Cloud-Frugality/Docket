@@ -13,6 +13,7 @@ import {
   engagementArchiveRefusal,
   engagementInputError,
   normalizeEngagementStatus,
+  ownEngagementRefusalOf,
   restoresClient,
 } from '../../supabase/functions/_shared/engagement-rules.ts'
 
@@ -186,5 +187,26 @@ describe('switchedOffTypeRefusal', () => {
     expect(switchedOffTypeRefusal(false, 'audit', 'tax')).toMatch(/no longer in use/)
     expect(switchedOffTypeRefusal(false, 'audit', null)).toMatch(/no longer in use/)
     expect(switchedOffTypeRefusal(true, 'audit', null)).toBeNull()
+  })
+})
+
+describe('ownEngagementRefusalOf', () => {
+  const caller = { globalAdmin: false, teamIds: ['team-a'], adminTeamIds: [] }
+
+  it('lets an engagement of one of my teams through', () => {
+    expect(ownEngagementRefusalOf(caller, { teamId: 'team-a' })).toBeNull()
+  })
+
+  it("refuses another team's engagement", () => {
+    expect(ownEngagementRefusalOf(caller, { teamId: 'team-b' })?.status).toBe(403)
+  })
+
+  it('leaves an engagement that is not there to the handler', () => {
+    expect(ownEngagementRefusalOf(caller, { error: 'Engagement not found.', statusCode: 404 })).toBeNull()
+  })
+
+  it('refuses when the lookup failed, rather than letting it through', () => {
+    expect(ownEngagementRefusalOf(caller, { error: 'Unable to load the engagement.', statusCode: 500 }))
+      .toEqual({ status: 500, error: 'Unable to load the engagement.' })
   })
 })

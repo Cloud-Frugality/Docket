@@ -13,6 +13,7 @@ import {
   answersByKey,
   assistantInstructions,
   auditEntry,
+  boardPeopleListed,
   cardLink,
   cardsMatching,
   changesSomething,
@@ -362,6 +363,16 @@ describe('what the new tools work out', () => {
     expect(matchPeople(people, ['bob2@x.com'], 'them')).toEqual({ ok: true, ids: ['c'] })
     expect(matchPeople(people, ['Bob Roe'], 'them')).toMatchObject({ ok: false, error: expect.stringMatching(/More than one/) })
     expect(matchPeople(people, ['Cat'], 'the people on this card')).toMatchObject({ ok: false, error: expect.stringMatching(/^"Cat" is not one of the people on this card/) })
+  })
+
+  it("gives a board's people by name, with an email only where the person may read it", () => {
+    const people = [
+      { id: 'b', name: 'Bob Roe', email: 'bob@x.com' },
+      { id: 'a', name: 'Ann Lee', email: 'ann@x.com' },
+    ]
+    expect(boardPeopleListed(people, new Set(['a']))).toEqual([{ name: 'Ann Lee', email: 'ann@x.com' }, { name: 'Bob Roe' }])
+    expect(boardPeopleListed(people, new Set())).toEqual([{ name: 'Ann Lee' }, { name: 'Bob Roe' }])
+    expect(boardPeopleListed(people, 'all')).toEqual([{ name: 'Ann Lee', email: 'ann@x.com' }, { name: 'Bob Roe', email: 'bob@x.com' }])
   })
 
   it('names the required fields an assistant does not fill in', () => {

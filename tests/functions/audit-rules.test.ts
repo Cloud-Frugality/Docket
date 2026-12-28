@@ -5,6 +5,7 @@ import {
   csvCell,
   csvOf,
   csvWhen,
+  cursorIsOurs,
   cursorOf,
   entryOf,
   parseAuditFilters,
@@ -19,6 +20,7 @@ import {
   recordHistoryRefusal,
   scopeRefusal,
   searchText,
+  signedCursor,
   TEAM_LOG_REFUSAL,
   type AuditFilters,
   type AuditReader,
@@ -173,7 +175,7 @@ describe('paging', () => {
   it('hands a line back as a cursor it can read again, to the microsecond', () => {
     const cursor = cursorOf({ at: '2026-12-12T14:03:22.123456+00:00', id: 9041 })
     expect(cursor).toBe('2026-12-12T14:03:22.123456Z~9041')
-    expect(parseCursor(cursor)).toEqual({ at: '2026-12-12T14:03:22.123456Z', id: 9041 })
+    expect(parseCursor(cursor)).toEqual({ at: '2026-12-12T14:03:22.123456Z', id: 9041, signature: null })
   })
 
   it('reads no cursor as the first page, and refuses one that is not ours', () => {
@@ -182,6 +184,39 @@ describe('paging', () => {
     expect(parseCursor('9041')).toBe(false)
     expect(parseCursor("2026-12-12T14:03:22Z~1; select 1")).toBe(false)
     expect(parseCursor(7)).toBe(false)
+  })
+
+  it('takes only a cursor it signed for the same search as a later page', async () => {
+    const line = { at: '2026-12-12T14:03:22.123456+00:00', id: 9041 }
+    const cursor = await signedCursor('secret', 'search A', line)
+    expect(cursor).toMatch(/^2026-12-12T14:03:22\.123456Z~9041~[0-9a-f]{64}$/)
+    const parsed = parseCursor(cursor)
+    if (!parsed) throw new Error('not read')
+    expect(parsed).toMatchObject({ at: '2026-12-12T14:03:22.123456Z', id: 9041 })
+    expect(await cursorIsOurs('secret', 'search A', parsed)).toBe(true)
+    expect(await cursorIsOurs('secret', 'search B', parsed)).toBe(false)
+    expect(await cursorIsOurs('other', 'search A', parsed)).toBe(false)
+  })
+
+  it('counts a made-up or unsigned cursor as a first page, so it is logged', async () => {
+    const madeUp = parseCursor('9999-12-31T23:59:59Z~1')
+    const forged = parseCursor(`9999-12-31T23:59:59Z~1~${'a'.repeat(64)}`)
+    if (!madeUp || !forged) throw new Error('not read')
+    expect(await cursorIsOurs('secret', 'search A', madeUp)).toBe(false)
+    expect(await cursorIsOurs('secret', 'search A', forged)).toBe(false)
+    // Moved to another line, a signed cursor no longer holds.
+    const real = await signedCursor('secret', 'search A', { at: '2026-12-12T14:03:22Z', id: 5 })
+    const moved = parseCursor(real.replace('~5~', '~6~'))
+    if (!moved) throw new Error('not read')
+    expect(await cursorIsOurs('secret', 'search A', moved)).toBe(false)
+  })
+
+  it('leaves a cursor unsigned without a secret, and then trusts none', async () => {
+    const plain = await signedCursor('', 'search A', { at: '2026-12-12T14:03:22Z', id: 5 })
+    expect(plain).toBe('2026-12-12T14:03:22Z~5')
+    const parsed = parseCursor(plain)
+    if (!parsed) throw new Error('not read')
+    expect(await cursorIsOurs('', 'search A', parsed)).toBe(false)
   })
 })
 

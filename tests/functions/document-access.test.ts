@@ -77,6 +77,10 @@ describe('parseAccessTarget', () => {
     expect(parseAccessTarget({ kind: 'file', id: ID })).toEqual({ error: 'Invalid item.' })
   })
 
+  it('keeps the id in lower case', () => {
+    expect(parseAccessTarget({ kind: 'client', id: 'AAAAAAAA-1111-4111-8111-111111111111' })).toEqual({ kind: 'client', id: 'aaaaaaaa-1111-4111-8111-111111111111', record: null })
+  })
+
   it('refuses anything else', () => {
     expect(parseAccessTarget({ kind: 'team', id: ID })).toEqual({ error: 'Invalid item.' })
     expect(parseAccessTarget({ kind: 'client', id: 'nope' })).toEqual({ error: 'Invalid item.' })
@@ -127,6 +131,15 @@ describe('parseAccessPeople', () => {
     expect(parseAccessPeople(undefined)).toEqual([])
   })
 
+  it('keeps ids in lower case, so the same person in capitals is the same row', () => {
+    const upper = ID.toUpperCase().replace('4111', '4AAA')
+    const lower = upper.toLowerCase()
+    expect(parseAccessPeople([{ personId: upper }, { personId: lower, canEdit: true }, { teamId: OTHER.toUpperCase() }])).toEqual([
+      P(lower, true),
+      { personId: null, teamId: OTHER, canEdit: false, expiresAt: null },
+    ])
+  })
+
   it('refuses a bad list or a bad id', () => {
     expect(parseAccessPeople('x')).toHaveProperty('error')
     expect(parseAccessPeople([{ personId: 'x' }])).toHaveProperty('error')
@@ -155,6 +168,13 @@ describe('accessChangeRefusal', () => {
     expect(accessChangeRefusal({ ...base, restrictedWanted: true })).toBe(MANAGERS_ONLY)
     expect(accessChangeRefusal({ ...base, after: [row(ID, true)] })).toBe(VIEW_ROWS_ONLY)
     expect(accessChangeRefusal({ ...base, after: [row(ME)] })).toBe(VIEW_ROWS_ONLY)
+  })
+
+  it('knows the caller sent in capitals, once the list is parsed', () => {
+    const sent = parseAccessPeople([{ personId: ME.toUpperCase().replace('4333', '4AAA') }])
+    const caller = ME.replace('4333', '4aaa')
+    if ('error' in sent) throw new Error(sent.error)
+    expect(accessChangeRefusal({ ...base, callerId: caller, after: sent })).toBe(VIEW_ROWS_ONLY)
   })
 
   it('leaves rows untouched alone, whoever gave them', () => {

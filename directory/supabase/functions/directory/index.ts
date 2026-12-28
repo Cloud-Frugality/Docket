@@ -12,7 +12,7 @@
 //   setup_status  {token}            how the new server is coming on, and its address once ready
 // An organisation's own server, with its DIRECTORY_SECRET in x-docket-server:
 //   addresses {organisation, add?, remove?}   who it has invited, and who it has removed
-import { db, failed, json, ownPublishableKey, ownUrl, randomToken, sha256, signLicence, tooMany } from "../_shared/base.ts";
+import { db, failed, json, overLimit, ownPublishableKey, ownUrl, randomToken, sha256, signLicence, tooMany } from "../_shared/base.ts";
 import { addressHash, consentAddress, rememberAdmin } from "../_shared/setup.ts";
 import {
   cleanAddresses, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, normaliseCode, REGIONS, SUSPENDED,
@@ -159,6 +159,10 @@ async function setupConfirm(client: Row, request: Request, body: Row) {
   if (await tooMany(client, request, "setup_confirm", 10)) return json({ error: "Too many tries. Wait a minute and try again." }, 429);
   if (typeof body.setupId !== "string" || !UUID.test(body.setupId)) return json({ error: "Start again." }, 400);
   if (typeof body.code !== "string" || !/^\d{6}$/.test(body.code.trim())) return json({ error: "Enter the 6-digit code from the email." }, 400);
+  // However many addresses the guesses come from, one setup gets ten tries at its code in the day it lasts.
+  if (await overLimit(client, `setup_confirm:${body.setupId.toLowerCase()}`, 10, 24 * 3600)) {
+    return json({ error: "Too many wrong codes. Start again." }, 429);
+  }
   const { data: setup } = await client.from("setups").select("*").eq("id", body.setupId).is("email_confirmed_at", null).maybeSingle();
   if (!setup || new Date(setup.expires_at) < new Date()) return json({ error: "That setup has run out. Start again." }, 404);
 

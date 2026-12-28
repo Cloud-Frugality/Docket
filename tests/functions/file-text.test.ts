@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { deflateRawSync } from 'node:zlib'
-import { emailText, endingOf, fileText } from '../../supabase/functions/_shared/file-text.ts'
+import { emailText, endingOf, fileText, MAX_UNPACKED, upTo } from '../../supabase/functions/_shared/file-text.ts'
 
 /** A small zip of the parts given, each packed as Office packs them (deflate) unless `stored`. */
 function zip(parts: Record<string, string>, stored = false): Uint8Array {
@@ -134,5 +134,42 @@ describe('draw.io', () => {
   it('keeps a diagram that will not unpack as it was', async () => {
     const file = '<mxfile><diagram id="a">not packed at all</diagram></mxfile>'
     expect(await fileText(new TextEncoder().encode(file), 'x.drawio')).toEqual({ ok: true, text: file })
+  })
+})
+
+describe('a crafted file', () => {
+  it('unpacks no more than MAX_UNPACKED in all, however many parts it has', async () => {
+    // Each slide is a few KB packed and 6 MB of words unpacked; together far more than one read may unpack.
+    const slide = `<p:sld><a:p><a:r><a:t>${'word '.repeat(1_200_000)}</a:t></a:r></a:p></p:sld>`
+    const parts: Record<string, string> = {}
+    for (let i = 1; i <= 8; i++) parts[`ppt/slides/slide${i}.xml`] = slide
+    const read = await fileText(zip(parts), 'Deck.pptx')
+    expect(read.ok).toBe(true)
+    if (!read.ok) return
+    // The last piece unpacked may run a little over.
+    expect(read.text.length).toBeLessThanOrEqual(MAX_UNPACKED + 64 * 1024)
+    expect(read.text).toContain('# Slide 2')
+    expect(read.text).not.toContain('# Slide 8')
+  })
+
+  it('takes no time over openers that never close', async () => {
+    const started = Date.now()
+    const n = 200_000
+    const sheet = `<sheetData><row r="1"><c><v>1</v></c></row>${'<row><c t="s"><v>'.repeat(n)}</sheetData>`
+    const xlsx = zip({ 'xl/workbook.xml': `<workbook>${'<sheet '.repeat(n)}</workbook>`, 'xl/sharedStrings.xml': '<si><t>a'.repeat(n), 'xl/worksheets/sheet1.xml': sheet })
+    expect(await fileText(xlsx, 'Book.xlsx')).toEqual({ ok: true, text: '# Sheet 1\n1' })
+    const docx = zip({ 'word/document.xml': `<w:p>${'<w:t '.repeat(n)}${' \t'.repeat(n)}x</w:p>` })
+    expect((await fileText(docx, 'Doc.docx')).ok).toBe(true)
+    const drawio = `<mxfile><diagram>a</diagram>${'<diagram>'.repeat(n)}</mxfile>`
+    expect((await fileText(text(drawio), 'x.drawio')).ok).toBe(true)
+    expect(emailText(`Content-Type: text/html\r\n\r\n<p>Hi</p>${'<script>'.repeat(n)}`)).toBe('Hi')
+    expect(Date.now() - started).toBeLessThan(5_000)
+  })
+})
+
+describe('upTo', () => {
+  it('keeps the text up to the last closer, or nothing', () => {
+    expect(upTo('<a>1</a><a>2', '</a>')).toBe('<a>1</a>')
+    expect(upTo('<a>1', '</a>')).toBe('')
   })
 })

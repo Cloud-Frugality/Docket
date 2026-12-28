@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   canManageMembers,
   cleanTeamDetails,
+  groupMemberIds,
   joiningIds,
   newTeamChoices,
   normalizeMembers,
@@ -127,5 +128,24 @@ describe('newTeamChoices', () => {
     const saved = { approverIds: [A] }
     expect(newTeamChoices({ email: 'x@y.co', approverIds: [A] }, saved)).toEqual({ approverIds: [] })
     expect(newTeamChoices({ email: '', approverIds: [A.toUpperCase(), B] }, saved)).toEqual({ approverIds: [B] })
+  })
+})
+
+describe('groupMemberIds', () => {
+  it('lower-cases ids so a caller can\'t slip themselves in with capitals', () => {
+    const ids = groupMemberIds([A.toUpperCase(), B])
+    expect(ids).toEqual([A, B])
+    expect(ids?.includes(A)).toBe(true)
+  })
+
+  it('keeps one of each, however it was spelt', () => {
+    expect(groupMemberIds([A, A.toUpperCase()])).toEqual([A])
+  })
+
+  it('takes nothing as none and refuses what is not a list of ids', () => {
+    expect(groupMemberIds(undefined)).toEqual([])
+    expect(groupMemberIds(null)).toEqual([])
+    expect(groupMemberIds('x')).toBeNull()
+    expect(groupMemberIds([A, 'nope'])).toBeNull()
   })
 })

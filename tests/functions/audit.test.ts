@@ -10,6 +10,7 @@ import { DOCUMENT_EVENTS } from '../../supabase/functions/_shared/document-event
 import { fileEntry, logDocumentEvent } from '../../supabase/functions/_shared/document-events-log.ts'
 import {
   AUDIT_ONLY_ACTIONS,
+  cutText,
   detailText,
   failedOf,
   MAX_AUDIT_DETAIL,
@@ -95,6 +96,28 @@ describe('detailText', () => {
 
   it('quotes names', () => {
     expect(quoted(['a.pdf', 'b.docx'])).toBe('"a.pdf", "b.docx"')
+  })
+})
+
+describe('cutText', () => {
+  const emoji = '\u{1F600}'
+
+  it('never leaves half of a character at the cut, which Postgres would refuse', () => {
+    const text = 'a'.repeat(499) + emoji + 'b'
+    expect(cutText(text, 500)).toBe('a'.repeat(499))
+    expect(cutText('a'.repeat(498) + emoji + 'b', 500)).toBe('a'.repeat(498) + emoji)
+  })
+
+  it('leaves short text alone and mends a lone half already in it', () => {
+    expect(cutText('Approved ' + emoji, 500)).toBe('Approved ' + emoji)
+    expect(cutText('x\uD83Dy\uDE00', 500)).toBe('x\uFFFDy\uFFFD')
+  })
+
+  it('is what writeAudit sends', async () => {
+    const { client, written } = log()
+    await writeAudit(client, { actor: 'u1', action: 'card_moved', kind: 'card', targetName: 'n'.repeat(299) + emoji, detail: 'd'.repeat(499) + emoji })
+    expect(written[0].p_name).toBe('n'.repeat(299))
+    expect(written[0].p_detail).toBe('d'.repeat(499))
   })
 })
 

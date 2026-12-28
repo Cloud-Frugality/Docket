@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.111.0";
+import { callerAddress } from "./rules.ts";
 
 // The directory's own project: its address, and the keys every function is given.
 export const ownUrl = () => Deno.env.get("SUPABASE_URL") ?? "";
@@ -42,14 +43,20 @@ export function cronAuthorized(sent: string | null): boolean {
 
 /** Counts a public call and says whether it is one too many: so many a minute for each address and action. */
 // deno-lint-ignore no-explicit-any
-export async function tooMany(client: any, request: Request, action: string, perMinute: number): Promise<boolean> {
-  const who = request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
-  const key = `${action}:${who}`;
-  const since = new Date(Date.now() - 60_000).toISOString();
-  const { count } = await client.from("attempts").select("key", { count: "exact", head: true }).eq("key", key).gte("at", since);
-  if ((count ?? 0) >= perMinute) return true;
-  await client.from("attempts").insert({ key });
-  return false;
+export function tooMany(client: any, request: Request, action: string, perMinute: number): Promise<boolean> {
+  return overLimit(client, `${action}:${callerAddress(request.headers)}`, perMinute, 60);
+}
+
+/** Counts one call under a key and says whether it is one too many in the last so many seconds. Counted and noted in one step. */
+// deno-lint-ignore no-explicit-any
+export async function overLimit(client: any, key: string, limit: number, seconds: number): Promise<boolean> {
+  const { data, error } = await client.rpc("take_attempt", { p_key: key, p_limit: limit, p_seconds: seconds });
+  // Fails open, as the servers' own limits do: a sign-in lookup matters more than the throttle.
+  if (error) {
+    console.error("take_attempt failed:", error.message ?? error);
+    return false;
+  }
+  return data !== true;
 }
 
 /**

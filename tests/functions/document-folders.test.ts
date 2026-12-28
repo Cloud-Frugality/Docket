@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { folderDeleteRefusal, folderFilesMoveRefusal, folderFilesRefusal, folderMoveRefusal, MAX_FOLDER_DELETE_VERSIONS, MAX_FOLDER_NAME, parseFolderName } from '../../supabase/functions/_shared/document-folders.ts'
+import { folderDeleteRefusal, folderFilesMoveRefusal, folderFilesRefusal, folderMoveRefusal, folderTreeRefusal, MAX_FOLDER_DELETE_VERSIONS, MAX_FOLDER_NAME, parseFolderName } from '../../supabase/functions/_shared/document-folders.ts'
 
 describe('parseFolderName', () => {
   it('trims and collapses spaces', () => {
@@ -20,6 +20,24 @@ describe('parseFolderName', () => {
   it('holds the name to its limit', () => {
     expect(parseFolderName('a'.repeat(MAX_FOLDER_NAME)).ok).toBe(true)
     expect(parseFolderName('a'.repeat(MAX_FOLDER_NAME + 1)).ok).toBe(false)
+  })
+})
+
+describe('folderTreeRefusal', () => {
+  const open = { seen: true, canEdit: true }
+
+  it('lets a folder go when every folder under it could go alone', () => {
+    expect(folderTreeRefusal([])).toBeNull()
+    expect(folderTreeRefusal([open, open])).toBeNull()
+  })
+
+  it('keeps a folder with one under it restricted against the caller, without naming it', () => {
+    const refusal = folderTreeRefusal([open, { seen: false, canEdit: false }])
+    expect(refusal).toContain('hidden from you')
+  })
+
+  it('keeps a folder with one under it the caller can only view', () => {
+    expect(folderTreeRefusal([open, { seen: true, canEdit: false }])).toContain("can't make changes")
   })
 })
 

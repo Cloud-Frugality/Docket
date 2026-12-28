@@ -22,6 +22,7 @@ import {
   standardShowWhenRefusal,
   storedSettings,
   shownStandard,
+  teamOnlyKeys,
   standardFromRow,
   standardOn,
   standardToRow,
@@ -30,6 +31,7 @@ import {
   RECORD_CODE,
   STANDARD_FIELDS,
 } from '../../supabase/functions/_shared/form-fields.ts'
+import { takenAnswer } from '../../supabase/functions/_shared/form-field-sets.ts'
 
 const ORG: CategoryField[] = [
   { key: 'sector', label: 'Sector', type: 'choice', options: ['Public', 'Private'], required: true },
@@ -58,6 +60,31 @@ describe('effectiveFields', () => {
   it("leaves out a team field whose key the organisation has since taken", () => {
     const clash = { ...TEAM[0], key: 'sector', label: 'Team Sector' }
     expect(effectiveFields(ORG, [clash, TEAM[1]]).map((f) => f.label)).toEqual(['Sector', 'Year End', 'Fee'])
+  })
+})
+
+describe('where a unique answer must be unique', () => {
+  const TEAM_ID = '11111111-1111-4111-8111-111111111111'
+  const unique = (f: CategoryField): CategoryField => ({ ...f, unique: true })
+  const asked = (fields: CategoryField[], scope?: Parameters<typeof takenAnswer>[5]) => {
+    const calls: Record<string, unknown>[] = []
+    const client = { rpc: (_fn: string, args: Record<string, unknown>) => (calls.push(args), Promise.resolve({ data: false, error: null })) }
+    return takenAnswer(client as never, 'client', fields, { sector: 'Public', partner: 'AB-1' }, null, scope).then(() => calls)
+  }
+
+  it("takes a team's own fields as the team's", () => {
+    expect(teamOnlyKeys(ORG, TEAM)).toEqual(['partner', 'fee'])
+    expect(teamOnlyKeys(ORG, [{ ...TEAM[0], key: 'sector' }])).toEqual([])
+  })
+
+  it("checks a team's own field within the team, and the organisation's across it", async () => {
+    const calls = await asked([unique(ORG[0]), unique(TEAM[0])], { teamId: TEAM_ID, teamKeys: teamOnlyKeys(ORG, TEAM) })
+    expect(calls.map((c) => [c.p_key, c.p_team, c.p_category])).toEqual([['sector', null, null], ['partner', TEAM_ID, null]])
+  })
+
+  it('checks the whole organisation when told nothing, as before', async () => {
+    const calls = await asked([unique(TEAM[0])])
+    expect(calls).toEqual([{ p_where: 'client', p_key: 'partner', p_value: 'AB-1', p_self: null, p_team: null, p_category: null }])
   })
 })
 

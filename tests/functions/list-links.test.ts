@@ -21,6 +21,11 @@ describe('idList', () => {
     expect(idList([A, 'nope'])).toBeNull()
     expect(idList('all')).toBeNull()
   })
+
+  it('gives ids in lower case, one each however they were written', () => {
+    const upper = 'AAAAAAAA-1111-4111-8111-111111111111'
+    expect(idList([upper, upper.toLowerCase()])).toEqual([upper.toLowerCase()])
+  })
 })
 
 describe('categoryOfferError', () => {
