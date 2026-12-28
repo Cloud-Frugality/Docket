@@ -198,6 +198,14 @@ Where: `mcp/tools.ts` `withEmails`, `emailsShown`; `_shared/mcp-tools.ts` `reada
 Mistake: read_file passed a stored PDF straight to pdf.js, which unpacks any stream whole, so a page whose deflated contents unpack 1000 to 1 filled the worker's memory; once pdf.js has started nothing stops it. `pdfRefusal` now unpacks every deflate stream as pdf.js would (its header rule, packed twice, past an "endstream" hidden in the packed bytes) under `MAX_PDF_STREAM` and `MAX_PDF_UNPACKED`, and refuses encrypted PDFs and any naming LZW, run length, ASCII85, ASCIIHex or Crypt (with `#xx` read in names and object streams looked in), as their bytes can't be told apart. pdf.js then reads a page at a time up to a text limit.
 Where: `_shared/file-text.ts` `pdfRefusal`, `mcp/tools.ts` `pdfText` (scan 4 F36, scan 1 F33).
 
+**A name someone else chose is cleaned and cut on the server, not only where it is shown.**
+Mistake: an assistant app's name came straight from its own registration, of any length and with line breaks and hidden characters, into the Allow question, the connected apps list and the audit log's `targetName`; only the Windows app cleaned it before showing it, so the log, its CSV and any other reader got it raw. `appName` now turns control, format and line-separator characters, whitespace runs and double quotes into one space and cuts it to `APP_NAME_LIMIT` (100) characters, never through a character made of two, wherever the server reads it.
+Where: `_shared/assistants.ts` `appName`; `connection_administration/index.ts`, `mcp/index.ts` (open point after scan 3).
+
+**A tree that anyone can grow needs a depth limit in the database, not only in the screen that draws it.**
+Mistake: create_folder and move_folder took any parent, so a script could nest folders thousands deep; the app stopped drawing at 50 (`FolderTree.Deepest`), but `refresh_marks`, every path and the Docket folder in File Explorer would carry the whole chain. The `folder_depth` trigger now refuses a folder deeper than 50, counting a moved folder's own contents, whichever way it is made or moved, and the functions answer "Folders can sit at most 50 deep."
+Where: migration `20270105000032_folder_depth_limit.sql`, `document_administration/folders.ts` `isTooDeep` (open point after scan 3).
+
 ## Upload inspection
 
 **Find where a tag ends the way a parser does: a ">" inside quotes does not end it. Refuse a tag whose attributes can't all be read, or a part that declares its own entities.**

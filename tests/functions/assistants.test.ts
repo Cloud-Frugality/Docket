@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  APP_NAME_LIMIT,
   APPROVAL_WINDOW_MINUTES,
+  appName,
   ASSISTANT_ABILITIES,
   assistantSetting,
   connectionExpired,
@@ -168,5 +170,23 @@ describe('mcpAddresses', () => {
       metadata: 'https://abc.supabase.co/functions/v1/mcp/.well-known/oauth-protected-resource',
       authorizationServer: 'https://abc.supabase.co/auth/v1',
     })
+  })
+})
+
+describe('appName', () => {
+  it('turns line breaks, hidden characters and quotes into one space', () => {
+    expect(appName('Claude\r\n"Approved"\u202Ebad\u200B')).toBe('Claude Approved bad')
+  })
+
+  it('names a nameless app', () => {
+    expect(appName(undefined)).toBe('An app')
+    expect(appName(' \n ')).toBe('An app')
+  })
+
+  it('cuts a long name, never through a character made of two', () => {
+    const long = appName('a'.repeat(APP_NAME_LIMIT - 2) + '\u{1F600}\u{1F600}\u{1F600}')
+    expect(Array.from(long)).toHaveLength(APP_NAME_LIMIT)
+    expect(long.endsWith('\u{1F600}\u2026')).toBe(true)
+    expect(appName('b'.repeat(APP_NAME_LIMIT))).toBe('b'.repeat(APP_NAME_LIMIT))
   })
 })
