@@ -19,9 +19,9 @@ Deno.serve(async (request) => {
   if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
   if (!cronAuthorized(request.headers.get("x-cron-secret"))) return json({ error: "Not authorised." }, 401);
   const client = db();
-  const deadline = Date.now() + BUDGET_MS;
-  // Switching off or on comes first: it is quick, and it matters most.
+  // Switching off or on comes first: it is quick, and it matters most. The work's own time starts after it.
   const told = await pushSuspensions(client);
+  const deadline = Date.now() + BUDGET_MS;
 
   const { data: latest } = await client.from("server_releases").select("*").order("version", { ascending: false }).limit(1).maybeSingle();
   if (!latest) return json({ message: "No server release yet." });
@@ -45,24 +45,34 @@ Deno.serve(async (request) => {
   return json({ told, worked });
 });
 
-/** Tells each server Docket can reach whether it is switched off, where that has changed since it was last told. */
+/**
+ * Tells each server Docket can reach whether it is switched off, where that has changed since it was last told.
+ * All at once, each held to a few seconds, so a server that won't answer (a client's own can be made to hang)
+ * holds up nobody else.
+ */
 async function pushSuspensions(client: Row): Promise<string[]> {
   const { data } = await client.from("organisations").select("*").eq("state", "ready").not("connection_id", "is", null);
-  const told: string[] = [];
-  for (const org of data ?? []) {
-    const off = isOff(org, new Date());
-    if (org.suspension_pushed === off) continue;
+  const now = new Date();
+  const due = (data ?? []).filter((org: Row) => org.suspension_pushed !== isOff(org, now));
+  const told = await Promise.all(due.map(async (org: Row) => {
+    const off = isOff(org, now);
     try {
       const token = await accessToken(client, org.connection_id);
-      await runSql(token, org.project_ref, `update public.organisations set suspended_at = ${off ? "coalesce(suspended_at, now())" : "null"};`);
+      await runSql(token, org.project_ref, `
+        begin;
+        set local statement_timeout = '5s';
+        set local lock_timeout = '5s';
+        update public.organisations set suspended_at = ${off ? "coalesce(suspended_at, now())" : "null"};
+        commit;`, 15_000);
       await client.from("organisations").update({ suspension_pushed: off }).eq("id", org.id);
-      told.push(`${org.name}: ${off ? "off" : "on"}`);
+      return `${org.name}: ${off ? "off" : "on"}`;
     } catch (err) {
       // A server not yet on the release with suspended_at, or a connection the client has taken away: tried again next minute.
       console.error(org.name, "suspension", err instanceof Error ? err.message : String(err));
+      return null;
     }
-  }
-  return told;
+  }));
+  return told.filter((t): t is string => t !== null);
 }
 
 async function nextOrganisation(client: Row, version: string, seen: Set<string>): Promise<Row | null> {

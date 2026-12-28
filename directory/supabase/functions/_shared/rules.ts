@@ -174,7 +174,23 @@ export function paidUntil(day: unknown): string | null | undefined {
  */
 export function callerAddress(headers: { get(name: string): string | null }): string {
   const cloudflare = headers.get("cf-connecting-ip")?.trim();
-  if (cloudflare) return cloudflare;
   const forwarded = headers.get("x-forwarded-for")?.split(",").map((s) => s.trim()).filter(Boolean) ?? [];
-  return forwarded[forwarded.length - 1] || "unknown";
+  const address = cloudflare || forwarded[forwarded.length - 1];
+  return address ? countedAs(address) : "unknown";
+}
+
+/**
+ * An IPv6 caller is counted by its /64, as one line is usually given a whole /64 to pick addresses from, and a new
+ * address each time would otherwise be a new count. An IPv4 address, and one written inside IPv6, counts as itself.
+ */
+export function countedAs(address: string): string {
+  const a = address.toLowerCase().replace(/%.*$/, "");
+  if (!a.includes(":")) return a;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(a);
+  if (mapped) return mapped[1];
+  const [head, tail] = a.split("::");
+  const front = head ? head.split(":") : [];
+  const back = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? front : [...front, ...Array(Math.max(0, 8 - front.length - back.length)).fill("0"), ...back];
+  return groups.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16)).join(":") + "::/64";
 }

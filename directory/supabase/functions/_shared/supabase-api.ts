@@ -4,6 +4,9 @@ import { open, seal } from "./seal.ts";
 
 const API = "https://api.supabase.com";
 
+// No call to Supabase waits for ever: a project that holds one open would otherwise hold up every organisation's turn.
+const WAIT_MS = 60_000;
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -26,6 +29,7 @@ export async function oauthToken(form: Record<string, string>): Promise<Tokens> 
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json", Authorization: basicAuth() },
     body: new URLSearchParams(form),
+    signal: AbortSignal.timeout(20_000),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || typeof body.access_token !== "string") throw new ApiError(res.status, `OAuth token: ${JSON.stringify(body)}`);
@@ -50,11 +54,12 @@ export async function accessToken(client: any, connectionId: string): Promise<st
   return fresh.access_token;
 }
 
-export async function api<T = unknown>(token: string, method: string, path: string, body?: unknown): Promise<T> {
+export async function api<T = unknown>(token: string, method: string, path: string, body?: unknown, waitMs = WAIT_MS): Promise<T> {
   const res = await fetch(`${API}${path}`, {
     method,
     headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(waitMs),
   });
   const text = await res.text();
   if (!res.ok) throw new ApiError(res.status, `${method} ${path}: HTTP ${res.status} ${text.slice(0, 500)}`);
@@ -62,8 +67,8 @@ export async function api<T = unknown>(token: string, method: string, path: stri
 }
 
 /** Runs SQL on a project's database as its owner. */
-export const runSql = <T = unknown>(token: string, ref: string, query: string) =>
-  api<T>(token, "POST", `/v1/projects/${ref}/database/query`, { query });
+export const runSql = <T = unknown>(token: string, ref: string, query: string, waitMs = WAIT_MS) =>
+  api<T>(token, "POST", `/v1/projects/${ref}/database/query`, { query }, waitMs);
 
 /** Deploys one function from its files, laid out as deploy-fn.mjs lays them out. */
 export async function deployFunction(token: string, ref: string, slug: string, files: { rel: string; text: string }[], verifyJwt: boolean) {
@@ -74,6 +79,7 @@ export async function deployFunction(token: string, ref: string, slug: string, f
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
     body: form,
+    signal: AbortSignal.timeout(2 * WAIT_MS),
   });
   const text = await res.text();
   if (!res.ok) throw new ApiError(res.status, `deploy ${slug}: HTTP ${res.status} ${text.slice(0, 500)}`);

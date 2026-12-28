@@ -59,6 +59,17 @@ export async function overLimit(client: any, key: string, limit: number, seconds
   return data !== true;
 }
 
+/** Whether a key is already at its limit, without counting this call: for limits counted only on some answers. */
+// deno-lint-ignore no-explicit-any
+export async function atLimit(client: any, key: string, limit: number, seconds: number): Promise<boolean> {
+  const { data, error } = await client.rpc("attempts_over", { p_key: key, p_limit: limit, p_seconds: seconds });
+  if (error) {
+    console.error("attempts_over failed:", error.message ?? error);
+    return false;
+  }
+  return data === true;
+}
+
 /**
  * Signs a licence with Docket's licence key (LICENCE_KEY: an ECDSA P-256 private key, PKCS8 in base64, which
  * scripts/directory-admin.mjs licence-key makes and sets). The signature is r and s side by side, in base64.

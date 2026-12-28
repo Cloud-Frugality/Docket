@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  aalOf, callerAddress, changedFunctions, cleanAddresses, cleanDomain, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, normaliseCode,
+  aalOf, callerAddress, changedFunctions, countedAs, cleanAddresses, cleanDomain, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, normaliseCode,
   paidUntil, pendingMigrations, releaseVersion, setupCode, sqlText, stepAfter,
 } from "../../directory/supabase/functions/_shared/rules.ts";
 
@@ -181,5 +181,27 @@ describe("callerAddress", () => {
   it("counts a call with no address under one name", () => {
     expect(callerAddress(headers({}))).toBe("unknown");
     expect(callerAddress(headers({ "x-forwarded-for": " , " }))).toBe("unknown");
+  });
+
+  it("counts an IPv6 caller by its /64, so a new address in it is no new count", () => {
+    expect(callerAddress(headers({ "cf-connecting-ip": "2001:db8:1:2:aaaa::1" }))).toBe("2001:db8:1:2::/64");
+    expect(callerAddress(headers({ "cf-connecting-ip": "2001:db8:1:2:bbbb:cccc:dddd:eeee" }))).toBe("2001:db8:1:2::/64");
+  });
+});
+
+describe("countedAs", () => {
+  it("leaves an IPv4 address as it is", () => {
+    expect(countedAs("203.0.113.7")).toBe("203.0.113.7");
+  });
+
+  it("reads IPv6's shortened forms and capitals the same way", () => {
+    expect(countedAs("2001:DB8::1")).toBe("2001:db8:0:0::/64");
+    expect(countedAs("2001:0db8:0000:0000:0000:0000:0000:0001")).toBe("2001:db8:0:0::/64");
+    expect(countedAs("::1")).toBe("0:0:0:0::/64");
+    expect(countedAs("fe80::1%eth0")).toBe("fe80:0:0:0::/64");
+  });
+
+  it("counts an IPv4 address written inside IPv6 as the IPv4 address", () => {
+    expect(countedAs("::ffff:203.0.113.7")).toBe("203.0.113.7");
   });
 });

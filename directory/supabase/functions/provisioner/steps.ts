@@ -90,11 +90,18 @@ export async function runStep(client: Row, org: Row & { step: Step }, release: R
 
     case "auth": {
       const env = (name: string) => Deno.env.get(name) ?? "";
+      // Docket's mail login goes only to servers in Docket's own Supabase. A client running theirs owns the project
+      // and could read it there, so their server sends with the mail settings they give it in their Supabase.
+      const smtp = org.hosting === "docket"
+        ? {
+          smtp_host: env("SMTP_HOST"), smtp_port: env("SMTP_PORT"), smtp_user: env("SMTP_USER"), smtp_pass: env("SMTP_PASS"),
+          smtp_admin_email: env("SMTP_ADMIN_EMAIL"), smtp_sender_name: env("SMTP_SENDER_NAME") || "Docket",
+        }
+        : {};
       await api(token, "PATCH", `/v1/projects/${ref}/config/auth`, {
         ...release.auth,
         site_url: `https://${ref}.supabase.co/functions/v1`,
-        smtp_host: env("SMTP_HOST"), smtp_port: env("SMTP_PORT"), smtp_user: env("SMTP_USER"), smtp_pass: env("SMTP_PASS"),
-        smtp_admin_email: env("SMTP_ADMIN_EMAIL"), smtp_sender_name: env("SMTP_SENDER_NAME") || "Docket",
+        ...smtp,
       });
       return { outcome: "next" };
     }

@@ -3,7 +3,7 @@
 Which server each client organisation has. Every client gets a Supabase project of its own, either Docket's (hosted) or the client's own (connected); this project only says which one an email belongs to and builds new ones. It holds no client's documents or people: an address is kept only as its hash, once its organisation has invited it.
 
 - `directory` function: `lookup` (which server an email signs in to, or several to pick from), the setup steps a new organisation goes through in the app, and `addresses`, where each server says who it has invited and deleted (with its `DIRECTORY_SECRET`, which the provisioner sets).
-- `supabase_connect` function: where Supabase's consent screen comes back to when a Supabase organisation is connected.
+- `supabase_connect` function: where Supabase's consent screen comes back to when a Supabase organisation is connected. A client's grant waits there until the app that started the setup finishes it (`setup_finish`).
 - `provisioner` function: called every minute by the database while there is work. Builds a new organisation's project a step at a time and brings those with automatic upgrades to the latest server release.
 
 ## Setting it up once
@@ -17,7 +17,7 @@ Commands run from the repository's root with `SUPABASE_ACCESS_TOKEN` set.
    - `SEAL_KEY`: 32 random bytes in base64 (`node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`). Seals the Supabase tokens kept here; lose it and every connection must be made again.
    - `CRON_SECRET`: any long random value.
    - `LICENCE_KEY`: set by `directory-admin.mjs licence-key`, not by hand.
-   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_ADMIN_EMAIL`, `SMTP_SENDER_NAME`: the mail every new server sends with (the live project's Brevo settings).
+   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_ADMIN_EMAIL`, `SMTP_SENDER_NAME`: the mail every server in Docket's own Supabase sends with. A client running their own Supabase is never given it: they set their own mail in their project.
 4. In the SQL editor, the two values the scheduler needs:
    `select vault.create_secret('https://<directory-ref>.supabase.co', 'project_url'); select vault.create_secret('<the CRON_SECRET>', 'cron_secret');`
 5. The directory's own Auth (it only proves the email of someone setting up): sign-ups on, email OTP with `{{ .Token }}` in the magic link template, and the same SMTP.

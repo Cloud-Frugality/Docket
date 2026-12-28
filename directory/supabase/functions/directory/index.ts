@@ -9,13 +9,14 @@
 //   setup_resend  {setupId}
 //   setup_confirm {setupId, code}    gives the token for the rest
 //   setup_hosting {token, hosting: "docket" | "own", region}         "own" gives Supabase's consent address
+//   setup_finish  {token, finish}    the value Supabase's consent came back to the app with: makes the organisation
 //   setup_status  {token}            how the new server is coming on, and its address once ready
 // An organisation's own server, with its DIRECTORY_SECRET in x-docket-server:
 //   addresses {organisation, add?, remove?}   who it has invited, and who it has removed
-import { db, failed, json, overLimit, ownPublishableKey, ownUrl, randomToken, sha256, signLicence, tooMany } from "../_shared/base.ts";
+import { atLimit, db, failed, json, overLimit, ownPublishableKey, ownUrl, randomToken, sha256, signLicence, tooMany } from "../_shared/base.ts";
 import { addressHash, consentAddress, rememberAdmin } from "../_shared/setup.ts";
 import {
-  cleanAddresses, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, normaliseCode, REGIONS, SUSPENDED,
+  callerAddress, cleanAddresses, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, normaliseCode, REGIONS, SUSPENDED,
 } from "../_shared/rules.ts";
 
 const NOT_SET_UP = "Docket isn't set up for this address. Ask your administrator for an invitation.";
@@ -38,6 +39,7 @@ Deno.serve(async (request) => {
       case "setup_resend": return await setupResend(client, request, body);
       case "setup_confirm": return await setupConfirm(client, request, body);
       case "setup_hosting": return await withSetup(client, body, (setup) => setupHosting(client, setup, body));
+      case "setup_finish": return await withSetup(client, body, (setup) => setupFinish(client, setup, body));
       case "setup_status": return await withSetup(client, body, (setup) => setupStatus(client, setup));
       case "addresses": return await addresses(client, request, body);
       default: return json({ error: "Unknown action." }, 400);
@@ -53,14 +55,25 @@ const serverOf = (org: Row) => ({
   serverVersion: org.server_version,
 });
 
+// Addresses nobody invited, from one place in an hour, before its lookups stop for the rest of the hour. A person
+// mistypes now and then; a list of guessed addresses misses again and again, and would learn who works where.
+const MISSES_AN_HOUR = 20;
+
 async function lookup(client: Row, request: Request, body: Row) {
   if (await tooMany(client, request, "lookup", 30)) return json({ error: "Too many tries. Wait a minute and try again." }, 429);
+  const missKey = `lookup_miss:${callerAddress(request.headers)}`;
+  if (await atLimit(client, missKey, MISSES_AN_HOUR, 3600)) {
+    return json({ error: "Too many addresses that aren't set up. Wait an hour and try again." }, 429);
+  }
   const email = cleanEmail(body.email);
   if (!email) return json({ error: "Enter your work email." }, 400);
   const { data } = await client.from("addresses").select("organisations!inner(*)").eq("address_hash", await addressHash(email))
     .eq("organisations.state", "ready");
   const found: Row[] = (data ?? []).map((r: Row) => r.organisations);
-  if (!found.length) return json({ error: NOT_SET_UP }, 404);
+  if (!found.length) {
+    await overLimit(client, missKey, MISSES_AN_HOUR, 3600);
+    return json({ error: NOT_SET_UP }, 404);
+  }
   const on = found.filter((o) => !isOff(o, new Date())).sort((a, b) => a.name.localeCompare(b.name));
   if (!on.length) return json(SUSPENDED, 403);
   // Someone in two organisations' Dockets picks which one they mean.
@@ -138,13 +151,29 @@ async function setupStart(client: Row, request: Request, body: Row) {
   if (!found || found.used_at || found.revoked_at || new Date(found.expires_at) < new Date()) {
     return json({ error: "That setup code isn't right, or has already been used. Contact Docket for a new one." }, 403);
   }
-  const { data: setup, error } = await client.from("setups").insert({
-    code_hash: codeHash, email, first_name: firstName, last_name: lastName, organisation_name: organisation,
+  // A code starts a handful of setups a day at most, so it can't open setup after setup to guess one address's code.
+  if (await overLimit(client, `setup_start_code:${codeHash}`, 5, 24 * 3600)) {
+    return json({ error: "That setup code has been tried too often today. Try again tomorrow, or contact Docket." }, 429);
+  }
+  const fields = {
+    first_name: firstName, last_name: lastName, organisation_name: organisation,
     expires_at: new Date(Date.now() + 24 * 3600_000).toISOString(),
-  }).select("id").single();
-  if (error) throw error;
+  };
+  // Starting again with the same code and address carries on the same setup, with the tries it has left.
+  const { data: open } = await client.from("setups").select("id").eq("code_hash", codeHash).eq("email", email)
+    .is("email_confirmed_at", null).gt("expires_at", new Date().toISOString()).limit(1).maybeSingle();
+  let setupId: string;
+  if (open) {
+    const { error } = await client.from("setups").update(fields).eq("id", open.id);
+    if (error) throw error;
+    setupId = open.id;
+  } else {
+    const { data: setup, error } = await client.from("setups").insert({ code_hash: codeHash, email, ...fields }).select("id").single();
+    if (error) throw error;
+    setupId = setup.id;
+  }
   if (!(await sendEmailCode(email))) return json({ error: "Docket couldn't send the code to that address. Check it and try again." }, 502);
-  return json({ setupId: setup.id });
+  return json({ setupId });
 }
 
 async function setupResend(client: Row, request: Request, body: Row) {
@@ -159,12 +188,16 @@ async function setupConfirm(client: Row, request: Request, body: Row) {
   if (await tooMany(client, request, "setup_confirm", 10)) return json({ error: "Too many tries. Wait a minute and try again." }, 429);
   if (typeof body.setupId !== "string" || !UUID.test(body.setupId)) return json({ error: "Start again." }, 400);
   if (typeof body.code !== "string" || !/^\d{6}$/.test(body.code.trim())) return json({ error: "Enter the 6-digit code from the email." }, 400);
-  // However many addresses the guesses come from, one setup gets ten tries at its code in the day it lasts.
-  if (await overLimit(client, `setup_confirm:${body.setupId.toLowerCase()}`, 10, 24 * 3600)) {
-    return json({ error: "Too many wrong codes. Start again." }, 429);
-  }
   const { data: setup } = await client.from("setups").select("*").eq("id", body.setupId).is("email_confirmed_at", null).maybeSingle();
   if (!setup || new Date(setup.expires_at) < new Date()) return json({ error: "That setup has run out. Start again." }, 404);
+  // However many addresses the guesses come from, and however many setups they open, an address gets ten tries a
+  // day at its code, and so does each setup code.
+  const day = 24 * 3600;
+  if (await overLimit(client, `setup_confirm:${setup.id}`, 10, day)
+    || await overLimit(client, `setup_confirm_addr:${await addressHash(setup.email)}`, 10, day)
+    || await overLimit(client, `setup_confirm_code:${setup.code_hash}`, 10, day)) {
+    return json({ error: "Too many wrong codes. Try again tomorrow." }, 429);
+  }
 
   const res = await fetch(`${ownUrl()}/auth/v1/verify`, {
     method: "POST",
@@ -197,20 +230,15 @@ async function withSetup(client: Row, body: Row, then: (setup: Row) => Promise<R
 
 async function setupHosting(client: Row, setup: Row, body: Row) {
   if (setup.organisation_id) return setupStatus(client, setup);
+  if (await overLimit(client, `setup_hosting:${setup.id}`, 10, 60)) return json({ error: "Too many tries. Wait a minute and try again." }, 429);
   const region = typeof body.region === "string" && body.region in REGIONS ? body.region : null;
   if (!region) return json({ error: "Choose where your organisation's data is kept." }, 400);
 
   if (body.hosting === "docket") {
     const { data: hosting } = await client.from("connections").select("id").eq("purpose", "hosting").maybeSingle();
     if (!hosting) return json({ error: "Docket can't host new organisations just yet. Contact Docket, or use your own Supabase." }, 503);
-    const { data: org, error } = await client.from("organisations").insert({
-      name: setup.organisation_name, hosting: "docket", connection_id: hosting.id, region,
-      admin_email: setup.email, admin_first_name: setup.first_name, admin_last_name: setup.last_name,
-    }).select("*").single();
-    if (error) throw error;
-    await client.from("setups").update({ organisation_id: org.id }).eq("id", setup.id);
-    await rememberAdmin(client, org.id, setup.email);
-    return setupStatus(client, { ...setup, organisation_id: org.id });
+    const org = await makeOrganisation(client, setup, { hosting: "docket", connection_id: hosting.id, region });
+    return setupStatus(client, { ...setup, organisation_id: org?.id ?? null });
   }
 
   if (body.hosting === "own") {
@@ -225,9 +253,52 @@ async function setupHosting(client: Row, setup: Row, body: Row) {
   return json({ error: "Choose Docket or your own Supabase." }, 400);
 }
 
+/**
+ * The setup's organisation, made once: a second call at the same moment finds the database's one-per-setup rule in
+ * its way and makes nothing. Null when another call made it first.
+ */
+async function makeOrganisation(client: Row, setup: Row, fields: Row): Promise<Row | null> {
+  const { data: org, error } = await client.from("organisations").insert({
+    ...fields, setup_id: setup.id, name: setup.organisation_name,
+    admin_email: setup.email, admin_first_name: setup.first_name, admin_last_name: setup.last_name,
+  }).select("*").single();
+  if (error?.code === "23505") return null;
+  if (error) throw error;
+  await client.from("setups").update({ organisation_id: org.id }).eq("id", setup.id);
+  await rememberAdmin(client, org.id, setup.email);
+  return org;
+}
+
+/**
+ * Supabase's consent, brought back by the app that started this setup. The consent page sent its browser to
+ * docket://setup with a one-time value, so a consent link passed to someone else comes back on their PC, not here.
+ */
+async function setupFinish(client: Row, setup: Row, body: Row) {
+  if (setup.organisation_id) return setupStatus(client, setup);
+  if (typeof body.finish !== "string" || body.finish.length < 20) return json({ error: "Connect your Supabase again." }, 400);
+  // Taken once: a second call with the same value finds nothing.
+  const { data: taken, error: takeError } = await client.from("pending_connections").delete()
+    .eq("setup_id", setup.id).eq("finish_hash", await sha256(body.finish)).not("access_token", "is", null).select("*");
+  if (takeError) throw takeError;
+  const pending: Row | undefined = taken?.[0];
+  if (!pending) return setupStatus(client, setup);
+  if (Date.now() - new Date(pending.approved_at).getTime() > 30 * 60_000) {
+    return json({ error: "Allowing Docket in Supabase has run out. Connect your Supabase again." }, 400);
+  }
+  const { data: connection, error } = await client.from("connections").insert({
+    purpose: "client", supabase_org: pending.supabase_org,
+    access_token: pending.access_token, refresh_token: pending.refresh_token, expires_at: pending.expires_at,
+  }).select("id").single();
+  if (error) throw error;
+  const org = await makeOrganisation(client, setup, { hosting: "own", connection_id: connection.id, region: setup.region });
+  if (!org) await client.from("connections").delete().eq("id", connection.id);
+  return setupStatus(client, { ...setup, organisation_id: org?.id ?? null });
+}
+
 async function setupStatus(client: Row, setup: Row) {
-  if (!setup.organisation_id) return json({ organisation: null });
-  const { data: org } = await client.from("organisations").select("*").eq("id", setup.organisation_id).single();
+  // Found by the setup, so a call that lost the race to make it still finds the one that was made.
+  const { data: org } = await client.from("organisations").select("*").eq("setup_id", setup.id).maybeSingle();
+  if (!org) return json({ organisation: null });
   return json({
     organisation: {
       id: org.id, name: org.name, hosting: org.hosting, state: org.state, step: org.step, error: org.state === "failed" ? org.error : null,
