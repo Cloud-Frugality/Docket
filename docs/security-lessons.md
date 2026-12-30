@@ -100,6 +100,10 @@ Where: `directory/supabase/functions/_shared/rules.ts` `widerBlock`, `missCounts
 Mistake: once a domain had 200 uninvited addresses in an hour, the lookup refused every address at it, staff included, so anyone spreading 200 made-up addresses over ten machines kept a whole company from signing in, resetting a password or accepting an invitation, hour after hour. A count that strangers can fill is a lever for them: past it, refuse only callers who have missed themselves, so guessing on still costs a fresh address a guess while a person who hasn't mistyped is answered.
 Where: `directory/supabase/functions/_shared/rules.ts` `missCounts`, `lookupRefused`; `directory/index.ts` `lookup` (2026-12-29 change scan F1).
 
+**When strangers can fill a limit, past it ask for proof only the real person has, not for luck with their address.**
+Mistake: the fix above answered past the domain limit anyone who hadn't missed, so a pool of fresh proxy addresses got a guess each, without end, and learned who works at a company again. Two attempts at telling staff from guessers by their IP (answered from here before, missed here before) were rejected: each either locked staff out again or gave a guesser on their network a free answer. Past the limit, every caller now gets the same "a code was emailed" and only an invited address gets the email; the server comes with that code (`lookup_confirm`), so guesses learn nothing and staff still get in. Count the domain's place before the answer is known (`take_attempt`), giving it back on a hit, or a burst of lookups at once all find room under the count.
+Where: `directory/supabase/functions/_shared/rules.ts` `lookupStep`, `EMAIL_CODES`; `directory/index.ts` `lookup`, `askForCode`, `lookupConfirm`; migration `20270105000003_give_back_attempt.sql` (2026-12-30 change scan F1).
+
 ## Files from outside
 
 **One read budget per upload, shared through every nesting level, and charged even when a read is cut short.**

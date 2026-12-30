@@ -231,11 +231,17 @@ export function missCounts(counted: string, email: string): { key: string; limit
 }
 
 /**
- * Whether a lookup is refused for misses. Where it comes from over its limit: always. A domain over its limit
- * refuses only callers that have themselves missed this hour: it once refused everyone, so 200 made-up addresses at
- * a company, from a few machines, kept all its staff from signing in. Guessing past it now takes a fresh address
- * (or /48) for every guess, while a person who hasn't mistyped is still answered.
+ * What a lookup gets. From an address (or /48) over its limit: refused. At a domain over its limit: a code emailed
+ * to the address first, and the same answer whether it is invited or not. Refusing there let 200 made-up addresses
+ * lock a company's staff out; answering callers who hadn't missed let a pool of fresh addresses keep guessing who
+ * works there. A code only the address's owner can read does neither.
  */
-export function lookupRefused(sourceOver: boolean, domainOver: boolean, missedHere: boolean): boolean {
-  return sourceOver || (domainOver && missedHere);
+export function lookupStep(sourceOver: boolean, domainOver: boolean): "refuse" | "code" | "answer" {
+  return sourceOver ? "refuse" : domainOver ? "code" : "answer";
 }
+
+/**
+ * Emailed codes: so many asked for an hour from one address (or /64), so many sent an hour to one address, and so
+ * many tries a day at one address's code, wherever they come from.
+ */
+export const EMAIL_CODES = { askedAnHour: 20, sentAnHour: 3, triesADay: 10 } as const;

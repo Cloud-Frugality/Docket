@@ -71,6 +71,14 @@ export async function atLimit(client: any, key: string, limit: number, seconds: 
   return data === true;
 }
 
+/** Takes back the newest count under a key: a place taken before the answer was known, that turned out not to count. */
+// deno-lint-ignore no-explicit-any
+export async function giveBack(client: any, key: string): Promise<void> {
+  const { error } = await client.rpc("give_back_attempt", { p_key: key });
+  // Left counted: errs towards asking for a code, never towards answering.
+  if (error) console.error("give_back_attempt failed:", error.message ?? error);
+}
+
 /**
  * Signs a licence with Docket's licence key (LICENCE_KEY: an ECDSA P-256 private key, PKCS8 in base64, which
  * scripts/directory-admin.mjs licence-key makes and sets). The signature is r and s side by side, in base64.

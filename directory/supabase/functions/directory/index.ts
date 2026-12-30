@@ -1,8 +1,10 @@
 // The directory, as the Windows app asks it. Every call is a POST naming an action.
 //
 // Before anyone signs in:
-//   lookup   {email}                 the server for an address an organisation has invited, or several to pick from
-//   join     {organisation}          the server for an invitation's organisation
+//   lookup   {email}                 the server for an address an organisation has invited, or several to pick from;
+//                                    while its company is being guessed at, {emailCode: true} and a code emailed to it
+//   lookup_confirm {email, code}     that code: the server, as lookup gives it
+//   join    {organisation}          the server for an invitation's organisation
 //   licence  {organisation}          whether it is switched on, signed, so the app can't be told otherwise
 // Setting up a new organisation, with a setup code Docket gave them:
 //   setup_start   {code, email, firstName, lastName, organisation}   emails a 6-digit code
@@ -13,10 +15,11 @@
 //   setup_status  {token}            how the new server is coming on, and its address once ready
 // An organisation's own server, with its DIRECTORY_SECRET in x-docket-server:
 //   addresses {organisation, add?, remove?}   who it has invited, and who it has removed
-import { atLimit, db, failed, json, overLimit, ownPublishableKey, ownUrl, randomToken, sha256, signLicence, tooMany } from "../_shared/base.ts";
+import { atLimit, db, failed, giveBack, json, overLimit, ownPublishableKey, ownUrl, randomToken, sha256, signLicence, tooMany } from "../_shared/base.ts";
 import { addressHash, consentAddress, rememberAdmin } from "../_shared/setup.ts";
 import {
-  callerAddress, cleanAddresses, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, missCounts, lookupRefused, normaliseCode, personName, REGIONS, SUSPENDED,
+  callerAddress, cleanAddresses, cleanEmail, cleanName, domainOf, EMAIL_CODES, isOff, isPublicDomain, licencePayload, lookupStep, missCounts, normaliseCode, personName, REGIONS,
+  SUSPENDED,
 } from "../_shared/rules.ts";
 
 const NOT_SET_UP = "Docket isn't set up for this address. Ask your administrator for an invitation.";
@@ -33,6 +36,7 @@ Deno.serve(async (request) => {
   try {
     switch (body.action) {
       case "lookup": return await lookup(client, request, body);
+      case "lookup_confirm": return await lookupConfirm(client, request, body);
       case "join": return await join(client, request, body);
       case "licence": return await licence(client, request, body);
       case "setup_start": return await setupStart(client, request, body);
@@ -64,26 +68,76 @@ async function lookup(client: Row, request: Request, body: Row) {
   const counts = missCounts(callerAddress(request.headers), email);
   const sources = counts.filter((c) => !c.domain);
   const company = counts.find((c) => c.domain);
-  let sourceOver = false, domainOver = false, missedHere = false;
+  let sourceOver = false;
   for (const { key, limit } of sources) sourceOver ||= await atLimit(client, key, limit, 3600, true);
-  if (!sourceOver && company) domainOver = await atLimit(client, company.key, company.limit, 3600, true);
-  // Only asked while the company is being guessed at: has this caller missed this hour?
-  if (domainOver) for (const { key } of sources) missedHere ||= await atLimit(client, key, 1, 3600, true);
-  if (lookupRefused(sourceOver, domainOver, missedHere)) {
-    return json({ error: "Too many addresses that aren't set up. Wait an hour and try again." }, 429);
+  // The company's place is taken now, in one step with its count, so a burst of lookups at once can't all find room
+  // under it. An address that turns out to be invited gives it back: only misses count.
+  const domainOver = !sourceOver && !!company && await overLimit(client, company.key, company.limit, 3600, true);
+  const step = lookupStep(sourceOver, domainOver);
+  if (step === "refuse") return json({ error: "Too many addresses that aren't set up. Wait an hour and try again." }, 429);
+  if (step === "code") return await askForCode(client, request, email);
+
+  const found = await organisationsFor(client, email);
+  if (!found) {
+    if (company) await giveBack(client, company.key);
+    return json({ error: "Docket couldn't look that up. Try again." }, 500);
   }
-  const { data, error } = await client.from("addresses").select("organisations!inner(*)").eq("address_hash", await addressHash(email))
-    .eq("organisations.state", "ready");
-  if (error) return json({ error: "Docket couldn't look that up. Try again." }, 500);
-  const found: Row[] = (data ?? []).map((r: Row) => r.organisations);
   if (!found.length) {
-    for (const { key, limit } of counts) await overLimit(client, key, limit, 3600, true);
+    // The company's miss was counted when its place was taken.
+    for (const { key, limit } of sources) await overLimit(client, key, limit, 3600, true);
     return json({ error: NOT_SET_UP }, 404);
   }
+  if (company) await giveBack(client, company.key);
+  return answerWith(found);
+}
+
+/** The ready organisations that have invited an address, or null when they couldn't be read. */
+async function organisationsFor(client: Row, email: string): Promise<Row[] | null> {
+  const { data, error } = await client.from("addresses").select("organisations!inner(*)").eq("address_hash", await addressHash(email))
+    .eq("organisations.state", "ready");
+  return error ? null : (data ?? []).map((r: Row) => r.organisations);
+}
+
+function answerWith(found: Row[]) {
   const on = found.filter((o) => !isOff(o, new Date())).sort((a, b) => a.name.localeCompare(b.name));
   if (!on.length) return json(SUSPENDED, 403);
   // Someone in two organisations' Dockets picks which one they mean.
   return json(on.length === 1 ? serverOf(on[0]) : { choices: on.map(serverOf) });
+}
+
+declare const EdgeRuntime: { waitUntil(work: Promise<unknown>): void };
+
+/**
+ * A lookup while its company is being guessed at: a code is emailed to the address, and the server comes with the
+ * code (lookup_confirm). Every caller gets the same answer at once, invited or not, and only an invited address is
+ * emailed, a few times an hour at most, so a list of guesses learns nothing and floods nobody.
+ */
+async function askForCode(client: Row, request: Request, email: string) {
+  if (await overLimit(client, `lookup_code:${callerAddress(request.headers)}`, EMAIL_CODES.askedAnHour, 3600, true)) {
+    return json({ error: "Too many tries. Wait an hour and try again." }, 429);
+  }
+  const found = await organisationsFor(client, email);
+  // Counted whether or not the address is invited, so both take the same time.
+  const sendable = !(await overLimit(client, `lookup_code_sent:${await addressHash(email)}`, EMAIL_CODES.sentAnHour, 3600, true));
+  // Sent after the answer, so how long the email takes doesn't say whether one went.
+  if (found?.length && sendable) EdgeRuntime.waitUntil(sendEmailCode(email));
+  return json({ emailCode: true, message: "Docket emailed a code to this address. Enter it to carry on." }, 202);
+}
+
+/** The code a lookup emailed, with its address: the server for it, as lookup gives it. */
+async function lookupConfirm(client: Row, request: Request, body: Row) {
+  if (await tooMany(client, request, "lookup_confirm", 10, true)) return json({ error: "Too many tries. Wait a minute and try again." }, 429);
+  const email = cleanEmail(body.email);
+  if (!email) return json({ error: "Enter your work email." }, 400);
+  if (typeof body.code !== "string" || !/^\d{6}$/.test(body.code.trim())) return json({ error: "Enter the 6-digit code from the email." }, 400);
+  // However many addresses the guesses come from, an address gets ten tries a day at its code.
+  if (await overLimit(client, `lookup_confirm_addr:${await addressHash(email)}`, EMAIL_CODES.triesADay, 24 * 3600, true)) {
+    return json({ error: "Too many wrong codes. Try again tomorrow." }, 429);
+  }
+  if (!(await emailCodeRight(email, body.code.trim()))) return json({ error: "That code isn't right, or has run out. Ask for a new one." }, 400);
+  const found = await organisationsFor(client, email);
+  if (!found) return json({ error: "Docket couldn't look that up. Try again." }, 500);
+  return found.length ? answerWith(found) : json({ error: NOT_SET_UP }, 404);
 }
 
 /** A server saying who it has invited and who it has removed, so the app finds it from their address. */
@@ -137,6 +191,17 @@ async function sendEmailCode(email: string): Promise<boolean> {
     body: JSON.stringify({ email, create_user: true }),
   });
   if (!res.ok) console.error("otp", res.status, await res.text());
+  return res.ok;
+}
+
+/** Whether a code sendEmailCode sent to the address is right and hasn't run out. It is spent either way. */
+async function emailCodeRight(email: string, code: string): Promise<boolean> {
+  const res = await fetch(`${ownUrl()}/auth/v1/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: ownPublishableKey() },
+    body: JSON.stringify({ type: "email", email, token: code }),
+  });
+  await res.body?.cancel();
   return res.ok;
 }
 
@@ -205,12 +270,7 @@ async function setupConfirm(client: Row, request: Request, body: Row) {
     return json({ error: "Too many wrong codes. Try again tomorrow." }, 429);
   }
 
-  const res = await fetch(`${ownUrl()}/auth/v1/verify`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", apikey: ownPublishableKey() },
-    body: JSON.stringify({ type: "email", email: setup.email, token: body.code.trim() }),
-  });
-  if (!res.ok) return json({ error: "That code isn't right, or has run out. Ask for a new one." }, 400);
+  if (!(await emailCodeRight(setup.email, body.code.trim()))) return json({ error: "That code isn't right, or has run out. Ask for a new one." }, 400);
 
   // The code is spent now, by whoever proves their email first.
   const { data: spent } = await client.from("setup_codes").update({ used_at: new Date().toISOString() })

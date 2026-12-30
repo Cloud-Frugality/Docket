@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  aalOf, callerAddress, changedFunctions, countedAs, cleanAddresses, cleanDomain, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, missCounts, lookupRefused, MISSES_AN_HOUR, normaliseCode, personName, widerBlock,
+  aalOf, callerAddress, changedFunctions, countedAs, cleanAddresses, cleanDomain, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, missCounts, lookupStep, EMAIL_CODES, MISSES_AN_HOUR, normaliseCode, personName, widerBlock,
   paidUntil, pendingMigrations, releaseVersion, setupCode, sqlText, stepAfter,
 } from "../../directory/supabase/functions/_shared/rules.ts";
 
@@ -240,20 +240,24 @@ describe("missCounts", () => {
     expect(missCounts("203.0.113.7", "ann@example.com").map((c) => c.key)).toEqual(["lookup_miss:203.0.113.7", "lookup_miss_domain:example.com"]);
   });});
 
-describe("lookupRefused", () => {
+describe("lookupStep", () => {
   it("refuses a caller over its own limit, whatever the domain", () => {
-    expect(lookupRefused(true, false, true)).toBe(true);
+    expect(lookupStep(true, false)).toBe("refuse");
+    expect(lookupStep(true, true)).toBe("refuse");
   });
 
-  it("still answers a caller who hasn't missed while its company is being guessed at", () => {
-    expect(lookupRefused(false, true, false)).toBe(false);
-  });
-
-  it("refuses a caller who has missed while its company is being guessed at", () => {
-    expect(lookupRefused(false, true, true)).toBe(true);
+  it("emails a code, never refusing or answering, while its company is being guessed at", () => {
+    expect(lookupStep(false, true)).toBe("code");
   });
 
   it("answers anyone under every limit", () => {
-    expect(lookupRefused(false, false, true)).toBe(false);
+    expect(lookupStep(false, false)).toBe("answer");
+  });
+});
+
+describe("EMAIL_CODES", () => {
+  it("emails an address a few times an hour and gives its code ten tries a day", () => {
+    expect(EMAIL_CODES.sentAnHour).toBeLessThanOrEqual(5);
+    expect(EMAIL_CODES.triesADay).toBe(10);
   });
 });
