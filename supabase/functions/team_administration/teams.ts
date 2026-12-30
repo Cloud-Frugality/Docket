@@ -12,6 +12,7 @@ import { assistantSetting, storedAbilities } from "../_shared/assistants.ts";
 import { storedServices } from "../_shared/assistant-services.ts";
 import { storedCompany } from "../_shared/company.ts";
 import { storedAccent } from "../_shared/accent.ts";
+import { storedSignIn } from "../_shared/sign-in-panel.ts";
 import { canManageMembers, cleanTeamDetails, joiningIds, newTeamChoices, normalizeTeamSettings, normalizeMembers, normalizeTeamIds, personTeamsError, selfLockoutError, type TeamRole } from "../_shared/team-rules.ts";
 import { recorded } from "./recorded.ts";
 import { GLOBAL_ONLY, roleInTeam, type TeamContext, teamExists, theOrganisation } from "./context.ts";
@@ -120,6 +121,9 @@ return jsonResponse({
     company: storedCompany(org.company),
     // The colour the app paints in, #RRGGBB; null for Docket's blue.
     accentColour: storedAccent(org.accent_colour),
+    // What the app's sign-in card shows beside its form: the monster, none or image, with the image's place, zoom
+    // and hash (its bytes are read with resource=sign_in_image).
+    signIn: storedSignIn(org.sign_in),
     // Whether assistants such as Claude may act for people (off or on), and what each service switched on may do.
     assistants: assistantSetting(org.assistants),
     assistantServices: storedServices(org.assistant_services),

@@ -71,6 +71,15 @@ export function cleanName(input: unknown, max = 120): string | null {
   return s && s.length <= max && ![...s].some((c) => c.charCodeAt(0) < 32) ? s : null;
 }
 
+/**
+ * A person's first or last name: letters in any language, with spaces, hyphens and apostrophes between them
+ * (Anne-Marie, O'Brien, Mary Jo), never digits or other marks; null otherwise.
+ */
+export function personName(input: unknown, max = 60): string | null {
+  const s = cleanName(input, max);
+  return s && /^\p{L}[\p{L}\p{M}]*(?:[ '’-]\p{L}[\p{L}\p{M}]*)*$/u.test(s) ? s : null;
+}
+
 // Where Docket offers to keep a new organisation, as Supabase names the regions.
 export const REGIONS: Record<string, string> = {
   "eu-west-1": "Ireland",
@@ -210,13 +219,23 @@ export const MISSES_AN_HOUR = { address: 20, block: 60, domain: 200 } as const;
 /**
  * The counts a lookup's misses go against, each with its limit. A list of guessed addresses is stopped by
  * where it comes from (the address, and for IPv6 its /48 too) and, wherever it comes from, by the company it
- * guesses at: a domain missed 200 times in an hour answers no lookups for the rest of it.
+ * guesses at (marked `domain`; see lookupRefused for what its limit stops).
  */
-export function missCounts(counted: string, email: string): { key: string; limit: number }[] {
-  const counts: { key: string; limit: number }[] = [{ key: `lookup_miss:${counted}`, limit: MISSES_AN_HOUR.address }];
+export function missCounts(counted: string, email: string): { key: string; limit: number; domain?: true }[] {
+  const counts: { key: string; limit: number; domain?: true }[] = [{ key: `lookup_miss:${counted}`, limit: MISSES_AN_HOUR.address }];
   const block = widerBlock(counted);
   if (block) counts.push({ key: `lookup_miss:${block}`, limit: MISSES_AN_HOUR.block });
   const domain = domainOf(email);
-  if (domain) counts.push({ key: `lookup_miss_domain:${domain}`, limit: MISSES_AN_HOUR.domain });
+  if (domain) counts.push({ key: `lookup_miss_domain:${domain}`, limit: MISSES_AN_HOUR.domain, domain: true });
   return counts;
+}
+
+/**
+ * Whether a lookup is refused for misses. Where it comes from over its limit: always. A domain over its limit
+ * refuses only callers that have themselves missed this hour: it once refused everyone, so 200 made-up addresses at
+ * a company, from a few machines, kept all its staff from signing in. Guessing past it now takes a fresh address
+ * (or /48) for every guess, while a person who hasn't mistyped is still answered.
+ */
+export function lookupRefused(sourceOver: boolean, domainOver: boolean, missedHere: boolean): boolean {
+  return sourceOver || (domainOver && missedHere);
 }

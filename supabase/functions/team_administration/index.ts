@@ -8,7 +8,7 @@ import { deleteDocumentCategory, readCategories, readDocumentTypes, saveDocument
 import { isGlobalAdmin, type TeamContext } from "./context.ts";
 import { readFormFields, saveFormFields } from "./form-fields.ts";
 import { createEngagementType, deleteEngagementType, readEngagementTypes, updateEngagementType } from "./lists.ts";
-import { readLocaleDrift, readModuleDrift, saveUploadChecks, updateOrganisation } from "./organisation.ts";
+import { readLocaleDrift, readModuleDrift, readSignInImage, saveUploadChecks, updateOrganisation } from "./organisation.ts";
 import { createTeam, deleteTeam, readMembers, readOrganisationAndTeams, readPersonTeams, saveListColumns, saveMembers, saveTeamSettings, updatePersonTeams, updateTeam } from "./teams.ts";
 import { applyTemplateEverywhere, deleteFolderTemplate, readFolderTemplates, saveFolderTemplate } from "./templates.ts";
 
@@ -30,6 +30,7 @@ const READS: Record<string, (ctx: TeamContext, url: URL) => Promise<Response>> =
   approval_rules: readApprovalRules,
   approval_rule_options: readApprovalRules,
   form_fields: readFormFields,
+  sign_in_image: readSignInImage,
 };
 
 // One table binds each mutation to its handler; each handler checks its own

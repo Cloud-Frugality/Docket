@@ -16,7 +16,7 @@
 import { atLimit, db, failed, json, overLimit, ownPublishableKey, ownUrl, randomToken, sha256, signLicence, tooMany } from "../_shared/base.ts";
 import { addressHash, consentAddress, rememberAdmin } from "../_shared/setup.ts";
 import {
-  callerAddress, cleanAddresses, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, missCounts, normaliseCode, REGIONS, SUSPENDED,
+  callerAddress, cleanAddresses, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, missCounts, lookupRefused, normaliseCode, personName, REGIONS, SUSPENDED,
 } from "../_shared/rules.ts";
 
 const NOT_SET_UP = "Docket isn't set up for this address. Ask your administrator for an invitation.";
@@ -62,10 +62,15 @@ async function lookup(client: Row, request: Request, body: Row) {
   // Addresses nobody invited, counted by where they come from and the company they guess at (missCounts). A
   // person mistypes now and then; a list of guessed addresses misses again and again, and would learn who works where.
   const counts = missCounts(callerAddress(request.headers), email);
-  for (const { key, limit } of counts) {
-    if (await atLimit(client, key, limit, 3600, true)) {
-      return json({ error: "Too many addresses that aren't set up. Wait an hour and try again." }, 429);
-    }
+  const sources = counts.filter((c) => !c.domain);
+  const company = counts.find((c) => c.domain);
+  let sourceOver = false, domainOver = false, missedHere = false;
+  for (const { key, limit } of sources) sourceOver ||= await atLimit(client, key, limit, 3600, true);
+  if (!sourceOver && company) domainOver = await atLimit(client, company.key, company.limit, 3600, true);
+  // Only asked while the company is being guessed at: has this caller missed this hour?
+  if (domainOver) for (const { key } of sources) missedHere ||= await atLimit(client, key, 1, 3600, true);
+  if (lookupRefused(sourceOver, domainOver, missedHere)) {
+    return json({ error: "Too many addresses that aren't set up. Wait an hour and try again." }, 429);
   }
   const { data, error } = await client.from("addresses").select("organisations!inner(*)").eq("address_hash", await addressHash(email))
     .eq("organisations.state", "ready");
@@ -139,12 +144,12 @@ async function setupStart(client: Row, request: Request, body: Row) {
   if (await tooMany(client, request, "setup_start", 5)) return json({ error: "Too many tries. Wait a minute and try again." }, 429);
   const code = normaliseCode(body.code);
   const email = cleanEmail(body.email);
-  const firstName = cleanName(body.firstName, 60), lastName = cleanName(body.lastName, 60);
+  const firstName = personName(body.firstName), lastName = personName(body.lastName);
   const organisation = cleanName(body.organisation, 120);
   if (!code) return json({ error: "Enter the setup code Docket gave you, as XXXX-XXXX-XXXX." }, 400);
   if (!email) return json({ error: "Enter your work email." }, 400);
   if (isPublicDomain(domainOf(email)!)) return json({ error: "Use your work email: an address at your organisation's own domain." }, 400);
-  if (!firstName || !lastName) return json({ error: "Enter your first and last name." }, 400);
+  if (!firstName || !lastName) return json({ error: "Enter your first and last name, in letters only (spaces, hyphens and apostrophes are fine)." }, 400);
   if (!organisation) return json({ error: "Enter your organisation's name." }, 400);
 
   const codeHash = await sha256(code);

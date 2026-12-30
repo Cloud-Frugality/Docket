@@ -273,6 +273,18 @@ describe('pdfRefusal', () => {
     expect(await pdfRefusal(new Uint8Array(many))).not.toBe(PDF_TOO_BIG)
     expect(Date.now() - started).toBeLessThan(10_000)
   }, slow)
+
+  it('takes no time over a last line of "stream" with no line break after it', async () => {
+    const started = Date.now()
+    const line = Buffer.from('%PDF-1.4\n' + ' stream'.repeat(150_000), 'latin1')
+    expect(await pdfRefusal(new Uint8Array(line))).toBeNull()
+    expect(Date.now() - started).toBeLessThan(2_000)
+  }, slow)
+
+  it('finds a stream after a line ended by \\r alone, in a file with no \\n', async () => {
+    const file = Buffer.concat([Buffer.from('1 0 obj << /Filter /FlateDecode >> stream\r', 'latin1'), bomb, Buffer.from('\rendstream', 'latin1')])
+    expect(await pdfRefusal(new Uint8Array(file))).toBe(PDF_TOO_BIG)
+  }, slow)
 })
 
 describe('withoutPictureFilters', () => {

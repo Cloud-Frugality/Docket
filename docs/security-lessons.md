@@ -48,6 +48,10 @@ Where: `team_administration/approvals.ts` `saveApproverGroup`, `_shared/document
 Mistake: the Own-level engagement check returned "no objection" when the engagement could not be read, so a whitespace-padded id let an update reach engagements outside the caller's teams. A missing row or a read error is a refusal.
 Where: `engagement_administration/actions.ts` `ownEngagementRefusal` (scan 1 F28; 41be9ca).
 
+**A person's name is checked as a name, not only for length.**
+Mistake: `setup_start` took any first and last name `cleanName` allowed (digits, `<`, `@` and the rest), and that name goes on into the new organisation's first administrator and their invitation email. Use `personName`: letters in any language, with single spaces, hyphens and apostrophes between. The app checks the same (`ServerRules.PersonName`).
+Where: `directory/.../_shared/rules.ts` `personName`, `directory/index.ts` `setupStart` (2026-12-29).
+
 ## Sessions, roles and approvals
 
 **Never decide who may grant rights from a cached copy of the caller's rights.**
@@ -92,6 +96,10 @@ Where: `directory/.../provisioner/index.ts` `pushSuspensions` (directory F4; e12
 Mistake: the directory's lookup counted misses per IPv6 /64, and a tunnel broker gives anyone a /48 for nothing, so one person had 65,536 budgets of 20 misses an hour to learn which addresses work at which companies. The counts also failed open, so a database hiccup made the lookup unlimited. Misses now count against the /64, its /48 and the domain guessed at (`missCounts`), and the lookup refuses while it can't count.
 Where: `directory/supabase/functions/_shared/rules.ts` `widerBlock`, `missCounts`; `_shared/base.ts` `overLimit`, `atLimit` (`failClosed`); `directory/index.ts` `lookup` (scan 4 F18).
 
+**A limit counted by what is being guessed at must not shut out the people it protects.**
+Mistake: once a domain had 200 uninvited addresses in an hour, the lookup refused every address at it, staff included, so anyone spreading 200 made-up addresses over ten machines kept a whole company from signing in, resetting a password or accepting an invitation, hour after hour. A count that strangers can fill is a lever for them: past it, refuse only callers who have missed themselves, so guessing on still costs a fresh address a guess while a person who hasn't mistyped is answered.
+Where: `directory/supabase/functions/_shared/rules.ts` `missCounts`, `lookupRefused`; `directory/index.ts` `lookup` (2026-12-29 change scan F1).
+
 ## Files from outside
 
 **One read budget per upload, shared through every nesting level, and charged even when a read is cut short.**
@@ -105,6 +113,10 @@ Where: `_shared/file-inspection.ts` `compound` (scan 1 F3; 41be9ca).
 **Bound every search to its range.**
 Mistake: `indexOf` from an offset scanned to the end of the file, so a PDF of many tiny strings made inspection quadratic.
 Where: `_shared/file-inspection.ts` `find` (scan 1 F8; 41be9ca).
+
+**No regex with an open-ended run before something it requires, over a file's bytes.**
+Mistake: `pdfRefusal` matched `stream[^\r\n]*` then a line break across the whole PDF. On a last line of "stream" repeated with no break after it, each try ran to the end of the file and backed off a character at a time: a 1 MB line held the assistants' function for minutes (215 s in a test) before any deadline was set. Find the word and the next line break with `indexOf`, keeping the breaks already found so the search never goes over the same bytes twice.
+Where: `_shared/file-text.ts` `pdfRefusal` (2026-12-29 change scan F2).
 
 **Read a format the way the program that opens it reads it.**
 Mistake: checks matched raw bytes or paths where Office and PDF readers do not: `.rels` matched case-sensitively, embedded objects found only under `embeddings/`, a hyperlink exemption matched anywhere in the tag, a PDF stream ended at the first `endstream` not its `/Length`, filter chains only inflated, RTF escapes and split groups not decoded, altChunk and Flat OPC `.xml` not opened, OpenDocument links not read, OLE inside OOXML not inspected, `EncryptedPackage` anywhere taken as "locked", uuencoded and TNEF email attachments not read. Before adding a check, find how the real reader locates the thing.
@@ -135,6 +147,14 @@ Where: migration `20270105000033_unusual_counts_reads.sql` (scan 4 F26).
 **A search must not match text the reader would not be shown.**
 Mistake: after place names in history went in by id, the audit page hid a place the reader can't see, but the search still matched older lines' stored detail, so a project owner searching for a client's name learned that some line in their scope once named it. Only an auditor's search now looks in a detail written before `DETAIL_NAMES_BY_ID_FROM`.
 Where: migration `20270105000036_audit_search_older_detail.sql` `audit_entries` (`p_detail_from`), `audit_administration/context.ts` `readRows` (scan 3 F2/F34 follow-on).
+
+**A read names only columns the table has: `files` has no `family_id`, its own id is the family.**
+Mistake: the log's "where is it now" read asked `files` for `family_id` (a register view's column), so any page holding a file line failed with a 500 and the audit log showed nothing. It now reads `id`, which the log's file lines carry.
+Where: `audit_administration/context.ts` `withItems`, `_shared/dashboard-rules.ts` `itemNow` (2026-12-29).
+
+**Turning triggers back on puts each back as it was, never with `enable trigger user`, which makes an "always" guard ordinary.**
+Mistake: a data wipe switched off every user trigger on the public tables and turned them back on with `enable trigger user`, which left both audit log guards firing only in an ordinary session, not under `session_replication_role = replica`. Both are `enable always` again; afterwards, check `pg_trigger.tgenabled` is `A` for them.
+Where: live project, hand-run SQL (2026-12-29).
 
 ## Other people's projects
 

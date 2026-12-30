@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  aalOf, callerAddress, changedFunctions, countedAs, cleanAddresses, cleanDomain, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, missCounts, MISSES_AN_HOUR, normaliseCode, widerBlock,
+  aalOf, callerAddress, changedFunctions, countedAs, cleanAddresses, cleanDomain, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, missCounts, lookupRefused, MISSES_AN_HOUR, normaliseCode, personName, widerBlock,
   paidUntil, pendingMigrations, releaseVersion, setupCode, sqlText, stepAfter,
 } from "../../directory/supabase/functions/_shared/rules.ts";
 
@@ -77,6 +77,20 @@ describe("cleanName", () => {
     expect(cleanName("   ")).toBeNull();
     expect(cleanName("x".repeat(121))).toBeNull();
     expect(cleanName("a\u0007b")).toBeNull();
+  });
+});
+
+describe("personName", () => {
+  it("takes letters in any language, with spaces, hyphens and apostrophes between them", () => {
+    for (const name of ["Anne-Marie", "O'Brien", "D’Arcy", "Mary  Jo", "José", "Zoë", "Łukasz", "Nguyễn", "李"]) {
+      expect(personName(name)).toBe(cleanName(name, 60));
+    }
+  });
+
+  it("refuses digits, other marks, a lone or doubled separator, and long names", () => {
+    for (const name of ["J0hn", "Ann3", "John!", "Smith@", "<b>", "-", "Anne--Marie", "'Brien", "Smith-", "x".repeat(61), ""]) {
+      expect(personName(name)).toBeNull();
+    }
   });
 });
 
@@ -218,11 +232,28 @@ describe("missCounts", () => {
     expect(missCounts("2001:db8:1:2::/64", "ann@example.com")).toEqual([
       { key: "lookup_miss:2001:db8:1:2::/64", limit: MISSES_AN_HOUR.address },
       { key: "lookup_miss:2001:db8:1::/48", limit: MISSES_AN_HOUR.block },
-      { key: "lookup_miss_domain:example.com", limit: MISSES_AN_HOUR.domain },
+      { key: "lookup_miss_domain:example.com", limit: MISSES_AN_HOUR.domain, domain: true },
     ]);
   });
 
   it("counts an IPv4 miss by its address and the domain", () => {
     expect(missCounts("203.0.113.7", "ann@example.com").map((c) => c.key)).toEqual(["lookup_miss:203.0.113.7", "lookup_miss_domain:example.com"]);
+  });});
+
+describe("lookupRefused", () => {
+  it("refuses a caller over its own limit, whatever the domain", () => {
+    expect(lookupRefused(true, false, true)).toBe(true);
+  });
+
+  it("still answers a caller who hasn't missed while its company is being guessed at", () => {
+    expect(lookupRefused(false, true, false)).toBe(false);
+  });
+
+  it("refuses a caller who has missed while its company is being guessed at", () => {
+    expect(lookupRefused(false, true, true)).toBe(true);
+  });
+
+  it("answers anyone under every limit", () => {
+    expect(lookupRefused(false, false, true)).toBe(false);
   });
 });
