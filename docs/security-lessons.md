@@ -344,6 +344,14 @@ Where: `team_administration/storage.ts`, `supabase/migrations/20270106000001_sto
 Mistake: the directory's daily usage read was added to `provisioner`, but the cron calls it only when `provisioning_due()` says so, which knew nothing of usage, so no server would ever have been read or billed. `provisioning_due` now counts a hosted server not read today, after 03:00 UTC.
 Where: `directory/supabase/migrations/20270106000002_usage_due.sql` (2026-12-31).
 
+**A grace period ends only when the count says there is room, never on a switch.**
+Mistake: turning extra storage on cleared the date the organisation went over, whatever maximum was set. Switching it on with a small maximum and off again every 14 days bought a fresh grace period each time, so uploads never stopped. Saving extra storage now leaves the date alone: the limit counts the extra at once, and only the night's count ends the grace period once under it.
+Where: `team_administration/storage.ts` (2026-12-31; found by the automatic review of fb57795).
+
+**Bill what was in force during the day, not what a nightly snapshot sees.**
+Mistake: each day's row took extra storage as it stood when the night's count ran, so an admin could switch it on, upload, and switch it off before 03:00 UTC and the day showed as off. Saving it now raises `storage_extra_peak_gb`, and the night's count marks the day with the peak and starts it again from what is on, under one row lock (`note_extra_peak`, `take_extra_peak`).
+Where: `_shared/storage-night.ts`, `supabase/migrations/20270106000004_extra_storage_peak.sql` (2026-12-31; found by the automatic review of fb57795).
+
 ## Known open
 
 - Scan 1 F40: the `apply_template_everywhere` dry run counts records the caller can't see. Judged by design when it was fixed.
