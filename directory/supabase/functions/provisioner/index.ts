@@ -6,7 +6,7 @@
 // organisation; anything that throws is tried again next minute, and a setup that fails MAX_ATTEMPTS
 // times in a row at one step is marked failed for someone to look at.
 import { cronAuthorized, db, json } from "../_shared/base.ts";
-import { isOff, MAX_ATTEMPTS, stepAfter, type Step } from "../_shared/rules.ts";
+import { adjustmentGb, HOSTED_GB_PER_PERSON, isOff, MAX_ATTEMPTS, stepAfter, usageDue, type Step } from "../_shared/rules.ts";
 import { accessToken, runSql } from "../_shared/supabase-api.ts";
 import { type Release, runStep } from "./steps.ts";
 
@@ -21,6 +21,7 @@ Deno.serve(async (request) => {
   const client = db();
   // Switching off or on comes first: it is quick, and it matters most. The work's own time starts after it.
   const told = await pushSuspensions(client);
+  const counted = await readUsage(client);
   const deadline = Date.now() + BUDGET_MS;
 
   const { data: latest } = await client.from("server_releases").select("*").order("version", { ascending: false }).limit(1).maybeSingle();
@@ -42,7 +43,7 @@ Deno.serve(async (request) => {
     seen.add(org.id);
     worked.push(`${org.name}: ${await advance(client, org, await load(), deadline)}`);
   }
-  return json({ told, worked });
+  return json({ told, counted, worked });
 });
 
 /**
@@ -73,6 +74,65 @@ async function pushSuspensions(client: Row): Promise<string[]> {
     }
   }));
   return told.filter((t): t is string => t !== null);
+}
+
+/**
+ * Once a day, after its nightly count, each server Docket hosts is told its allowance (100 GB a person and Docket's
+ * adjustments) and asked for its last 35 days of use, which are kept here: numbers only. A server on the client's
+ * own Supabase is neither told nor asked. All at once and each held to a few seconds, as switching off is.
+ */
+async function readUsage(client: Row): Promise<string[]> {
+  const now = new Date();
+  const today = now.toISOString().slice(0, 10);
+  const { data } = await client.from("organisations").select("*").eq("state", "ready").eq("hosting", "docket").not("connection_id", "is", null);
+  const due = (data ?? []).filter((org: Row) => usageDue(org.usage_read_on ?? null, now));
+  const read = await Promise.all(due.map(async (org: Row) => {
+    try {
+      const { data: adjustments, error } = await client.from("storage_adjustments").select("gb, ends_on, ended_at").eq("organisation_id", org.id);
+      if (error) throw error;
+      const adjust = adjustmentGb(adjustments ?? [], today);
+      const token = await accessToken(client, org.connection_id);
+      await runSql(token, org.project_ref, `
+        begin;
+        set local statement_timeout = '5s';
+        set local lock_timeout = '5s';
+        update public.organisations set storage_per_person_gb = ${HOSTED_GB_PER_PERSON}, storage_adjust_gb = ${adjust}
+         where storage_per_person_gb is distinct from ${HOSTED_GB_PER_PERSON} or storage_adjust_gb is distinct from ${adjust};
+        commit;`, 15_000);
+      const rows = await runSql<{ report: Row }[]>(token, org.project_ref, "select public.usage_report(35) as report;", 15_000);
+      const report = rows?.[0]?.report ?? {};
+      const downloads = new Map<string, { files: number; bytes: number }>();
+      for (const d of (report.downloads ?? []) as Row[]) {
+        const day = downloads.get(String(d.day)) ?? { files: 0, bytes: 0 };
+        downloads.set(String(d.day), { files: day.files + Number(d.files ?? 0), bytes: day.bytes + Number(d.bytes ?? 0) });
+      }
+      const days = ((report.days ?? []) as Row[]).map((d) => ({
+        organisation_id: org.id,
+        day: String(d.day),
+        stored_bytes: Number(d.stored ?? 0),
+        objects_bytes: d.objects === null || d.objects === undefined ? null : Number(d.objects),
+        people: Number(d.people ?? 0),
+        allowance_bytes: d.allowance === null || d.allowance === undefined ? null : Number(d.allowance),
+        extra_on: d.extraOn === true,
+        extra_max_gb: Number(d.extraMaxGb ?? 0),
+        downloads: downloads.get(String(d.day))?.files ?? 0,
+        download_bytes: downloads.get(String(d.day))?.bytes ?? 0,
+      }));
+      if (days.length) {
+        const { error: saveError } = await client.from("usage_days").upsert(days, { onConflict: "organisation_id,day" });
+        if (saveError) throw saveError;
+      }
+      return `${org.name}: ${days.length} days`;
+    } catch (err) {
+      // A server not yet on the release that counts, or one that won't answer: tried again tomorrow, which reads
+      // the days missed as well.
+      console.error(org.name, "usage", err instanceof Error ? err.message : String(err));
+      return null;
+    } finally {
+      await client.from("organisations").update({ usage_read_on: today }).eq("id", org.id);
+    }
+  }));
+  return read.filter((r): r is string => r !== null);
 }
 
 async function nextOrganisation(client: Row, version: string, seen: Set<string>): Promise<Row | null> {

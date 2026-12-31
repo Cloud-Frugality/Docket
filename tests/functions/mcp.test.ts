@@ -168,7 +168,7 @@ describe('toolsFor', () => {
     expect(names(['boards.create'])).toEqual(['create_board'])
     expect(names(['boards.manage'])).toEqual(['add_stage', 'create_label', 'update_board', 'update_label', 'update_stage'])
     expect(names(['people.see'])).toEqual(['list_people'])
-    expect(names(['audit.read'])).toEqual(['get_item_history', 'search_audit_log'])
+    expect(names(['audit.read'])).toEqual(['get_insights', 'get_item_history', 'get_storage_use', 'search_audit_log'])
     expect(names(ALL)).toEqual([...TOOL_NAMES].sort())
   })
 
@@ -195,7 +195,7 @@ describe('toolsFor', () => {
       expect(changesSomething(name)).toBe(true)
     }
     for (const name of ['search_files', 'get_file', 'read_file', 'list_clients', 'get_card', 'list_cards', 'list_board_people', 'list_teams', 'list_categories', 'list_engagement_types',
-      'list_people', 'search_audit_log', 'get_item_history']) {
+      'list_people', 'search_audit_log', 'get_item_history', 'get_insights', 'get_storage_use']) {
       expect(changesSomething(name)).toBe(false)
     }
   })
@@ -269,7 +269,7 @@ describe('what a tool gives back', () => {
     expect(read).toContain('customers and their matters')
     expect(read).toContain('find files and their details, read a file\'s text')
     expect(read).toContain('Nothing can be changed here.')
-    expect(read).toContain('list people and their teams, read the audit log, where the person may')
+    expect(read).toContain('list people and their teams, read the audit log, Insights and storage use, where the person may')
     const all = assistantInstructions(terms, ALL)
     expect(all).toContain('upload new files and new versions')
     expect(all).toContain('add boards')
@@ -581,6 +581,18 @@ describe('people and the audit log', () => {
     expect(parseToolArgs('search_audit_log', { from: '1 Dec' })).toEqual({ ok: false, error: 'from and to must be dates as YYYY-MM-DD.' })
     expect(parseToolArgs('search_audit_log', { from: '2026-12-15', to: '2026-12-01' })).toEqual({ ok: false, error: 'from must not be after to.' })
     expect(parseToolArgs('search_audit_log', { limit: 101 })).toMatchObject({ ok: false })
+  })
+
+  it('reads Insights for a span of days or two dates, narrowed as a click does', () => {
+    expect(parseToolArgs('get_insights', {})).toEqual({ ok: true, args: {} })
+    expect(parseToolArgs('get_insights', { teamId: ID, days: 90, clientId: ID2 })).toEqual({ ok: true, args: { teamId: ID, days: '90', clientId: ID2 } })
+    expect(parseToolArgs('get_insights', { days: '14' })).toMatchObject({ ok: false, error: 'days must be one of: 7, 30, 90, 365.' })
+    expect(parseToolArgs('get_insights', { from: '2026-12-01', to: '2026-12-15' })).toMatchObject({ ok: true })
+    expect(parseToolArgs('get_insights', { from: '2026-12-01' })).toEqual({ ok: false, error: 'Give from and to together.' })
+    expect(parseToolArgs('get_insights', { days: '30', from: '2026-12-01', to: '2026-12-15' })).toEqual({ ok: false, error: 'Give days or from and to, not both.' })
+    expect(parseToolArgs('get_insights', { from: '2026-12-15', to: '2026-12-01' })).toEqual({ ok: false, error: 'from must not be after to.' })
+    expect(parseToolArgs('get_insights', { personId: 'ann' })).toMatchObject({ ok: false })
+    expect(parseToolArgs('get_storage_use', {})).toEqual({ ok: true, args: {} })
   })
 
   it("reads one item's history by its kind", () => {

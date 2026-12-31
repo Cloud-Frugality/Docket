@@ -157,7 +157,7 @@ Each area's detailed rules are in its own file. Read the one for an area before 
 
 - `action=list&removed=true`, scoped by `binScope` (`_shared/document-rules.ts`); `action=bin_tree`; `restore_document`, `purge_document` on the record's function.
 - `organisations.bin_retention_days` (null: until deleted by hand). Nightly `recycle-bin-sweep` (pg_cron, pg_net) calls `bin_sweep`: batches of 500 for about 40 seconds (`sweepBin`, `_shared/bin-sweep.ts`, SQL `sweep_bin` by `app_today()`, history lines and deletes together), never a held or retained file.
-- Same run: `sweepOrphans` (objects in the three upload buckets over a day old that no row names, `unregistered_uploads`, rechecked first); `settleUnchecked`; old check-outs; `trim_history`: `opened` lines past `organisations.opened_events_keep_months` (`openedEventsKeepMonths`; null keeps; no other kind is ever trimmed), sync log over 90 days, rate-limit buckets idle a day; crash reports kept 90 days. Setup in `supabase/README.md`.
+- Same run: `sweepOrphans` (objects in the three upload buckets over a day old that no row names, `unregistered_uploads`, rechecked first); `settleUnchecked`; old check-outs; `trim_history`: `opened` lines past `organisations.opened_events_keep_months` (`openedEventsKeepMonths`; null keeps; no other kind is ever trimmed), sync log over 90 days, rate-limit buckets idle a day; crash reports kept 90 days; last, the night's storage count (Storage). Setup in `supabase/README.md`.
 
 ## Approval, hold and retention
 
@@ -195,6 +195,16 @@ Each area's detailed rules are in its own file. Read the one for an area before 
 - **Bulk**: `document_upload_urls`, `register_documents` (client and engagement functions), 100 files a request on their own bucket (`takeBulkToken`). Filed with `file_versions.inspection` `pending`, checked by an `inspect_uploads` job: `passed`, or `refused` with `inspection_note`, object removed, a `refused` history line. Single `register_document` checks before filing.
 - Pending or refused versions aren't opened, copied, shared, submitted or approved (`inspectionRefusal`, `document-rules.ts`); they can be removed.
 - **Nothing stays pending**: a given-up job refuses files it didn't reach (`settleGivenUp`); `settleUnchecked` (each `job_worker` run and nightly, SQL `refuse_unchecked_uploads`) refuses pending files no live job names, at once if an ended job names them, else after fifteen minutes. Checks can't be cancelled (`cancelRefusal`); a file they stop at twice is refused.
+
+## Storage
+
+- **The allowance** is `storage_per_person_gb` (100 on Docket-hosted, null on a client's own Supabase: nothing is counted against it) times the people: the most active profiles on any of the last 30 nights, or now if more (`storage_facts`, `private.active_people`), plus Docket's `storage_adjust_gb`. Every version and the Recycle Bin count. Rules in `_shared/storage-rules.ts` (`storageState`, `mayAdd`), read by `_shared/storage-use.ts`.
+- **Full**: uploads go on for 14 days (`storage_full_since`, `start_storage_grace`), then stop. Extra storage is off until a global admin turns it on with a most (`save_extra_storage`, `storage_extra_*`, logged); nothing past it is stored. Opening, downloading, moving, restoring and deleting are never stopped.
+- **Every way bytes get in is gated** by `storageRefusal` (409 `storage_full`): `document_upload_url` (declared size), `document_upload_urls`, `register_document` (stored size; a refusal drops the object) and `copy_document`. A new way in needs it. It fails open on a database error.
+- **Counting**: `storage_total`, kept by the `count_storage` trigger on `file_versions` (refused versions left out). Nightly `record_usage_day` recounts it and the buckets' objects into `usage_days`; `bin_sweep` runs it last (`recordStorage`, `_shared/storage-night.ts`) and emails global admins once a level rises (`storage_noticed`, `storage_admins`, Resend).
+- **Downloads** are counted as each link is given out, at the file's full size, by purpose (`count_download`, `download_days`; open, download, zip, drive, preview, assistant, check). Never charged or stopped.
+- `team_administration` `resource=storage` (global admins): level, allowance, breakdown (`storage_breakdown`: current, older, bin), 90 nights and downloads (`usage_report`). The organisation read carries `storage {level, graceEnds}` for everyone's status bar. By client, team and uploader is Insights' (`dashboard_summary`'s `storage`).
+- The old `document_url` routes on the client and engagement functions are gone; links come from `document_administration`.
 
 ## Background jobs
 
@@ -236,6 +246,7 @@ Each area's detailed rules are in its own file. Read the one for an area before 
 ## Assistants (`mcp`)
 
 - Assistants act as the signed-in person through `mcp`. OAuth tokens are aal1, so every other function refuses them, and `mcp` takes one only when Docket recorded its approval. Its tools run the app's own handlers in-process, so a change to those handlers reaches them. Read `docs/assistants.md` before working on assistants and `mcp`.
+- A new feature or new data goes into `mcp` in the same change (a tool, or fields on one already there), within its limits: nothing that deletes, approves or changes access.
 
 ## Form fields
 
@@ -252,6 +263,7 @@ Each area's detailed rules are in its own file. Read the one for an area before 
 - `provisioner` (scheduled every minute while working) builds step by step; each Supabase call has a time limit; switch-off pushes run in parallel before the 40-second work, each held to 5 seconds in the database.
 - **Releases**: `scripts/server-release.mjs` from what's committed; automatic-upgrade organisations update within minutes; live NTT stays `upgrades = manual`.
 - Directory deploys with `FUNCTIONS_ROOT=directory/supabase/functions`; see `directory/README.md`.
+- **Usage**: `provisioner` reads each hosted, connected organisation's `usage_report` once a UTC day after 03:00 (`usageDue`, `readUsage`; `provisioning_due` wakes it for that too), pushing the 100 GB a person and Docket's adjustments (`storage_adjustments`, `owner` `storage_adjust`), into the directory's `usage_days`. `owner` `statement` bills extra storage at $10 a 100 GB block on the month's daily average over the allowance, capped at the admin's most (`statement`, `_shared/rules.ts`). New hosted organisations start with a 30-day Recycle Bin.
 - **Suspension** (`directory-admin.mjs suspend`, `resume`, `until <day>`): sign-ins refused, a signed licence (ECDSA P-256, `LICENCE_KEY`, 14 days max), `organisations.suspended_at` set on every reachable server, so `caller_gate` reports `suspended` and functions and `mcp` refuse with `organisation_suspended`. Nothing deleted.
 
 ## Crashes

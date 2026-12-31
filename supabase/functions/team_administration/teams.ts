@@ -16,6 +16,8 @@ import { storedSignIn } from "../_shared/sign-in-panel.ts";
 import { canManageMembers, cleanTeamDetails, joiningIds, newTeamChoices, normalizeTeamSettings, normalizeMembers, normalizeTeamIds, personTeamsError, selfLockoutError, type TeamRole } from "../_shared/team-rules.ts";
 import { recorded } from "./recorded.ts";
 import { GLOBAL_ONLY, roleInTeam, type TeamContext, teamExists, theOrganisation } from "./context.ts";
+import { readStorageFacts } from "../_shared/storage-use.ts";
+import { storageState } from "../_shared/storage-rules.ts";
 
 // Teams: who is in them, their name, country and switch (a global admin's) and their settings (their team admins').
 
@@ -98,6 +100,15 @@ for (const a of approverRows) {
   approvers.set(String(a.team_id), [...(approvers.get(String(a.team_id)) ?? []), { personId: id, name: approverNames.get(id) ?? "Unknown" }]);
 }
 
+// Where storage stands, for the line the app shows everyone when it is nearly or quite full. Left out if it can't be read.
+let storage: { level: string; graceEnds: string | null } | null = null;
+try {
+  const state = storageState(await readStorageFacts(serviceClient), new Date());
+  storage = { level: state.level, graceEnds: state.graceEnds };
+} catch (storageError) {
+  console.error("storage state:", (storageError as { message?: string }).message ?? storageError);
+}
+
 return jsonResponse({
   organisation: {
     id: org.id,
@@ -130,6 +141,7 @@ return jsonResponse({
     // For an older app: what any service may do.
     assistantAbilities: storedAbilities(Object.values(storedServices(org.assistant_services)).flat()),
     binRetentionDays: typeof org.bin_retention_days === "number" ? org.bin_retention_days : null,
+    storage,
     openedEventsKeepMonths: typeof org.opened_events_keep_months === "number" ? org.opened_events_keep_months : null,
     // The kinds of file that may be uploaded, and how big one may be.
     uploadTypes: storedUploadRules(org.upload_types, org.upload_max_mb).types,

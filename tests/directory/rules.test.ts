@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   aalOf, callerAddress, changedFunctions, countedAs, cleanAddresses, cleanDomain, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, missCounts, lookupStep, EMAIL_CODES, MISSES_AN_HOUR, normaliseCode, personName, widerBlock,
-  paidUntil, pendingMigrations, releaseVersion, setupCode, sqlText, stepAfter,
+  paidUntil, pendingMigrations, releaseVersion, setupCode, sqlText, stepAfter, usageDue, adjustmentGb, cleanMonth, statement,
 } from "../../directory/supabase/functions/_shared/rules.ts";
 
 describe("cleanDomain", () => {
@@ -259,5 +259,47 @@ describe("EMAIL_CODES", () => {
   it("emails an address a few times an hour and gives its code ten tries a day", () => {
     expect(EMAIL_CODES.sentAnHour).toBeLessThanOrEqual(5);
     expect(EMAIL_CODES.triesADay).toBe(10);
+  });
+});
+
+describe("storage", () => {
+  const GB = 1_000_000_000;
+  const day = (d: string, stored: number, allowance: number | null, extraOn = false, extraMaxGb = 0, download = 0) =>
+    ({ day: d, stored_bytes: stored * GB, allowance_bytes: allowance === null ? null : allowance * GB, extra_on: extraOn, extra_max_gb: extraMaxGb, download_bytes: download * GB });
+
+  it("reads each server once a UTC day, after its nightly count", () => {
+    expect(usageDue(null, new Date("2027-01-10T02:59:00Z"))).toBe(false);
+    expect(usageDue(null, new Date("2027-01-10T03:00:00Z"))).toBe(true);
+    expect(usageDue("2027-01-10", new Date("2027-01-10T12:00:00Z"))).toBe(false);
+    expect(usageDue("2027-01-09", new Date("2027-01-10T12:00:00Z"))).toBe(true);
+  });
+
+  it("adds up the adjustments still counting on a day", () => {
+    const adjustments = [
+      { gb: 200, ends_on: null, ended_at: null },
+      { gb: 50, ends_on: "2027-01-31", ended_at: null },
+      { gb: -20, ends_on: "2026-12-31", ended_at: null },
+      { gb: 500, ends_on: null, ended_at: "2027-01-02T00:00:00Z" },
+    ];
+    expect(adjustmentGb(adjustments, "2027-01-31")).toBe(250);
+    expect(adjustmentGb(adjustments, "2027-02-01")).toBe(200);
+  });
+
+  it("takes only a real month", () => {
+    expect(cleanMonth("2027-01")).toBe("2027-01");
+    for (const bad of ["2027-13", "2027-1", "27-01", null, 202701]) expect(cleanMonth(bad)).toBeNull();
+  });
+
+  it("bills the average over the allowance, capped at the extra agreed, in whole 100 GB blocks", () => {
+    const days = [day("2027-01-01", 520, 500, true, 300, 5), day("2027-01-02", 560, 500, true, 300, 7), day("2027-02-01", 900, 500, true, 300)];
+    const january = statement(days, "2027-01");
+    expect(january).toMatchObject({ days: 2, storedBytes: 540 * GB, allowanceBytes: 500 * GB, extraBytes: 40 * GB, blocks: 1, downloadBytes: 12 * GB });
+    expect(statement(days, "2027-02")).toMatchObject({ extraBytes: 300 * GB, blocks: 3 });
+  });
+
+  it("bills nothing over the allowance without extra storage, and says how far over it was", () => {
+    expect(statement([day("2027-01-01", 650, 500)], "2027-01")).toMatchObject({ blocks: 0, extraBytes: 0, unbilledOverBytes: 150 * GB });
+    expect(statement([day("2027-01-01", 650, null)], "2027-01")).toMatchObject({ blocks: 0, allowanceBytes: null, unbilledOverBytes: 0 });
+    expect(statement([], "2027-01")).toMatchObject({ days: 0, blocks: 0 });
   });
 });

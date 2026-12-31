@@ -2,7 +2,7 @@
 // has more to do and time is left, and "wait" when Supabase isn't ready for it yet.
 import { ownUrl, randomToken, sha256 } from "../_shared/base.ts";
 import { accessToken, api, deployFunction, runSql } from "../_shared/supabase-api.ts";
-import { changedFunctions, pendingMigrations, sqlText, type Step } from "../_shared/rules.ts";
+import { changedFunctions, HOSTED_GB_PER_PERSON, pendingMigrations, sqlText, type Step } from "../_shared/rules.ts";
 
 // deno-lint-ignore no-explicit-any
 type Row = Record<string, any>;
@@ -119,8 +119,11 @@ export async function runStep(client: Row, org: Row & { step: Step }, release: R
     }
 
     case "organisation": {
-      // The migrations make the one organisation row; it takes the client's name.
-      await runSql(token, ref, `update public.organisations set name = ${sqlText(org.name)};`);
+      // The migrations make the one organisation row; it takes the client's name. One Docket hosts starts with its
+      // allowance and empties its Recycle Bin after 30 days, as what is in the bin is stored and paid for.
+      await runSql(token, ref, org.hosting === "docket"
+        ? `update public.organisations set name = ${sqlText(org.name)}, bin_retention_days = 30, storage_per_person_gb = ${HOSTED_GB_PER_PERSON};`
+        : `update public.organisations set name = ${sqlText(org.name)};`);
       return { outcome: "next" };
     }
 

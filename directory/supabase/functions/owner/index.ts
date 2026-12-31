@@ -8,9 +8,14 @@
 //   until         {organisation, day | null}   the last day it is paid for (YYYY-MM-DD), or none
 //   retry         {organisation}               tries a failed setup again from the step it stopped at
 //   address_add   {organisation, email}        an address that signs in there, by hand
+//   usage         {organisation, month?}       its last 90 days of storage and downloads, Docket's adjustments
+//                                              and the month's statement (YYYY-MM, this month if none)
+//   statement     {month}                      every hosted organisation's statement for a month
+//   storage_adjust      {organisation, gb, reason, endsOn?}  adds (or takes away) gigabytes of allowance
+//   storage_adjust_end  {organisation, adjustment}            ends an adjustment from today
 import { db, failed, json, ownPublishableKey, ownUrl, sha256, tooMany } from "../_shared/base.ts";
 import { addressHash } from "../_shared/setup.ts";
-import { aalOf, cleanEmail, cleanName, isOff, paidUntil, setupCode } from "../_shared/rules.ts";
+import { aalOf, cleanEmail, cleanMonth, cleanName, isOff, paidUntil, setupCode, statement, type UsageDay } from "../_shared/rules.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CODE_DAYS = 30;
@@ -36,7 +41,11 @@ Deno.serve(async (request) => {
       case "until":
       case "retry":
       case "address_add":
+      case "storage_adjust":
+      case "storage_adjust_end":
         return await withOrganisation(client, body, (org) => change(client, who, org, body));
+      case "usage": return await withOrganisation(client, body, (org) => usage(client, org, body));
+      case "statement": return await statements(client, body);
       default: return json({ error: "Unknown action." }, 400);
     }
   } catch (err) {
@@ -74,6 +83,11 @@ async function overview(client: Row) {
     .select("code_hash, note, expires_at, used_at, revoked_at, created_at, setups(organisation_name, email)")
     .order("created_at", { ascending: false });
   if (codesError) throw codesError;
+  // Each organisation's latest day of storage, for the list.
+  const since = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
+  const { data: recent, error: recentError } = await client.from("usage_days").select("*").gte("day", since).order("day");
+  if (recentError) throw recentError;
+  const latest = new Map<string, Row>((recent ?? []).map((d: Row) => [d.organisation_id, d]));
   return json({
     organisations: (orgs ?? []).map((o: Row) => ({
       id: o.id, name: o.name, hosting: o.hosting, region: o.region, projectRef: o.project_ref, state: o.state, step: o.step,
@@ -83,11 +97,68 @@ async function overview(client: Row) {
       // tells the directory who it invites.
       reachable: !!o.connection_id, linked: !!o.server_secret_hash,
       addresses: o.addresses?.[0]?.count ?? 0, createdAt: o.created_at,
+      storage: latest.has(o.id) ? dayOut(latest.get(o.id)!) : null,
     })),
     codes: (codes ?? []).map((c: Row) => ({
       codeHash: c.code_hash, note: c.note, expiresAt: c.expires_at, usedAt: c.used_at, revokedAt: c.revoked_at, createdAt: c.created_at,
       // Who used it, as they typed it: the organisation they were setting up.
       usedBy: c.setups?.[0]?.organisation_name ?? null,
+    })),
+  });
+}
+
+const dayOut = (d: Row) => ({
+  day: d.day, storedBytes: Number(d.stored_bytes), objectsBytes: d.objects_bytes === null ? null : Number(d.objects_bytes),
+  people: d.people, allowanceBytes: d.allowance_bytes === null ? null : Number(d.allowance_bytes),
+  extraOn: d.extra_on, extraMaxGb: d.extra_max_gb, downloads: d.downloads, downloadBytes: Number(d.download_bytes),
+});
+
+const thisMonth = () => new Date().toISOString().slice(0, 7);
+
+/** The usage rows of a month, oldest first. */
+async function monthDays(client: Row, month: string, organisationId?: string): Promise<Row[]> {
+  const [year, m] = month.split("-").map(Number);
+  const next = m === 12 ? `${year + 1}-01-01` : `${year}-${String(m + 1).padStart(2, "0")}-01`;
+  let query = client.from("usage_days").select("*").gte("day", `${month}-01`).lt("day", next).order("day");
+  if (organisationId) query = query.eq("organisation_id", organisationId);
+  const { data, error } = await query;
+  if (error) throw error;
+  return data ?? [];
+}
+
+const asUsage = (d: Row): UsageDay => ({
+  day: String(d.day), stored_bytes: Number(d.stored_bytes), allowance_bytes: d.allowance_bytes === null ? null : Number(d.allowance_bytes),
+  extra_on: d.extra_on === true, extra_max_gb: Number(d.extra_max_gb ?? 0), download_bytes: Number(d.download_bytes ?? 0),
+});
+
+async function usage(client: Row, org: Row, body: Row) {
+  const month = body.month === undefined ? thisMonth() : cleanMonth(body.month);
+  if (!month) return json({ error: "Pick a month (YYYY-MM)." }, 400);
+  const since = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10);
+  const { data: days, error } = await client.from("usage_days").select("*").eq("organisation_id", org.id).gte("day", since).order("day");
+  if (error) throw error;
+  const { data: adjustments, error: adjustError } = await client.from("storage_adjustments").select("*").eq("organisation_id", org.id).order("made_at", { ascending: false });
+  if (adjustError) throw adjustError;
+  return json({
+    days: (days ?? []).map(dayOut),
+    adjustments: (adjustments ?? []).map((a: Row) => ({
+      id: a.id, gb: a.gb, reason: a.reason, endsOn: a.ends_on, madeBy: a.made_by_email, madeAt: a.made_at, endedAt: a.ended_at,
+    })),
+    statement: statement((await monthDays(client, month, org.id)).map(asUsage), month),
+  });
+}
+
+async function statements(client: Row, body: Row) {
+  const month = cleanMonth(body.month);
+  if (!month) return json({ error: "Pick a month (YYYY-MM)." }, 400);
+  const days = await monthDays(client, month);
+  const { data: orgs, error } = await client.from("organisations").select("id, name").eq("hosting", "docket").order("name");
+  if (error) throw error;
+  return json({
+    month,
+    organisations: (orgs ?? []).map((o: Row) => ({
+      id: o.id, name: o.name,
+      ...statement(days.filter((d) => d.organisation_id === o.id).map(asUsage), month),
     })),
   });
 }
@@ -159,6 +230,34 @@ async function change(client: Row, who: Owner, org: Row, body: Row): Promise<Res
       await save({ state: "setting_up", attempts: 0, error: null });
       await log(client, who, "retried", org.id, { step: org.step });
       return json({ message: `"${org.name}" will be tried again within a minute.` });
+    }
+    case "storage_adjust": {
+      const gb = body.gb;
+      if (typeof gb !== "number" || !Number.isInteger(gb) || gb === 0 || Math.abs(gb) > 100_000) {
+        return json({ error: "Enter whole gigabytes to add or take away, up to 100,000." }, 400);
+      }
+      const reason = cleanName(body.reason, 200);
+      if (!reason) return json({ error: "Say why, in one line of 200 characters or fewer." }, 400);
+      const lastDay = paidUntil(body.endsOn ?? null);
+      if (lastDay === undefined) return json({ error: "Pick the last day it counts (YYYY-MM-DD), or none." }, 400);
+      const endsOn = lastDay === null ? null : String(body.endsOn);
+      const { error } = await client.from("storage_adjustments")
+        .insert({ organisation_id: org.id, gb, reason, ends_on: endsOn, made_by: who.id, made_by_email: who.email });
+      if (error) throw error;
+      // Told again at the next daily read, today's included.
+      await save({ usage_read_on: null });
+      await log(client, who, "storage_adjusted", org.id, { gb, reason, endsOn });
+      return json({ message: `"${org.name}" has ${gb > 0 ? `${gb} GB more` : `${-gb} GB less`} storage${endsOn ? ` to the end of ${endsOn}` : ""}. Its server is told at the next daily read, from 03:00 UTC.` });
+    }
+    case "storage_adjust_end": {
+      if (typeof body.adjustment !== "string" || !UUID.test(body.adjustment)) return json({ error: "Pick an adjustment." }, 400);
+      const { data, error } = await client.from("storage_adjustments").update({ ended_at: new Date().toISOString() })
+        .eq("id", body.adjustment).eq("organisation_id", org.id).is("ended_at", null).select("gb, reason");
+      if (error) throw error;
+      if (!data?.length) return json({ error: "That adjustment has already ended." }, 409);
+      await save({ usage_read_on: null });
+      await log(client, who, "storage_adjustment_ended", org.id, { gb: data[0].gb, reason: data[0].reason });
+      return json({ message: `That adjustment to "${org.name}" has ended. Its server is told at the next daily read, from 03:00 UTC.` });
     }
     case "address_add": {
       const email = cleanEmail(body.email);

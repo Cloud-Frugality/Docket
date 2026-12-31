@@ -326,6 +326,24 @@ Where: `_shared/file-inspection.ts` `persistOffsets`, `presentationObjects` (sca
 Mistake: moving or deleting a folder refused with "Some of its files are hidden from you", against the rule that access is restricted, never locked or hidden. It now says they are restricted, so the caller can't see them.
 Where: `document_administration/folders.ts`, `_shared/document-folders.ts` `folderTreeRefusal` (copy review 2026-12-28).
 
+## Storage and billing
+
+**Every way bytes get into storage is gated, not just upload.**
+Mistake: a storage limit checked only at the upload address would still let a full organisation grow its bill by copying files, which writes a new object without any upload. `storageRefusal` now gates `document_upload_url`, `document_upload_urls`, `register_document` and `copy_document`; a new way in needs it too.
+Where: `_shared/document-handlers.ts`, `_shared/document-actions.ts`, `_shared/storage-use.ts` (2026-12-31).
+
+**A declared size is the caller's word; the stored size decides.**
+Mistake: the upload address takes the size the app says. A caller could say 1 KB and put 50 MB. `register_document` checks again with the object's real size and drops the object when it is refused.
+Where: `_shared/document-handlers.ts` (2026-12-31).
+
+**Agreeing to pay is for global admins only, and a counter that bills is kept by the database.**
+Mistake to avoid: extra storage is a bill, so `save_extra_storage` and the storage read are global admins' alone, logged with who and when. The total is a trigger on `file_versions`, recounted nightly under a row lock, never a sum the functions keep, so a failed request can't leave it wrong. The new tables have RLS on and no policies, and their functions are executable by the service role only.
+Where: `team_administration/storage.ts`, `supabase/migrations/20270106000001_storage_use.sql` (2026-12-31).
+
+**A job that is only woken when something is due must be told about new work.**
+Mistake: the directory's daily usage read was added to `provisioner`, but the cron calls it only when `provisioning_due()` says so, which knew nothing of usage, so no server would ever have been read or billed. `provisioning_due` now counts a hosted server not read today, after 03:00 UTC.
+Where: `directory/supabase/migrations/20270106000002_usage_due.sql` (2026-12-31).
+
 ## Known open
 
 - Scan 1 F40: the `apply_template_everywhere` dry run counts records the caller can't see. Judged by design when it was fixed.

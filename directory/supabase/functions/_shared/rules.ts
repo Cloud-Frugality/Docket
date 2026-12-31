@@ -245,3 +245,56 @@ export function lookupStep(sourceOver: boolean, domainOver: boolean): "refuse" |
  * many tries a day at one address's code, wherever they come from.
  */
 export const EMAIL_CODES = { askedAnHour: 20, sentAnHour: 3, triesADay: 10 } as const;
+
+// Storage. Docket gives each person on a server it hosts this many gigabytes, pooled across the organisation.
+// A server on the client's own Supabase gets none: its storage is the client's to pay for.
+export const HOSTED_GB_PER_PERSON = 100;
+const GB = 1_000_000_000;
+const BLOCK_GB = 100;
+
+/** Whether a server's use is due to be read: once a UTC day, after its nightly count (01:15) has run. */
+export function usageDue(readOn: string | null, now: Date): boolean {
+  const today = now.toISOString().slice(0, 10);
+  return now.getUTCHours() >= 3 && (readOn === null || readOn < today);
+}
+
+/** Docket's adjustments that count on `day` (YYYY-MM-DD), added up in gigabytes. */
+export function adjustmentGb(adjustments: { gb: number; ends_on: string | null; ended_at: string | null }[], day: string): number {
+  return adjustments.filter((a) => a.ended_at === null && (a.ends_on === null || a.ends_on >= day)).reduce((sum, a) => sum + a.gb, 0);
+}
+
+/** A month as YYYY-MM, or null. */
+export function cleanMonth(input: unknown): string | null {
+  return typeof input === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(input) ? input : null;
+}
+
+export interface UsageDay {
+  day: string;
+  stored_bytes: number;
+  allowance_bytes: number | null;
+  extra_on: boolean;
+  extra_max_gb: number;
+  download_bytes: number;
+}
+
+/**
+ * What a month comes to for billing: the stored bytes over the allowance each day, never more than the extra
+ * storage the organisation's admins agreed to, averaged over the days counted and rounded up to whole 100 GB
+ * blocks. Over the allowance without extra storage on is shown, not billed.
+ */
+export function statement(days: UsageDay[], month: string) {
+  const counted = days.filter((d) => d.day.startsWith(month));
+  const average = (values: number[]) => (values.length === 0 ? 0 : values.reduce((a, b) => a + b, 0) / values.length);
+  const over = (d: UsageDay) => (d.allowance_bytes === null ? 0 : Math.max(0, d.stored_bytes - d.allowance_bytes));
+  const billed = average(counted.map((d) => (d.extra_on ? Math.min(over(d), d.extra_max_gb * GB) : 0)));
+  return {
+    month,
+    days: counted.length,
+    storedBytes: Math.round(average(counted.map((d) => d.stored_bytes))),
+    allowanceBytes: counted.some((d) => d.allowance_bytes !== null) ? Math.round(average(counted.map((d) => d.allowance_bytes ?? 0))) : null,
+    extraBytes: Math.round(billed),
+    blocks: Math.ceil(billed / (BLOCK_GB * GB)),
+    unbilledOverBytes: Math.round(average(counted.map((d) => (d.extra_on ? 0 : over(d))))),
+    downloadBytes: counted.reduce((sum, d) => sum + d.download_bytes, 0),
+  };
+}
