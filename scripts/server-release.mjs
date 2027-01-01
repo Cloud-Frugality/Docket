@@ -13,7 +13,7 @@
 // database under the last release's functions. A new migration that drops, renames or tightens what they use is
 // refused unless --breaking is given, once that has been checked (breakingStatements).
 //
-// Needs SUPABASE_ACCESS_TOKEN. The live NTT project is still deployed by hand, as before.
+// Needs SUPABASE_ACCESS_TOKEN. The live project is still deployed by hand, as before.
 
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'

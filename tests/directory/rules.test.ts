@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   aalOf, callerAddress, changedFunctions, countedAs, cleanAddresses, cleanDomain, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, missCounts, lookupStep, EMAIL_CODES, MISSES_AN_HOUR, normaliseCode, personName, widerBlock,
   paidUntil, pendingMigrations, releaseVersion, setupCode, sqlText, stepAfter, usageDue, adjustmentGb, cleanMonth, statement,
-  upgradeDue, refreshRefused, lostTryDue, MAX_ATTEMPTS, breakingStatements,
+  upgradeDue, refreshRefused, lostTryDue, MAX_ATTEMPTS, breakingStatements, REGIONS,
 } from "../../directory/supabase/functions/_shared/rules.ts";
 
 describe("cleanDomain", () => {
@@ -353,5 +353,15 @@ describe("breakingStatements", () => {
   });
   it("finds nothing in a migration that only adds", () => {
     expect(breakingStatements("create table public.t (id uuid);\nalter table public.t add column n int;")).toEqual([]);
+  });
+});
+
+describe("REGIONS", () => {
+  it("offers every region Supabase has, once, as the app's list does", () => {
+    expect(Object.keys(REGIONS).sort()).toEqual([
+      "ap-northeast-1", "ap-northeast-2", "ap-south-1", "ap-southeast-1", "ap-southeast-2", "ca-central-1", "eu-central-1", "eu-central-2",
+      "eu-north-1", "eu-west-1", "eu-west-2", "eu-west-3", "sa-east-1", "us-east-1", "us-east-2", "us-west-1", "us-west-2",
+    ]);
+    expect(new Set(Object.values(REGIONS)).size).toBe(17);
   });
 });

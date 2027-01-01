@@ -302,7 +302,7 @@ async function setupHosting(client: Row, setup: Row, body: Row) {
 
   if (body.hosting === "docket") {
     const { data: hosting } = await client.from("connections").select("id").eq("purpose", "hosting").maybeSingle();
-    if (!hosting) return json({ error: "Docket can't host new organisations just yet. Contact Docket, or use your own Supabase." }, 503);
+    if (!hosting) return json({ error: "Docket can't host new organisations just yet. Contact Docket, or choose your own cloud account." }, 503);
     const org = await makeOrganisation(client, setup, { hosting: "docket", connection_id: hosting.id, region });
     return setupStatus(client, { ...setup, organisation_id: org?.id ?? null });
   }
@@ -316,7 +316,7 @@ async function setupHosting(client: Row, setup: Row, body: Row) {
     if (error) throw error;
     return json({ connectUrl: await consentAddress(clientId, state, verifier) });
   }
-  return json({ error: "Choose Docket or your own Supabase." }, 400);
+  return json({ error: "Choose who runs it: Docket, or your own cloud account." }, 400);
 }
 
 /**
@@ -367,7 +367,10 @@ async function setupStatus(client: Row, setup: Row) {
   if (!org) return json({ organisation: null });
   return json({
     organisation: {
-      id: org.id, name: org.name, hosting: org.hosting, state: org.state, step: org.step, error: org.state === "failed" ? org.error : null,
+      // Why it stopped only for an organisation on its own cloud account, where the reason is theirs to act on. A hosted
+      // one's is Docket's to fix, and can name Docket's own setup.
+      id: org.id, name: org.name, hosting: org.hosting, state: org.state, step: org.step,
+      error: org.state === "failed" && org.hosting === "own" ? org.error : null,
       migrationsDone: org.detail?.migrationsDone ?? 0, migrationsTotal: org.detail?.migrationsTotal ?? 0,
       functionsDone: Object.keys(org.detail?.deployed ?? {}).length, functionsTotal: org.detail?.functionsTotal ?? 0,
     },

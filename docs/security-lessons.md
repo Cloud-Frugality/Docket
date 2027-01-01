@@ -370,6 +370,10 @@ Where: `directory/.../supabase_connect/index.ts` `startReconnect`, `owner/index.
 Mistake: nothing stopped a release whose migrations dropped or renamed what the previous functions use, which would break every server between its migrations and its functions, or for good if the functions step kept failing. `server-release.mjs` now refuses such a migration unless `--breaking` is given, and the app's `Release.ps1` refuses to publish while any automatic server is behind or failing.
 Where: `scripts/server-release.mjs`, `_shared/rules.ts` `breakingStatements`; the Windows repo's `scripts/Release.ps1` (2027-01-01).
 
+**A setup's reason for stopping goes only to whoever can act on it.**
+Mistake: the directory sent every stopped setup the provisioner's raw error, so a hosted organisation's card could show Docket's own setup (its Supabase organisation, `directory-admin.mjs`) and Management API text. Only an organisation on its own cloud account is told why; a hosted one is told to contact Docket, which sees the reason in Docket Admin. The setup card's other messages say "your own cloud account", not Supabase, before anyone has chosen it.
+Where: `directory/.../directory/index.ts` `setupStatus`, `setupHosting` (2027-01-01).
+
 ## Known open
 
 - Scan 1 F40: the `apply_template_everywhere` dry run counts records the caller can't see. Judged by design when it was fixed.

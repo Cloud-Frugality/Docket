@@ -24,7 +24,7 @@ Commands run from the repository's root with `SUPABASE_ACCESS_TOKEN` set.
 6. Deploy the functions:
    `$env:SUPABASE_PROJECT_REF='<directory-ref>'; $env:FUNCTIONS_ROOT='directory/supabase/functions'`, then `node scripts/deploy-fn.mjs directory --no-verify-jwt`, `supabase_connect --no-verify-jwt`, `provisioner --no-verify-jwt` and `owner --no-verify-jwt` (each checks its caller itself).
 7. Connect Docket's own Supabase organisation, where hosted clients go: `$env:DIRECTORY_REF='<directory-ref>'; $env:OAUTH_CLIENT_ID='...'; node scripts/directory-admin.mjs connect-hosting`, and open the address it prints.
-8. List the live NTT server: `node scripts/directory-admin.mjs add-org NTT mdnvkqqcgxbueqfekigg`. It is linked (given its directory secret) and everyone already on it is added. Its upgrades stay by hand. A server listed before linking existed: `link <name or ref>`.
+8. List the live server: `node scripts/directory-admin.mjs add-org "<organisation name>" mdnvkqqcgxbueqfekigg`. It is linked (given its directory secret) and everyone already on it is added. Its upgrades stay by hand. A server listed before linking existed: `link <name or ref>`.
 9. Make the first release: `node scripts/server-release.mjs`.
 10. Docket's owners use Docket Admin (`C:\Code\Docket-Admin`), signing in to the directory's own Auth with an authenticator. Invite each one from the dashboard (Authentication, Users), then list them: `insert into public.owners (user_id) select id from auth.users where email = '<their email>';`. The `owner` function refuses anyone not listed, and anyone without their authenticator code.
 

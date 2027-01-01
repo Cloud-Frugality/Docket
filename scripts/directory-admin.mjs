@@ -2,7 +2,7 @@
 // The owner's commands for the directory. Needs DIRECTORY_REF and SUPABASE_ACCESS_TOKEN.
 //
 //   node scripts/directory-admin.mjs code [note]             a setup code for a new client, shown once, good for 30 days
-//   node scripts/directory-admin.mjs add-org <name> <ref>    list a server that already exists (the live NTT one) and link
+//   node scripts/directory-admin.mjs add-org <name> <ref>    list a server that already exists (the live one) and link
 //                                                           it; its upgrades stay by hand
 //   node scripts/directory-admin.mjs link <name or ref>      give a server its directory secret, so it tells the directory
 //                                                           who it invites, and add everyone it has already
@@ -179,7 +179,7 @@ function isPast(when) {
 }
 
 // Tells the organisation's own server now, where this PC's access token reaches it (Docket's own projects, the
-// live NTT one). Otherwise the provisioner tells it within a minute, through the organisation's connection.
+// live one). Otherwise the provisioner tells it within a minute, through the organisation's connection.
 function push(org, off) {
   const sql = `update public.organisations set suspended_at = ${off ? 'coalesce(suspended_at, now())' : 'null'};`
   try {
@@ -193,7 +193,7 @@ function push(org, off) {
 }
 
 // The server tells the directory who it invites with this secret (supabase/functions/_shared/directory.ts).
-// Set here through this PC's access token, which reaches Docket's own projects and the live NTT one; the
+// Set here through this PC's access token, which reaches Docket's own projects and the live one; the
 // provisioner does it for a server it builds. Everyone the server has already is added too.
 function link(org) {
   const secret = token(32)
