@@ -31,7 +31,8 @@ Commands run from the repository's root with `SUPABASE_ACCESS_TOKEN` set.
 ## Day to day
 
 - A new client: New Setup Code in Docket Admin (or `node scripts/directory-admin.mjs code "Meridian Bank"`), and give them the code. They set up in the app. Docket Admin also revokes an unused code, switches organisations off and on, sets their paid-until day, retries a failed setup and adds an address; each is written to `owner_events`.
-- A server change: commit, deploy to the test and live projects as always, then `node scripts/server-release.mjs`.
+- A server change: commit, deploy to the test and live projects as always, then `node scripts/server-release.mjs`. It refuses a new migration that drops, renames or tightens what the last release's functions use; check, then add `--breaking`. Docket Admin shows each organisation's version and any upgrade that keeps failing; Retry tries it again, Upgrades sets automatic or by hand.
+- A client on their own Supabase who took Docket's access away (Docket Admin says Access Removed): Reconnect Link, and send it to whoever runs their Supabase. Docket's own: `connect-hosting` again.
 - `node scripts/directory-admin.mjs status` shows every organisation; `retry <name>` tries a failed setup again.
 - Someone whose address the directory doesn't know (invited before their server was linked, say): `add-address <name> <email>`, or resend their invitation from Users and Teams.
 - Switching an organisation off: `suspend <name> [note]`, and `resume <name>` to switch it on again; `until <name> <YYYY-MM-DD>` for the last day it has paid for (`none` takes it away). Its people can't sign in, the app signs them out within six hours, and its server refuses every caller, assistants included. Nothing is deleted.

@@ -10,7 +10,7 @@
 //   node scripts/directory-admin.mjs connect-hosting         the address that connects Docket's own Supabase organisation,
 //                                                           where hosted clients' projects go (needs OAUTH_CLIENT_ID)
 //   node scripts/directory-admin.mjs status                  every organisation and where it stands
-//   node scripts/directory-admin.mjs retry <name or ref>     try a failed setup again from the step it stopped at
+//   node scripts/directory-admin.mjs retry <name or ref>     try a failed setup or a failing upgrade again from the step it stopped at
 //   node scripts/directory-admin.mjs suspend <name or ref> [note]   switch an organisation off: nobody signs in, the app
 //                                                           stops and its server refuses every caller; nothing is deleted
 //   node scripts/directory-admin.mjs resume <name or ref>    switch it on again
@@ -88,7 +88,7 @@ switch (command) {
   }
 
   case 'status': {
-    const orgs = db('GET', 'organisations?select=name,project_ref,hosting,state,step,error,server_version,upgrades,suspended_at,suspended_note,licensed_until,server_secret_hash,addresses(count)&order=created_at')
+    const orgs = db('GET', 'organisations?select=name,project_ref,hosting,state,step,error,server_version,upgrades,suspended_at,suspended_note,licensed_until,server_secret_hash,addresses(count),connections(lost_at)&order=created_at')
     for (const o of orgs) {
       const people = o.addresses[0]?.count ?? 0
       console.log(`${o.name}  ${o.project_ref ?? '-'}  ${o.hosting}  ${o.state}${o.step ? ` at ${o.step}` : ''}  ${o.server_version ?? ''} ${o.upgrades}`)
@@ -96,6 +96,7 @@ switch (command) {
       if (o.licensed_until) console.log(`  Paid for until ${o.licensed_until.slice(0, 10)}${isPast(o.licensed_until) ? ', so switched off' : ''}`)
       console.log(`  ${people} address${people === 1 ? '' : 'es'}${o.server_secret_hash ? '' : ', not linked (link it so invitations reach the directory)'}`)
       if (o.error) console.log(`  ${o.error}`)
+      if (o.connections?.lost_at) console.log(`  Docket's access to its Supabase was taken away on ${o.connections.lost_at.slice(0, 10)}`)
     }
     if (!orgs.length) console.log('No organisations yet.')
     break
@@ -104,7 +105,13 @@ switch (command) {
   case 'retry': {
     const [which] = args
     if (!which) fail('Usage: retry <name or ref>')
-    const org = one(which, 'id,name,state')
+    const org = one(which, 'id,name,state,step,error')
+    // A failing upgrade is tried again at once; the server stays ready meanwhile.
+    if (org.state === 'ready' && (org.step || org.error)) {
+      db('PATCH', `organisations?id=eq.${org.id}&state=eq.ready`, { attempts: 0, error: null, updated_at: new Date().toISOString() })
+      console.log(`"${org.name}"'s upgrade will be tried again within a minute.`)
+      break
+    }
     // Only a failed setup goes back to setting_up: doing it to a ready one would take a live server out of the directory.
     if (org.state !== 'failed') fail(`"${org.name}" is ${org.state}, not failed, so there is nothing to retry.`)
     // The state is checked again in the write, so a setup that moved on meanwhile is left alone.

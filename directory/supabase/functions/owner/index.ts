@@ -6,16 +6,19 @@
 //   suspend       {organisation, note?}        switches an organisation off; nothing is deleted
 //   resume        {organisation}               switches it on again
 //   until         {organisation, day | null}   the last day it is paid for (YYYY-MM-DD), or none
-//   retry         {organisation}               tries a failed setup again from the step it stopped at
+//   retry         {organisation}               tries a failed setup or a failing upgrade again, from the step it stopped at
+//   upgrades      {organisation, mode}         auto: brought to each server release; manual: deployed by hand
+//   reconnect_link {organisation}              a link, shown once and good for 7 days, that lets an organisation on
+//                                              its own Supabase give Docket its access back
 //   address_add   {organisation, email}        an address that signs in there, by hand
 //   usage         {organisation, month?}       its last 90 days of storage and downloads, Docket's adjustments
 //                                              and the month's statement (YYYY-MM, this month if none)
 //   statement     {month}                      every hosted organisation's statement for a month
 //   storage_adjust      {organisation, gb, reason, endsOn?}  adds (or takes away) gigabytes of allowance
 //   storage_adjust_end  {organisation, adjustment}            ends an adjustment from today
-import { db, failed, json, ownPublishableKey, ownUrl, sha256, tooMany } from "../_shared/base.ts";
+import { db, failed, json, ownPublishableKey, ownUrl, randomToken, sha256, tooMany } from "../_shared/base.ts";
 import { addressHash } from "../_shared/setup.ts";
-import { aalOf, cleanEmail, cleanMonth, cleanName, isOff, paidUntil, setupCode, statement, type UsageDay } from "../_shared/rules.ts";
+import { aalOf, cleanEmail, cleanMonth, cleanName, isOff, paidUntil, RECONNECT_DAYS, setupCode, statement, type UsageDay } from "../_shared/rules.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CODE_DAYS = 30;
@@ -40,6 +43,8 @@ Deno.serve(async (request) => {
       case "resume":
       case "until":
       case "retry":
+      case "upgrades":
+      case "reconnect_link":
       case "address_add":
       case "storage_adjust":
       case "storage_adjust_end":
@@ -76,22 +81,30 @@ async function log(client: Row, who: Owner, action: string, organisationId: stri
 
 async function overview(client: Row) {
   const { data: orgs, error } = await client.from("organisations")
-    .select("id, name, hosting, region, project_ref, state, step, error, server_version, upgrades, suspended_at, suspended_note, licensed_until, admin_email, connection_id, server_secret_hash, created_at, addresses(count)")
+    .select("id, name, hosting, region, project_ref, state, step, error, server_version, upgrades, suspended_at, suspended_note, licensed_until, admin_email, connection_id, server_secret_hash, created_at, attempts, addresses(count), connections(lost_at)")
     .order("name");
   if (error) throw error;
   const { data: codes, error: codesError } = await client.from("setup_codes")
     .select("code_hash, note, expires_at, used_at, revoked_at, created_at, setups(organisation_name, email)")
     .order("created_at", { ascending: false });
   if (codesError) throw codesError;
+  const { data: latestRelease } = await client.from("server_releases").select("version").order("version", { ascending: false }).limit(1).maybeSingle();
   // Each organisation's latest day of storage, for the list.
   const since = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
   const { data: recent, error: recentError } = await client.from("usage_days").select("*").gte("day", since).order("day");
   if (recentError) throw recentError;
   const latest = new Map<string, Row>((recent ?? []).map((d: Row) => [d.organisation_id, d]));
   return json({
+    // The newest server release, which organisations with automatic upgrades are brought to.
+    latestVersion: latestRelease?.version ?? null,
     organisations: (orgs ?? []).map((o: Row) => ({
       id: o.id, name: o.name, hosting: o.hosting, region: o.region, projectRef: o.project_ref, state: o.state, step: o.step,
-      error: o.state === "failed" ? o.error : null, serverVersion: o.server_version, upgrades: o.upgrades,
+      // A setup that stopped, or an upgrade that keeps failing while it goes on working on the release it had.
+      error: o.state === "failed" || o.state === "ready" ? o.error : null, attempts: o.attempts ?? 0,
+      // Partway through an upgrade: its database may be on the new release and its functions not yet.
+      upgrading: o.state === "ready" && !!o.step,
+      connectionLost: !!o.connections?.lost_at,
+      serverVersion: o.server_version, upgrades: o.upgrades,
       suspendedAt: o.suspended_at, suspendedNote: o.suspended_note, licensedUntil: o.licensed_until, adminEmail: o.admin_email,
       // Whether the directory can tell its server it was switched off (through a connection), and whether the server
       // tells the directory who it invites.
@@ -226,10 +239,38 @@ async function change(client: Row, who: Owner, org: Row, body: Row): Promise<Res
       return json({ message: until ? `"${org.name}" is paid for to the end of ${body.day}.` : `"${org.name}" has no end date.` });
     }
     case "retry": {
+      // A failing upgrade is tried again at once, from the step it stopped at; the organisation stays ready meanwhile.
+      if (org.state === "ready" && (org.step || org.error)) {
+        await save({ attempts: 0, error: null });
+        await log(client, who, "retried", org.id, { step: org.step, upgrade: true });
+        return json({ message: org.upgrades === "auto"
+          ? `"${org.name}"'s upgrade will be tried again within a minute.`
+          : `"${org.name}"'s error is cleared, but its upgrades are by hand, so nothing is tried until they are automatic.` });
+      }
       if (org.state !== "failed") return json({ error: `"${org.name}" hasn't stopped, so there is nothing to try again.` }, 409);
       await save({ state: "setting_up", attempts: 0, error: null });
       await log(client, who, "retried", org.id, { step: org.step });
       return json({ message: `"${org.name}" will be tried again within a minute.` });
+    }
+    case "upgrades": {
+      if (body.mode !== "auto" && body.mode !== "manual") return json({ error: "Choose automatic or by hand." }, 400);
+      if (org.state !== "ready") return json({ error: `"${org.name}" isn't set up yet, so its upgrades can't be changed.` }, 409);
+      if (org.upgrades === body.mode) return json({ error: `"${org.name}"'s upgrades are already ${body.mode === "auto" ? "automatic" : "by hand"}.` }, 409);
+      await save({ upgrades: body.mode, attempts: 0 });
+      await log(client, who, "upgrades_changed", org.id, { mode: body.mode });
+      if (body.mode === "auto") return json({ message: `"${org.name}" is brought to each server release from now on, starting within a minute if it is behind.` });
+      return json({ message: org.step
+        ? `"${org.name}"'s upgrades are by hand now. It stopped partway through one, so deploy the rest of that release to it by hand.`
+        : `"${org.name}"'s upgrades are by hand now. New server releases leave it alone.` });
+    }
+    case "reconnect_link": {
+      if (org.hosting !== "own" || !org.connection_id) return json({ error: `"${org.name}" doesn't run on its own Supabase, so there is nothing to reconnect.` }, 409);
+      const token = randomToken(32);
+      const expiresAt = new Date(Date.now() + RECONNECT_DAYS * 86_400_000).toISOString();
+      // A new link replaces any earlier one.
+      await save({ reconnect_hash: await sha256(token), reconnect_expires_at: expiresAt });
+      await log(client, who, "reconnect_link_made", org.id);
+      return json({ link: `${ownUrl()}/functions/v1/supabase_connect?reconnect=${token}`, expiresAt });
     }
     case "storage_adjust": {
       const gb = body.gb;

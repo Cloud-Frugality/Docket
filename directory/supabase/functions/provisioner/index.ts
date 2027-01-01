@@ -4,9 +4,10 @@
 //
 // A run works for about 40 seconds. Waiting on Supabase (a new project starting) moves on to the next
 // organisation; anything that throws is tried again next minute, and a setup that fails MAX_ATTEMPTS
-// times in a row at one step is marked failed for someone to look at.
+// times in a row at one step is marked failed for someone to look at. An upgrade that fails that often keeps
+// its error for Docket Admin and is tried hourly after (upgradeDue).
 import { cronAuthorized, db, json } from "../_shared/base.ts";
-import { adjustmentGb, HOSTED_GB_PER_PERSON, isOff, MAX_ATTEMPTS, stepAfter, usageDue, type Step } from "../_shared/rules.ts";
+import { adjustmentGb, HOSTED_GB_PER_PERSON, isOff, MAX_ATTEMPTS, stepAfter, upgradeDue, usageDue, type Step } from "../_shared/rules.ts";
 import { accessToken, runSql } from "../_shared/supabase-api.ts";
 import { type Release, runStep } from "./steps.ts";
 
@@ -141,8 +142,10 @@ async function nextOrganisation(client: Row, version: string, seen: Set<string>)
     .not("id", "in", skip).order("updated_at").limit(1);
   if (building?.length) return building[0];
   const { data: behind } = await client.from("organisations").select("*").eq("state", "ready").eq("upgrades", "auto")
-    .or(`server_version.is.null,server_version.neq.${version}`).not("id", "in", skip).order("updated_at").limit(1);
-  return behind?.[0] ?? null;
+    .or(`server_version.is.null,server_version.neq.${version}`).not("id", "in", skip).order("updated_at").limit(50);
+  // One that keeps failing waits an hour between tries.
+  const now = new Date();
+  return (behind ?? []).find((o: Row) => upgradeDue(o.attempts ?? 0, o.updated_at, now)) ?? null;
 }
 
 /** Runs one organisation's steps until it is done, must wait, fails or the time is up. */

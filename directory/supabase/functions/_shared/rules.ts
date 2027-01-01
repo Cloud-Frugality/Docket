@@ -116,6 +116,19 @@ export function changedFunctions<T extends { slug: string; hash: string }>(deplo
   return release.filter((f) => deployed[f.slug] !== f.hash);
 }
 
+// An upgrade applies a release's migrations, then deploys its functions, so for a moment (or longer, if the
+// functions step fails) a server runs the new database under the old functions. A migration that drops or renames
+// what they use, or tightens a column, breaks them meanwhile.
+const BREAKING = /\b(drop\s+(table|column|function|view|type|schema)|rename\s+(column\s+\S+\s+)?to|alter\s+column\s+\S+\s+(set\s+not\s+null|type|set\s+data\s+type))\b/i;
+
+/** The lines of a migration that can break the release before it, as written (comments left out). */
+export function breakingStatements(sql: string): string[] {
+  return sql.split(/\r?\n/)
+    .map((line) => line.replace(/--.*$/, "").trim())
+    .filter((line) => BREAKING.test(line))
+    .map((line) => (line.length > 120 ? line.slice(0, 119) + "\u2026" : line));
+}
+
 /** A release's version is when it was made, so the newest sorts last. */
 export function releaseVersion(at: Date): string {
   return at.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
@@ -128,6 +141,30 @@ export function sqlText(s: string): string {
 
 // After this many failures in a row at one step, a setup stops and waits for someone to look.
 export const MAX_ATTEMPTS = 5;
+
+// An upgrade that keeps failing is tried every minute MAX_ATTEMPTS times, then once an hour, while the
+// organisation goes on working on the release it had. Docket Admin shows it, and Retry tries it at once.
+export const UPGRADE_RETRY_MS = 3600_000;
+
+/** Whether an upgrade that has failed `attempts` times in a row, the last at `lastTried`, is due another try. */
+export function upgradeDue(attempts: number, lastTried: string, now: Date): boolean {
+  return attempts < MAX_ATTEMPTS || now.getTime() - Date.parse(lastTried) >= UPGRADE_RETRY_MS;
+}
+
+// A connection whose refresh Supabase refuses has been taken away: the client removed Docket's app from their
+// Supabase organisation, or the grant ended. It is asked again at most once an hour; a refresh that works brings it back.
+export const LOST_RETRY_MS = 3600_000;
+
+/** Whether Supabase's answer to a refresh says the grant is gone, not that Supabase is having trouble. */
+export const refreshRefused = (status: number) => status === 400 || status === 401;
+
+/** Whether a lost connection, last tried at `triedAt`, may be tried again. */
+export function lostTryDue(triedAt: string | null, now: Date): boolean {
+  return triedAt === null || now.getTime() - Date.parse(triedAt) >= LOST_RETRY_MS;
+}
+
+// A reconnect link Docket Admin gives an organisation on its own Supabase works this long.
+export const RECONNECT_DAYS = 7;
 
 // ---- Switching an organisation off ----
 

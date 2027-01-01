@@ -1,6 +1,7 @@
 // Supabase's Management API, as Docket's OAuth app: in Docket's own organisation for hosted clients,
 // or in a client's for one that brings their own. The tokens are refreshed here as they run out.
 import { open, seal } from "./seal.ts";
+import { lostTryDue, refreshRefused } from "./rules.ts";
 
 const API = "https://api.supabase.com";
 
@@ -42,14 +43,37 @@ export const sealedTokens = async (t: Tokens) => ({
   expires_at: new Date(Date.now() + t.expires_in * 1000).toISOString(),
 });
 
+/** Docket's access to a Supabase organisation was taken away; nothing there can be done until it is given back. */
+export class ConnectionLost extends Error {
+  constructor(hosting: boolean) {
+    super(hosting
+      ? "Docket's access to its own Supabase organisation was taken away. Connect it again: directory-admin.mjs connect-hosting."
+      : "Docket's access to their Supabase organisation was taken away. Send them a reconnect link from Docket Admin.");
+  }
+}
+
 /** A working access token for a connection, refreshed first when it has under five minutes left. */
 // deno-lint-ignore no-explicit-any
 export async function accessToken(client: any, connectionId: string): Promise<string> {
   const { data: c, error } = await client.from("connections").select("*").eq("id", connectionId).single();
   if (error || !c) throw new Error(`No connection ${connectionId}.`);
-  if (new Date(c.expires_at).getTime() - Date.now() > 5 * 60_000) return open(c.access_token);
-  const fresh = await oauthToken({ grant_type: "refresh_token", refresh_token: await open(c.refresh_token) });
-  const { error: saveError } = await client.from("connections").update(await sealedTokens(fresh)).eq("id", connectionId);
+  const hosting = c.purpose === "hosting";
+  // Lost: Supabase isn't asked again until an hour has passed.
+  if (c.lost_at && !lostTryDue(c.lost_tried_at, new Date())) throw new ConnectionLost(hosting);
+  if (!c.lost_at && new Date(c.expires_at).getTime() - Date.now() > 5 * 60_000) return open(c.access_token);
+  let fresh;
+  try {
+    fresh = await oauthToken({ grant_type: "refresh_token", refresh_token: await open(c.refresh_token) });
+  } catch (err) {
+    if (err instanceof ApiError && refreshRefused(err.status)) {
+      const now = new Date().toISOString();
+      await client.from("connections").update({ lost_at: c.lost_at ?? now, lost_tried_at: now }).eq("id", connectionId);
+      throw new ConnectionLost(hosting);
+    }
+    throw err;
+  }
+  const { error: saveError } = await client.from("connections").update({ ...(await sealedTokens(fresh)), lost_at: null, lost_tried_at: null })
+    .eq("id", connectionId);
   if (saveError) throw saveError;
   return fresh.access_token;
 }

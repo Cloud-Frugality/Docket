@@ -2,12 +2,16 @@
 // Bundle the server as committed into a release for the directory, which builds each hosted or connected
 // organisation's server from it and brings those with automatic upgrades up to it.
 //
-//   DIRECTORY_REF=<ref> node scripts/server-release.mjs [--dry-run]
+//   DIRECTORY_REF=<ref> node scripts/server-release.mjs [--dry-run] [--breaking]
 //
 // A release is one JSON file: every migration (its own begin; and commit; lines taken out, as the
 // provisioner wraps each in one transaction with its record), every function's files as deploy-fn.mjs
 // sends them with a hash of them, and the auth settings every server shares, read from the live project.
 // --dry-run writes it to the temp folder and uploads nothing.
+//
+// An upgrade runs the new migrations before it deploys the new functions, so meanwhile each server runs the new
+// database under the last release's functions. A new migration that drops, renames or tightens what they use is
+// refused unless --breaking is given, once that has been checked (breakingStatements).
 //
 // Needs SUPABASE_ACCESS_TOKEN. The live NTT project is still deployed by hand, as before.
 
@@ -18,9 +22,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { functionFiles, NO_VERIFY_JWT } from './fn-files.mjs'
 import { call, directoryRef, fail, mgmt, projectKeys, rest } from './supabase-calls.mjs'
+import { breakingStatements } from '../directory/supabase/functions/_shared/rules.ts'
 
 const LIVE = 'mdnvkqqcgxbueqfekigg'
 const dryRun = process.argv.includes('--dry-run')
+const breaking = process.argv.includes('--breaking')
 
 if (execFileSync('git', ['status', '--porcelain', '--', 'supabase'], { encoding: 'utf8' }).trim())
   fail('supabase/ has uncommitted changes. Commit them first: a release is what is committed.')
@@ -66,6 +72,21 @@ if (dryRun) {
 
 const ref = directoryRef()
 const { service } = projectKeys(ref)
+
+// The migrations new since the last release, checked for what would break its functions during an upgrade.
+const [last] = rest(ref, service, 'GET', 'server_releases?select=version,path&order=version.desc&limit=1') ?? []
+if (last) {
+  const before = call('GET', `https://${ref}.supabase.co/storage/v1/object/server-releases/${last.path}`, service)
+  const had = new Set((before?.migrations ?? []).map((m) => m.version))
+  const risky = migrations.filter((m) => !had.has(m.version))
+    .map((m) => ({ m, lines: breakingStatements(m.sql) })).filter((r) => r.lines.length > 0)
+  if (risky.length && !breaking) {
+    console.error('These new migrations drop, rename or tighten something. Until each server\'s upgrade deploys the new')
+    console.error(`functions, the ones from ${last.version} run against them:`)
+    for (const { m, lines } of risky) for (const line of lines) console.error(`  ${m.version}_${m.name}: ${line}`)
+    fail('Check the last release\'s functions don\'t use what they change, then run again with --breaking.')
+  }
+}
 const path = `${version}.json`
 call('POST', `https://${ref}.supabase.co/storage/v1/object/server-releases/${path}`,
   { ...service, 'Content-Type': 'application/json', 'x-upsert': 'true' }, text)

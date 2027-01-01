@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   aalOf, callerAddress, changedFunctions, countedAs, cleanAddresses, cleanDomain, cleanEmail, cleanName, domainOf, isOff, isPublicDomain, licencePayload, missCounts, lookupStep, EMAIL_CODES, MISSES_AN_HOUR, normaliseCode, personName, widerBlock,
   paidUntil, pendingMigrations, releaseVersion, setupCode, sqlText, stepAfter, usageDue, adjustmentGb, cleanMonth, statement,
+  upgradeDue, refreshRefused, lostTryDue, MAX_ATTEMPTS, breakingStatements,
 } from "../../directory/supabase/functions/_shared/rules.ts";
 
 describe("cleanDomain", () => {
@@ -301,5 +302,56 @@ describe("storage", () => {
     expect(statement([day("2027-01-01", 650, 500)], "2027-01")).toMatchObject({ blocks: 0, extraBytes: 0, unbilledOverBytes: 150 * GB });
     expect(statement([day("2027-01-01", 650, null)], "2027-01")).toMatchObject({ blocks: 0, allowanceBytes: null, unbilledOverBytes: 0 });
     expect(statement([], "2027-01")).toMatchObject({ days: 0, blocks: 0 });
+  });
+});
+
+describe("upgrades and connections", () => {
+  const now = new Date("2027-01-01T12:00:00Z");
+  it("tries a failing upgrade every minute a few times, then hourly", () => {
+    expect(upgradeDue(0, "2027-01-01T11:59:00Z", now)).toBe(true);
+    expect(upgradeDue(MAX_ATTEMPTS - 1, "2027-01-01T11:59:00Z", now)).toBe(true);
+    expect(upgradeDue(MAX_ATTEMPTS, "2027-01-01T11:30:00Z", now)).toBe(false);
+    expect(upgradeDue(MAX_ATTEMPTS, "2027-01-01T11:00:00Z", now)).toBe(true);
+  });
+  it("counts only a refused refresh as access taken away", () => {
+    expect(refreshRefused(400)).toBe(true);
+    expect(refreshRefused(401)).toBe(true);
+    expect(refreshRefused(429)).toBe(false);
+    expect(refreshRefused(500)).toBe(false);
+    expect(refreshRefused(503)).toBe(false);
+  });
+  it("asks again about a lost connection at most hourly", () => {
+    expect(lostTryDue(null, now)).toBe(true);
+    expect(lostTryDue("2027-01-01T11:30:00Z", now)).toBe(false);
+    expect(lostTryDue("2027-01-01T11:00:00Z", now)).toBe(true);
+  });
+});
+
+describe("breakingStatements", () => {
+  it("finds what drops, renames or tightens what the old functions use", () => {
+    const sql = [
+      "alter table public.files add column note text;",
+      "alter table public.files drop column old_note;",
+      "-- drop table public.gone; only a comment",
+      "drop function if exists public.f(uuid);",
+      "alter table public.files rename column a to b;",
+      "alter table public.files rename to documents;",
+      "alter table public.files alter column note set not null;",
+      "alter table public.files alter column size type bigint;",
+      "drop policy if exists p on public.files;",
+      "drop trigger if exists t on public.files;",
+      "create or replace function public.g() returns void language sql as $$ select 1 $$;",
+    ].join("\n");
+    expect(breakingStatements(sql)).toEqual([
+      "alter table public.files drop column old_note;",
+      "drop function if exists public.f(uuid);",
+      "alter table public.files rename column a to b;",
+      "alter table public.files rename to documents;",
+      "alter table public.files alter column note set not null;",
+      "alter table public.files alter column size type bigint;",
+    ]);
+  });
+  it("finds nothing in a migration that only adds", () => {
+    expect(breakingStatements("create table public.t (id uuid);\nalter table public.t add column n int;")).toEqual([]);
   });
 });

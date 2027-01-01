@@ -352,6 +352,24 @@ Where: `team_administration/storage.ts` (2026-12-31; found by the automatic revi
 Mistake: each day's row took extra storage as it stood when the night's count ran, so an admin could switch it on, upload, and switch it off before 03:00 UTC and the day showed as off. Saving it now raises `storage_extra_peak_gb`, and the night's count marks the day with the peak and starts it again from what is on, under one row lock (`note_extra_peak`, `take_extra_peak`).
 Where: `_shared/storage-night.ts`, `supabase/migrations/20270106000004_extra_storage_peak.sql` (2026-12-31; found by the automatic review of fb57795).
 
+## Releases and connections
+
+**A job that retries quietly must say so somewhere someone looks.**
+Mistake: an upgrade that kept failing was retried every minute for ever, but the owner overview showed an error only for a failed setup, so a server could sit on an old release with nobody knowing. The overview now gives every ready organisation's error, attempts and whether it stopped partway, and Docket Admin shows Upgrade Failing; after five tries it backs off to hourly.
+Where: `directory/.../owner/index.ts` `overview`, `provisioner/index.ts` `nextOrganisation`, `_shared/rules.ts` `upgradeDue` (2027-01-01).
+
+**Replace a row others point at in place; never delete it and insert a new one.**
+Mistake: connecting Docket's own Supabase organisation again deleted the hosting connection and inserted another, but every hosted organisation points at it, so once one existed the delete failed and Docket's access could never be renewed. Its tokens are now replaced in place, and a different Supabase organisation is refused while hosted organisations use the old one.
+Where: `directory/.../supabase_connect/index.ts` (2027-01-01).
+
+**A grant given back must reach what it replaces.**
+Mistake to avoid: a reconnect link lets whoever opens it pick a Supabase organisation on the consent screen. Before its tokens replace an organisation's connection, the grant must read that organisation's own project; anything else is refused, so a forwarded link gives nobody's access to anything new. The link is hashed, lasts 7 days, and is spent when used.
+Where: `directory/.../supabase_connect/index.ts` `startReconnect`, `owner/index.ts` `reconnect_link` (2027-01-01).
+
+**An upgrade is two steps, so a release must suit both sides of the gap.**
+Mistake: nothing stopped a release whose migrations dropped or renamed what the previous functions use, which would break every server between its migrations and its functions, or for good if the functions step kept failing. `server-release.mjs` now refuses such a migration unless `--breaking` is given, and the app's `Release.ps1` refuses to publish while any automatic server is behind or failing.
+Where: `scripts/server-release.mjs`, `_shared/rules.ts` `breakingStatements`; the Windows repo's `scripts/Release.ps1` (2027-01-01).
+
 ## Known open
 
 - Scan 1 F40: the `apply_template_everywhere` dry run counts records the caller can't see. Judged by design when it was fixed.
