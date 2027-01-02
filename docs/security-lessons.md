@@ -32,11 +32,11 @@ Where: `document_administration/access.ts` `handleAccess` (scan 1 F38; 41be9ca).
 
 **An answer must not tell a hidden thing's existence apart from a missing one.**
 Mistake: the unique-answer check compared across teams and locked folders and worked as a yes or no oracle, and MCP `create_board` gave a different error for a client id that existed but was hidden. Scope checks to what the caller sees and give one "not found" for both.
-Where: `custom_answer_taken` (`20261210000002_unique_answers.sql`), `mcp/tools.ts` `createBoard` (scan 1 F46, F49; 41be9ca).
+Where: `custom_answer_taken` (`20261210000002_unique_answers.sql`), `mcp/boards.ts` `createBoard` (scan 1 F46, F49; 41be9ca).
 
 **Assistants get no more than the app shows.**
 Mistake: MCP `list_board_people` returned the email of everyone who could see a board, which the app and `list_people` withhold. A new MCP tool starts from the app's read for the same thing.
-Where: `mcp/tools.ts` `listBoardPeople` (scan 1 F32; 41be9ca).
+Where: `mcp/boards.ts` `listBoardPeople` (scan 1 F32; 41be9ca).
 
 ## Ids and input
 
@@ -108,15 +108,15 @@ Where: `directory/supabase/functions/_shared/rules.ts` `lookupStep`, `EMAIL_CODE
 
 **One read budget per upload, shared through every nesting level, and charged even when a read is cut short.**
 Mistake: each nested message or embedded object got a fresh 64 MB budget, overlapping zip entries re-inflated without limit, and a cut-short read was not charged. Text extraction for assistants needs the same total budget.
-Where: `_shared/file-inspection.ts` `inspectOle`, `inspectZip`, `compound`; `_shared/file-text.ts` `officeText` (scan 1 F3, F4, F15, F34; 41be9ca).
+Where: `_shared/file-inspection.ts` `inspectOle`, `inspectZip`; `_shared/file-inspection-ole.ts` `compound`; `_shared/file-text.ts` `officeText` (scan 1 F3, F4, F15, F34; 41be9ca).
 
 **A chain read from a file can loop: track what was visited.**
 Mistake: OLE sector and mini-stream chains had no cycle check, so a few KB expanded to 64 MB per read.
-Where: `_shared/file-inspection.ts` `compound` (scan 1 F3; 41be9ca).
+Where: `_shared/file-inspection-ole.ts` `compound` (scan 1 F3; 41be9ca).
 
 **Bound every search to its range.**
 Mistake: `indexOf` from an offset scanned to the end of the file, so a PDF of many tiny strings made inspection quadratic.
-Where: `_shared/file-inspection.ts` `find` (scan 1 F8; 41be9ca).
+Where: `_shared/file-inspection-reading.ts` `find` (scan 1 F8; 41be9ca).
 
 **No regex with an open-ended run before something it requires, over a file's bytes.**
 Mistake: `pdfRefusal` matched `stream[^\r\n]*` then a line break across the whole PDF. On a last line of "stream" repeated with no break after it, each try ran to the end of the file and backed off a character at a time: a 1 MB line held the assistants' function for minutes (215 s in a test) before any deadline was set. Find the word and the next line break with `indexOf`, keeping the breaks already found so the search never goes over the same bytes twice.
@@ -124,11 +124,11 @@ Where: `_shared/file-text.ts` `pdfRefusal` (2026-12-29 change scan F2).
 
 **Read a format the way the program that opens it reads it.**
 Mistake: checks matched raw bytes or paths where Office and PDF readers do not: `.rels` matched case-sensitively, embedded objects found only under `embeddings/`, a hyperlink exemption matched anywhere in the tag, a PDF stream ended at the first `endstream` not its `/Length`, filter chains only inflated, RTF escapes and split groups not decoded, altChunk and Flat OPC `.xml` not opened, OpenDocument links not read, OLE inside OOXML not inspected, `EncryptedPackage` anywhere taken as "locked", uuencoded and TNEF email attachments not read. Before adding a check, find how the real reader locates the thing.
-Where: `_shared/file-inspection.ts` (scan 1 F9 to F14, F18, F19, F21, F25, F26, F31, F48; 41be9ca).
+Where: `_shared/file-inspection*.ts` (scan 1 F9 to F14, F18, F19, F21, F25, F26, F31, F48; 41be9ca).
 
 **A part that can't be fully read is a refusal, never a pass.**
 Mistake: a partly decoded stream or a filter the code didn't know was searched as it was and passed.
-Where: `_shared/file-inspection.ts` `inspectPdf` (scan 1 F12, F19; 41be9ca).
+Where: `_shared/file-inspection-pdf.ts` `inspectPdf` (scan 1 F12, F19; 41be9ca).
 
 **Switching one check off never switches off the others.**
 Mistake: with `contents` off, a file disguised as another kind skipped every other check. Sniff the real kind by its bytes and run its checks.
@@ -171,6 +171,10 @@ Where: `directory/.../provisioner/steps.ts` `runStep` (directory F1; e12699f).
 **A token or key never goes on a command line.**
 Mistake: `deploy-fn.mjs` and `check-migrations.mjs` passed the Supabase access token to curl as `-H "Authorization: Bearer ..."`, where any program or process audit log on the PC can read it. Headers go in a file only the user can read (`-H @file`, deleted after), as `supabase-calls.mjs` `call` does; a new script uses `call` or `mgmt`.
 Where: `scripts/deploy-fn.mjs`, `scripts/check-migrations.mjs` (scan 3 F23).
+
+**A shared file with code in it is never reached only by `import type`.**
+Mistake: splitting `document-handlers.ts` left it importing only a type from `document-checkout.ts` (`import type`). The bundler drops that import, but `fn-files.mjs` still lists the file, so `deploy-fn.mjs` reported drift for `audit_administration` though the deploy was right. Write it inline (`import { type Checkout }`), as `audit_administration/context.ts` does, so the file is bundled and verified.
+Where: `_shared/document-handlers.ts` (file splits, 2027-01-02).
 
 **Never build a query's filter syntax from typed or customer-chosen text.**
 Mistake: `directory-admin.mjs` put a typed organisation name inside a PostgREST `or=()` list, where a comma in the name (which a customer chooses) adds conditions, so `suspend`, `until`, `link` or `add-address` could act on another organisation. Look up with plain `eq` filters, whose value PostgREST takes whole, and refuse more than one match.
@@ -236,11 +240,11 @@ Where: `mcp/index.ts`, `_shared/mcp-protocol.ts` `boundedBody`, `_shared/mcp-too
 
 **Match a person by email only among the emails the caller may read.**
 Mistake: list_cards' `assignee` was matched against the real email of everyone on the board's cards, read with the service client, so a hit or a miss told a member whether a guessed address was a colleague's whose email Users and Teams would not show them. `withEmails` now leaves empty every email the caller can't read (`emailsShown`, `readableEmails`: everyone for a global admin, else people sharing a team), so such a guess gets the same "not one of" answer as an address that is nobody's. The same holds for assign, unassign and the audit log's `who`.
-Where: `mcp/tools.ts` `withEmails`, `emailsShown`; `_shared/mcp-tools.ts` `readableEmails`, `matchPeople` (scan 4 F30, F49).
+Where: `mcp/context.ts` `withEmails`, `emailsShown`; `_shared/mcp-tool-rules.ts` `readableEmails`, `matchPeople` (scan 4 F30, F49).
 
 **Never hand an untrusted file to a library that has no limit of its own: count what it would unpack first, and refuse what can't be counted.**
 Mistake: read_file passed a stored PDF straight to pdf.js, which unpacks any stream whole, so a page whose deflated contents unpack 1000 to 1 filled the worker's memory; once pdf.js has started nothing stops it. `pdfRefusal` now unpacks every deflate stream as pdf.js would (its header rule, packed twice, past an "endstream" hidden in the packed bytes) under `MAX_PDF_STREAM` and `MAX_PDF_UNPACKED`, and refuses encrypted PDFs and any naming LZW, run length, ASCII85, ASCIIHex or Crypt (with `#xx` read in names and object streams looked in), as their bytes can't be told apart. pdf.js then reads a page at a time up to a text limit.
-Where: `_shared/file-text.ts` `pdfRefusal`, `mcp/tools.ts` `pdfText` (scan 4 F36, scan 1 F33).
+Where: `_shared/file-text.ts` `pdfRefusal`, `mcp/files.ts` `pdfText` (scan 4 F36, scan 1 F33).
 
 **A name someone else chose is cleaned and cut on the server, not only where it is shown.**
 Mistake: an assistant app's name came straight from its own registration, of any length and with line breaks and hidden characters, into the Allow question, the connected apps list and the audit log's `targetName`; only the Windows app cleaned it before showing it, so the log, its CSV and any other reader got it raw. `appName` now turns control, format and line-separator characters, whitespace runs and double quotes into one space and cuts it to `APP_NAME_LIMIT` (100) characters, never through a character made of two, wherever the server reads it.
@@ -252,45 +256,45 @@ Where: migration `20270105000032_folder_depth_limit.sql`, `document_administrati
 
 **Take away what text never needs before giving a file to a library with no limits of its own.**
 Mistake: `pdfRefusal` counted only deflate, so a page or font stream marked DCT, JPX, JBIG2, CCITT or Brotli was unpacked by pdf.js to whatever size it claimed, and an indirect `/Filter 12 0 R` or a filter given as `/F` hid the name from a check of the stream's own dictionary. `withoutPictureFilters` overwrites every picture filter's name with X's of the same length wherever pdf.js would read it (so pdf.js passes those streams through), a packed object stream naming one is refused, Brotli is refused, and `pdfText` passes `maxImageSize`.
-Where: `_shared/file-text.ts` `withoutPictureFilters`, `pdfRefusal`, `PACKINGS`; `mcp/tools.ts` `pdfText` (scan 1 F33 / scan 4 F36).
+Where: `_shared/file-text.ts` `withoutPictureFilters`, `pdfRefusal`, `PACKINGS`; `mcp/files.ts` `pdfText` (scan 1 F33 / scan 4 F36).
 
 **A library that can't be stopped from inside gets a deadline from outside, checked each time it pauses.**
 Mistake: pdf.js had no time limit, so a PDF built to be slow held the mcp worker as long as it liked. `pdfText` races the load, each page and each text read against 20 seconds (`PDF_READ_MS`), then destroys the document. One long synchronous step still can't be cut short.
-Where: `mcp/tools.ts` `pdfText`, `byDeadline` (scan 1 F33 / scan 4 F36).
+Where: `mcp/files.ts` `pdfText`, `byDeadline` (scan 1 F33 / scan 4 F36).
 
 ## Upload inspection
 
 **Find where a tag ends the way a parser does: a ">" inside quotes does not end it. Refuse a tag whose attributes can't all be read, or a part that declares its own entities.**
 Mistake: `relationshipTags` cut each tag at its first ">", so `Target="https://evil.example/t.dotm#>"` lost its Target and the remote template passed.
-Where: `_shared/file-inspection.ts` `tagEnd`, `tagAttributes`, `tagsNamed`, `relationshipTags`, `inspectOfficeXml` (scan 3 F1).
+Where: `_shared/file-inspection-reading.ts` `tagEnd`, `tagAttributes`, `tagsNamed`, `relationshipTags`; `_shared/file-inspection.ts` `inspectOfficeXml` (scan 3 F1).
 
 **An XML prefix can be any length and any letters. Match elements and attributes by local name after any prefix.**
 Mistake: patterns allowed only 1 to 64 ASCII characters before the colon, so a 65-letter or accented prefix hid a Relationship tag or an OpenDocument `href`.
-Where: `_shared/file-inspection.ts` `PREFIX`, `ODF_LINK`, `attributeValues` (scan 3 F14, F15).
+Where: `_shared/file-inspection-reading.ts` `PREFIX`, `attributeValues`; `_shared/file-inspection.ts` `ODF_LINK` (scan 3 F14, F15).
 
 **Decode references as the reader does: XML takes any number of digits; HTML also takes them without ";" and by name.**
 Mistake: `xmlPlain` took at most 7 digits, so `&#00000104;ttps:` was not decoded, and web pages Word imports were decoded as XML, missing `&#92` and `&bsol;`.
-Where: `_shared/file-inspection.ts` `xmlPlain`, `htmlPlain`, `chunkFindings` (scan 3 F3).
+Where: `_shared/file-inspection-reading.ts` `xmlPlain`, `htmlPlain`; `_shared/file-inspection.ts` `chunkFindings` (scan 3 F3).
 
 **Read text in the encoding it is in, and refuse what can't be read with confidence (four-byte text, zero bytes in one-byte text, a declared encoding that isn't the one read).**
 Mistake: OpenDocument parts and imported web pages were read as latin1 only, so a UTF-16 part hid every link from the checks and still counted as read.
-Where: `_shared/file-inspection.ts` `encodingOf`, `decodedText`, `soundText`, `zipPieces`, `chunkFindings` (scan 3 F13, F21).
+Where: `_shared/file-inspection-reading.ts` `encodingOf`, `decodedText`, `soundText`, `zipPieces`; `_shared/file-inspection.ts` `chunkFindings` (scan 3 F13, F21).
 
 **A limit that stops a read means the rest is unread: refuse it, never check the part that was read as if it were all.**
 Mistake: a PDF object stream that unpacked past 64 MB was cut at the limit and scanned as complete, so a script after the cut passed. A presentation object cut at the budget was taken as whole too.
-Where: `_shared/file-inspection.ts` `inspectPdf`, `presentationObjects` (scan 3 F4).
+Where: `_shared/file-inspection-pdf.ts` `inspectPdf`; `_shared/file-inspection-ole.ts` `presentationObjects` (scan 3 F4).
 
 **Find objects the way the reader reaches them. If it goes by offset, look at every offset, not only where a record walk lands.**
 Mistake: PowerPoint opens embedded objects and VBA storages by their offset, but the check walked records in order, so one tucked inside an unknown atom's bytes was never seen.
-Where: `_shared/file-inspection.ts` `presentationObjects` (scan 3 F6).
+Where: `_shared/file-inspection-ole.ts` `presentationObjects` (scan 3 F6).
 
 **PDF tokens may be separated by any whitespace or comment. Never match a token sequence with exactly one space.**
 Mistake: `holdsObjects` wanted one byte of whitespace between the generation number and `obj`, so `5 0\r\nobj` inside a fake image stream was skipped.
-Where: `_shared/file-inspection.ts` `holdsObjects` (scan 3 F19).
+Where: `_shared/file-inspection-pdf.ts` `holdsObjects` (scan 3 F19).
 
 **A field filled in by another field can't be checked: refuse a fetching field whose name or address contains one, and give text after a nested field back to the outer one.**
 Mistake: rich text fields were split at every nested `\fldinst`, so `INCLUDEPICTURE "{QUOTE "\\server\x.png"}"` was read as an empty address plus a harmless QUOTE.
-Where: `_shared/file-inspection.ts` `rtfWalk`, `rtfInstructions`, `rtfFieldsFetch` (scan 3 F7).
+Where: `_shared/file-inspection-rtf.ts` `rtfWalk`, `rtfInstructions`, `rtfFieldsFetch` (scan 3 F7).
 
 **A file inside a file gets every check it would get uploaded on its own: email attachments (.eml and .msg), files in a zip, Office documents embedded in older ones. Refuse macro-enabled Office kinds by name, and archives that can't be opened.**
 Mistake: attachments were only checked by name, and only attached messages were opened, so a .docm, a .doc with macros, a PDF with JavaScript or a zip with an .exe in an email passed. A .docx embedded in a .doc as a `Package` stream was never opened.
@@ -298,27 +302,27 @@ Where: `_shared/file-inspection.ts` `attachedFindings`, `nestedZipFindings`, `na
 
 **Every format that can run something needs its own check, plain text included: SYLK and DDE in CSV and text, DDE links in .xlsx and .xls, Basic kept inline in OpenDocument.**
 Mistake: CSV and text were only checked for zero bytes, `xl/externalLinks` and SUPBOOK records were never read, and OpenDocument macros were only looked for in the `Basic/` and `Scripts/` folders.
-Where: `_shared/file-inspection.ts` `sheetTextFindings`, `asWhatItIs`, `DDE_LINK`, `workbookFindings`, `ODF_SCRIPT` (scan 3 F11, F12, F20, F22).
+Where: `_shared/file-inspection.ts` `sheetTextFindings`, `asWhatItIs`, `DDE_LINK`, `ODF_SCRIPT`; `_shared/file-inspection-ole.ts` `workbookFindings` (scan 3 F11, F12, F20, F22).
 
 **Never let a pattern search to the end of the text from each of many starts. Scan by hand, or bound each search, and refuse a value that doesn't end inside the bound.**
 Mistake: `pdfInflations` matched `\[[^\]]*\]` after every `/Filter[`, so a PDF of many unclosed `/Filter[` took time that grew with the square of its size.
-Where: `_shared/file-inspection.ts` `pdfInflations` (the 2026-12-28 11:55:01 change scan, F1).
+Where: `_shared/file-inspection-pdf.ts` `pdfInflations` (the 2026-12-28 11:55:01 change scan, F1).
 
 **Read a stream's filter under every key the reader takes it from: pdf.js takes `/F` as well as `/Filter`.**
 Mistake: upload inspection read only `/Filter`, so an object stream packed with `/F /FlateDecode` was read without unpacking and a script inside passed; Brotli wasn't on the filter list, so a Brotli object stream was read as plain bytes.
-Where: `_shared/file-inspection.ts` `pdfInflations`, `PDF_FILTERS` (scan 1 F33 follow-on).
+Where: `_shared/file-inspection-pdf.ts` `pdfInflations`, `PDF_FILTERS` (scan 1 F33 follow-on).
 
 **Read every record that can start another program, not only the one that usually comes first.**
 Mistake: a .xls workbook's DDE and OLE names (EXTERNNAME) were never read; only a SUPBOOK with no sheets was refused, so a DDE name under a link listing sheets, or in a BIFF5 workbook with no SUPBOOK, passed.
-Where: `_shared/file-inspection.ts` `workbookFindings` (scan 1 F50 / scan 3 F20).
+Where: `_shared/file-inspection-ole.ts` `workbookFindings` (scan 1 F50 / scan 3 F20).
 
 **A file packaged or embedded in an older Office file is unwrapped and held to the checks it would face on its own.**
 Mistake: a Packager stream (`\x01Ole10Native`) was only searched for program names and `CONTENTS` streams (Acrobat's embedded PDF) were never opened, so a PDF with a script or a document with macros inside a .doc or .xls passed.
-Where: `_shared/file-inspection.ts` `packagedFile`, `inspectOle` (scan 3 F10).
+Where: `_shared/file-inspection-ole.ts` `packagedFile`; `_shared/file-inspection.ts` `inspectOle` (scan 3 F10).
 
 **Follow the reader's own index as well as scanning every offset: a scan that tests a record head can miss heads the reader accepts.**
 Mistake: `presentationObjects` tried every offset but only for heads 0x0000 and 0x0010, so an object PowerPoint's persist directory points to under another head was never opened. It now also follows Current User, each edit and each record directory, and reads an unknown head both compressed and plain.
-Where: `_shared/file-inspection.ts` `persistOffsets`, `presentationObjects` (scan 3 F6).
+Where: `_shared/file-inspection-ole.ts` `persistOffsets`, `presentationObjects` (scan 3 F6).
 
 ## Copy
 
@@ -330,11 +334,11 @@ Where: `document_administration/folders.ts`, `_shared/document-folders.ts` `fold
 
 **Every way bytes get into storage is gated, not just upload.**
 Mistake: a storage limit checked only at the upload address would still let a full organisation grow its bill by copying files, which writes a new object without any upload. `storageRefusal` now gates `document_upload_url`, `document_upload_urls`, `register_document` and `copy_document`; a new way in needs it too.
-Where: `_shared/document-handlers.ts`, `_shared/document-actions.ts`, `_shared/storage-use.ts` (2026-12-31).
+Where: `_shared/document-uploads.ts`, `_shared/document-actions.ts`, `_shared/storage-use.ts` (2026-12-31).
 
 **A declared size is the caller's word; the stored size decides.**
 Mistake: the upload address takes the size the app says. A caller could say 1 KB and put 50 MB. `register_document` checks again with the object's real size and drops the object when it is refused.
-Where: `_shared/document-handlers.ts` (2026-12-31).
+Where: `_shared/document-uploads.ts` (2026-12-31).
 
 **Agreeing to pay is for global admins only, and a counter that bills is kept by the database.**
 Mistake to avoid: extra storage is a bill, so `save_extra_storage` and the storage read are global admins' alone, logged with who and when. The total is a trigger on `file_versions`, recounted nightly under a row lock, never a sum the functions keep, so a failed request can't leave it wrong. The new tables have RLS on and no policies, and their functions are executable by the service role only.

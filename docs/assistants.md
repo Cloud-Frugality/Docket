@@ -16,4 +16,4 @@ Read this before working on assistants and `mcp`. The rules in `CLAUDE.md` hold 
 - `audit.read` also gives `get_insights` (`readDashboard`, for everything or a team, by the same readers as the Insights page; a heavy read token; its own `audit_viewed` line names the app) and `get_storage_use` (`team_administration`'s `readStorage`, global admins only; logged `assistant_searched`).
 - Searches, connecting and disconnecting are logged (kind `assistant`); every change adds `assistant_changed` naming the app.
 - Text people wrote is marked as content (`asContent`, `CONTENT_NOTE`). Every read takes a token; a batch holds 20 messages.
-- `_shared/assistants.ts`, `mcp-protocol.ts`, `mcp-tools.ts`, `file-text.ts`.
+- `_shared/assistants.ts`, `mcp-protocol.ts`, `mcp-tools.ts`, `mcp-tool-args.ts`, `mcp-tool-rules.ts`, `file-text.ts`.

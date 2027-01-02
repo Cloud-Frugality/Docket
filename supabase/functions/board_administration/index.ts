@@ -11,7 +11,7 @@ import { HEAVY_READS, MUTATIONS, READS } from "./actions.ts";
 // who may do what is each board's own list, with its team's admins and the global admins over it
 // (boards.ts), and every handler reads the board with the caller's level before it does anything. The
 // handlers are beside this file: setup.ts (boards, columns, labels, fields, access, templates), cards.ts,
-// news.ts and files.ts.
+// card-reads.ts, comments.ts, news.ts and files.ts.
 
 Deno.serve((request) =>
   withAuthorizedCaller(request, async ({ request, serviceClient, callerId }) => {

@@ -3,18 +3,12 @@
 // checklist and files, pages of comments and the search.
 import { describe, expect, it } from 'vitest'
 import {
-  addRefusal,
   ARCHIVED_BOARD,
   ARCHIVED_CARD,
   boardLevel,
   columnFullText,
-  copiedAnswers,
-  copyTitle,
   COMMENT_ONLY_BOARD,
-  filesText,
-  heldIn,
   homeSeen,
-  leaveRefusal,
   levelRefusal,
   MANAGERS_DELETE_CARDS,
   MANAGERS_ONLY,
@@ -24,29 +18,39 @@ import {
   mayEditComment,
   parseAccessEntries,
   parseArchiveDays,
-  parseBefore,
+  parseColumns,
+  reaches,
+  STALE_CARD,
+  VIEW_ONLY_BOARD,
+  type BoardCaller,
+} from '../../supabase/functions/_shared/boards.ts'
+import {
+  addRefusal,
+  copiedAnswers,
+  heldIn,
+  leaveRefusal,
   parseCardAnswers,
+  parseFieldRules,
+  rulesFromTemplate,
+  setColumnStates,
+  shownAnswers,
+  storedFieldRules,
+  takenText,
+  templateOf,
+  uniqueAnswers,
+} from '../../supabase/functions/_shared/board-fields.ts'
+import {
+  copyTitle,
+  filesText,
+  parseBefore,
   parseCardSearch,
   parseChecklist,
-  parseColumns,
-  parseFieldRules,
   parseNewFileIds,
   parseRevision,
   parseSince,
   parseToday,
-  reaches,
-  rulesFromTemplate,
-  setColumnStates,
-  shownAnswers,
-  STALE_CARD,
-  storedFieldRules,
-  takenText,
-  templateOf,
   threadPage,
-  uniqueAnswers,
-  VIEW_ONLY_BOARD,
-  type BoardCaller,
-} from '../../supabase/functions/_shared/boards.ts'
+} from '../../supabase/functions/_shared/board-cards.ts'
 import { cardCreatedText, commentEditedText } from '../../supabase/functions/_shared/board-audit.ts'
 import type { CategoryField } from '../../supabase/functions/_shared/document-fields.ts'
 

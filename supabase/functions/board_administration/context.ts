@@ -10,9 +10,9 @@ import { clientsFor, engagementsFor } from "../_shared/document-access-load.ts";
 import { callerTeams } from "../_shared/permissions.ts";
 import { stageFacts, type StageFacts } from "../_shared/card-status.ts";
 import {
-  ARCHIVED_BOARD, ARCHIVED_CARD, boardLevel, homeSeen, levelRefusal, reaches, storedFieldRules, type AccessEntry, type AccessKind, type BoardCaller,
-  type BoardLevel, type FieldRules,
+  ARCHIVED_BOARD, ARCHIVED_CARD, boardLevel, homeSeen, levelRefusal, reaches, type AccessEntry, type AccessKind, type BoardCaller, type BoardLevel,
 } from "../_shared/boards.ts";
+import { storedFieldRules, type FieldRules } from "../_shared/board-fields.ts";
 
 // Boards: what every handler here is given, and how a board or a card is read for the caller. Who may do
 // what is boardLevel (boards.ts): a board is read here once, with the caller's level on it, before anything
@@ -20,6 +20,8 @@ import {
 // them, whatever its list says and whoever they are: the same rule the Documents page reads by.
 
 export type Row = Record<string, unknown>;
+
+export const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
 
 export interface BoardContext {
   request: Request;

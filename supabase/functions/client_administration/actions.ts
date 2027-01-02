@@ -21,16 +21,13 @@ import { BIG_DELETE_VERSIONS } from "../_shared/jobs.ts";
 import { queueJob } from "../_shared/job-store.ts";
 import { checkFormAnswers, loadLayout } from "../_shared/form-field-sets.ts";
 import { shownStandard, standardColumns, standardFromRow, standardToRow } from "../_shared/form-fields.ts";
+import { handleDeleteDocument, handlePurgeDocument, handleRestoreDocument, handleUpdateDocument } from "../_shared/document-handlers.ts";
 import {
-  handleDeleteDocument,
   handleDocumentUploadUrl,
   handleDocumentUploadUrls,
-  handlePurgeDocument,
   handleRegisterDocument,
   handleRegisterDocuments,
-  handleRestoreDocument,
-  handleUpdateDocument,
-} from "../_shared/document-handlers.ts";
+} from "../_shared/document-uploads.ts";
 
 // Clients: every handler, apart from the entry (index.ts), so the mcp function can run one as the person,
 // as the function does.

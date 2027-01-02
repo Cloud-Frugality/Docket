@@ -11,22 +11,26 @@ import {
 } from '../../supabase/functions/_shared/mcp-protocol.ts'
 import {
   abilityOf,
-  answersByKey,
   assistantInstructions,
-  auditEntry,
-  boardPeopleListed,
-  cardLink,
-  cardsMatching,
   changesSomething,
-  fileLink,
-  imageType,
-  matchPeople,
-  readableEmails,
   MAX_AUDIT_DETAIL,
   MAX_REQUEST_BYTES,
   MAX_NEW_CARDS,
   MAX_UPLOAD_BYTES,
-  parseToolArgs,
+  TOOL_NAMES,
+  toolsFor,
+} from '../../supabase/functions/_shared/mcp-tools.ts'
+import { parseToolArgs } from '../../supabase/functions/_shared/mcp-tool-args.ts'
+import {
+  answersByKey,
+  auditEntry,
+  boardPeopleListed,
+  cardLink,
+  cardsMatching,
+  fileLink,
+  imageType,
+  matchPeople,
+  readableEmails,
   asContent,
   CONTENT_NOTE,
   pickAllByName,
@@ -36,10 +40,8 @@ import {
   stagesAfter,
   textPart,
   toBase64,
-  TOOL_NAMES,
-  toolsFor,
   uploadBytes,
-} from '../../supabase/functions/_shared/mcp-tools.ts'
+} from '../../supabase/functions/_shared/mcp-tool-rules.ts'
 import { ASSISTANT_ABILITIES, type AssistantAbility } from '../../supabase/functions/_shared/assistants.ts'
 
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e'

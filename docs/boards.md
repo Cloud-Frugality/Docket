@@ -6,7 +6,8 @@ Read this before working on boards. The rules in `CLAUDE.md` hold here too.
 
 - People see stages (messages and audit details say stage: "Stages saved.", "That stage is not one of this board's."); tables, code, parameters and error codes keep `column`.
 - Tables: `boards`, `board_columns`, `board_cards`, `board_labels` (a card's `label_ids`), `boards.fields`. A board may have a home: a client or engagement of its team.
-- `board_administration`: `index.ts`, `actions.ts` (`READS`, `MUTATIONS`; apart so access tests run handlers), `context.ts` (`callerOf`, `loadBoard`, `loadCard`, where every handler starts), `setup.ts`, `cards.ts`, `news.ts`, `files.ts`.
+- `board_administration`: `index.ts`, `actions.ts` (`READS`, `MUTATIONS`; apart so access tests run handlers), `context.ts` (`callerOf`, `loadBoard`, `loadCard`, where every handler starts), `setup.ts`, `cards.ts` (card and checklist changes), `card-reads.ts`, `comments.ts`, `news.ts`, `files.ts`.
+- Its rules, free of the database: `_shared/boards.ts` (who may do what, the board, its columns and labels), `_shared/board-fields.ts` (fields, their column rules, templates), `_shared/board-cards.ts` (cards, checklists, comments, files).
 - Not an access-role entity. No emails or alerts. Deleting a card or board is for good.
 
 ### Who may do what

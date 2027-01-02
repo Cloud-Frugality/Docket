@@ -1,6 +1,6 @@
 // Document rules shared by the engagement, client and feature request
 // attachments. Import-free so the tests run this file; the handlers that touch
-// the database are in document-handlers.ts.
+// the database are in document-handlers.ts and document-uploads.ts.
 
 import { DEFAULT_UPLOAD_RULES, uploadKindOf, uploadTypesPhrase, type UploadRules } from "./upload-rules.ts";
 

@@ -39,6 +39,9 @@ Each area's detailed rules are in its own file. Read the one for an area before 
 - Minimum code, nothing speculative: no unasked features, single-use abstractions or handling of impossible cases. In doubt about scope, ask.
 - Simplest version (owner rule): what a new developer would write and follow at a glance.
 - Comments sound like a person (owner rule): short, plain, say why. No dates, tickets, "owner request" tags, history, essays or grand wording.
+- Only what is needed (owner rule): suggest or do nothing that isn't necessary, and never make up a problem or a fix because one was asked for. If nothing is needed, say so and do nothing. What is put forward is honest, accurate, feasible and useful.
+- Findings checked by two (owner rule): every bug, performance or simplification finding is checked by two other agents, working apart, before it is reported; only what both confirm is put forward.
+- No file past 1,000 lines (owner rule): a change that takes one over splits it by area into modules beside it in the same change, and names the new files in the docs that name the old.
 - Touch only what you must; match the style. Remove what your change left unused; mention older dead code instead of removing it.
 - Lint: `oxlint` (`.oxlintrc.json`).
 
@@ -46,7 +49,7 @@ Each area's detailed rules are in its own file. Read the one for an area before 
 
 - Every function starts with `withAuthorizedCaller` (`_shared/serve.ts`), which also refuses a caller whose profile isn't active.
 - Mutations are a POST naming an `action`, through ONE `MUTATIONS` table binding action to handler and permission. Never key on the HTTP method.
-- A large function is split into files beside `index.ts`, which keeps auth, caller context and routing (`deploy-fn.mjs` ships siblings). `document_administration`: `reading.ts`, `lists.ts`, `reads.ts` (changes, download link, history, disposals, jobs), `approvals.ts`, `access.ts`, `folders.ts`, `file-changes.ts` (details, holds, check-out, batch). `team_administration`: `index.ts` (`READS`, `MUTATIONS`), `context.ts` (`TeamContext`), `teams.ts`, `organisation.ts`, `lists.ts`, `categories.ts`, `form-fields.ts`, `approvals.ts`, `templates.ts`. `board_administration`: see Boards.
+- A large function is split into files beside `index.ts`, which keeps auth, caller context and routing (`deploy-fn.mjs` ships siblings). `document_administration`: `reading.ts`, `lists.ts`, `reads.ts` (changes, download link, history, disposals, jobs), `approvals.ts`, `access.ts`, `folders.ts`, `file-changes.ts` (details, holds, check-out, batch). `team_administration`: `index.ts` (`READS`, `MUTATIONS`), `context.ts` (`TeamContext`), `teams.ts`, `organisation.ts`, `lists.ts`, `categories.ts`, `form-fields.ts`, `approvals.ts`, `templates.ts`. `mcp`: `tools.ts` (`RUNS`, `runTool`), `context.ts`, `files.ts`, `places.ts`, `boards.ts`, `people-and-audit.ts`. `board_administration`: see Boards.
 - Anything list-shaped filters, pages and counts at the query; whole-table reads page through `_shared/paging.ts`.
 - Fixed vocabularies: `_shared/vocabularies.ts`; the app keeps its copies in step.
 - **Rate limits**: one token per mutating request (`takeRateLimitToken`, fails open). Download links and reads walking the whole register take from the caller's read buckets (`takeDownloadToken`, `takeHeavyReadToken`), generous enough for anyone working by hand.
@@ -121,7 +124,7 @@ Each area's detailed rules are in its own file. Read the one for an area before 
 ## Documents
 
 - `files`: one row a file (place, lock, first uploader, a copy of the latest live version incl. `files.custom`, kept by `private.refresh_files`). `file_versions`: one a version (name, details, approval, hold, retention, bin). A file's id is the old `family_id`, a version's the old document id. `document_register` is every version with its place. A file moves with every version.
-- **Upload**: `document_upload_url` → upload → `register_document` (takes a same-record `folderId`); never base64-in-JSON. Through the record's functions (`_shared/document-handlers.ts`, gates in `_shared/record-documents.ts`), for whoever may change the record; Delete too.
+- **Upload**: `document_upload_url` → upload → `register_document` (takes a same-record `folderId`); never base64-in-JSON. Through the record's functions (`_shared/document-uploads.ts`, gates in `_shared/record-documents.ts`), for whoever may change the record; Delete too (`_shared/document-handlers.ts`).
 - `upload_grants` (`grant_uploads`): only the person given an address files from it, once (taken just before filing, so a fixable refusal can retry); at most 300 unfiled (409).
 - Download links: burst bucket plus hourly (`DOWNLOADS_AN_HOUR`, 1,000); first hourly refusal writes `download_ceiling_reached` to admin history.
 - Status Draft, Final, Signed. Remove ARCHIVES.

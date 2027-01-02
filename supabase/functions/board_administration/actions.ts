@@ -1,9 +1,9 @@
 import { type BoardContext } from "./context.ts";
 import {
-  addCheckItem, addComment, archiveCard, copyCard, createCard, deleteCard, deleteComment, markCommentsRead, moveCard, moveCardToBoard, orderCheckItems,
-  readArchivedCards, readBoardPeople, readCard, readCardComments, readMyCards, readSearchCards, removeCheckItem, resolveComment, updateCard,
-  updateCheckItem, updateComment,
+  addCheckItem, archiveCard, copyCard, createCard, deleteCard, moveCard, moveCardToBoard, orderCheckItems, removeCheckItem, updateCard, updateCheckItem,
 } from "./cards.ts";
+import { readArchivedCards, readBoardPeople, readCard, readMyCards, readSearchCards } from "./card-reads.ts";
+import { addComment, deleteComment, markCommentsRead, readCardComments, resolveComment, updateComment } from "./comments.ts";
 import { readCardNews } from "./news.ts";
 import { attachFiles, detachFile, readCardsForFile } from "./files.ts";
 import {

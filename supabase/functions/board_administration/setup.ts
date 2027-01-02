@@ -6,15 +6,17 @@ import { clientsFor, engagementsFor } from "../_shared/document-access-load.ts";
 import { loadOrgLocale, switchedOffError } from "../_shared/organisation-locale.ts";
 import {
   BOARD_COLOURS, columnMoves, DEFAULT_COLUMNS, DEFAULT_LABELS, entryReaches, MANAGERS_ONLY, MAX_BOARD_CARDS, MAX_BOARDS_A_TEAM, MAX_TEMPLATES_A_TEAM,
-  parseAccessEntries, parseArchiveDays, parseBoardDetails, parseBoardFields, parseColumns, parseColumnTimes, parseFieldRules, parseLabels, parseTemplateName, reaches, rulesFromTemplate,
-  setColumnStates, storedFieldRules, storedTemplate, templateOf,
-  type AccessEntry, type BoardColour, type BoardColumn, type BoardLabel, type BoardTemplate,
+  parseAccessEntries, parseArchiveDays, parseBoardDetails, parseColumns, parseColumnTimes, parseLabels, parseTemplateName, reaches,
+  type AccessEntry, type BoardColour, type BoardColumn, type BoardLabel,
 } from "../_shared/boards.ts";
+import {
+  parseBoardFields, parseFieldRules, rulesFromTemplate, setColumnStates, storedFieldRules, storedTemplate, templateOf, type BoardTemplate,
+} from "../_shared/board-fields.ts";
 import { quoted, writeAudit } from "../_shared/audit.ts";
 import { audited } from "../_shared/audit-guard.ts";
 import { accessCounts } from "../_shared/board-audit.ts";
 import { accessOf, BOARD_COLUMNS, boardEntry, codeOf, loadBoard, withLevels, type Board, type BoardContext, type Row } from "./context.ts";
-import { readFaces } from "./cards.ts";
+import { readFaces } from "./card-reads.ts";
 
 // Boards and how each is set up: its columns, labels, fields, who may see it, and the templates a team keeps.
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { inspectFile, parseChecksOff, REFUSED, relationshipTags, UPLOAD_CHECKS } from '../../supabase/functions/_shared/file-inspection.ts'
+import { inspectFile, parseChecksOff, REFUSED, UPLOAD_CHECKS } from '../../supabase/functions/_shared/file-inspection.ts'
+import { relationshipTags } from '../../supabase/functions/_shared/file-inspection-reading.ts'
 
 const text = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0))
 const join = (...parts: Uint8Array[]) => {

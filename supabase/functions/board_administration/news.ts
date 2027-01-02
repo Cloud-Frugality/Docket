@@ -1,7 +1,8 @@
 import { internalError, jsonResponse } from "../_shared/http.ts";
 import { buildDisplayNameMap } from "../_shared/display-names.ts";
 import { selectForIds } from "../_shared/paging.ts";
-import { MAX_CARD_NEWS, parseSince, parseToday } from "../_shared/boards.ts";
+import { MAX_CARD_NEWS } from "../_shared/boards.ts";
+import { parseSince, parseToday } from "../_shared/board-cards.ts";
 import { BOARD_COLUMNS, withLevels, type BoardContext, type Row } from "./context.ts";
 
 // What is new for the caller on their boards, for the app to raise as Windows notifications.

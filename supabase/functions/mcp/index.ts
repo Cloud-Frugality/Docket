@@ -10,7 +10,8 @@ import { answer, boundedBody, requestId, RPC, rpcError, versionHeaderOk } from "
 import { assistantInstructions, MAX_REQUEST_BYTES, toolsFor } from "../_shared/mcp-tools.ts";
 import type { ServiceClient } from "../_shared/service-client.ts";
 import { noteRights } from "../_shared/permissions.ts";
-import { runTool, type ToolContext } from "./tools.ts";
+import { runTool } from "./tools.ts";
+import type { ToolContext } from "./context.ts";
 
 // Docket for assistants: the MCP server Claude, Copilot and the like work in Docket through, as the person
 // who connected them, with the tools of the abilities both the organisation (for the app's service) and the
